@@ -1,6 +1,8 @@
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
+import ReturnsGuidePanel from '../components/Returns/ReturnsGuidePanel'
+import ExchangeWorkspace from '../components/Returns/ExchangeWorkspace'
 
 const formatItems = (row) => {
   if (row.line_items) {
@@ -21,10 +23,37 @@ const formatItems = (row) => {
   return row.product_titles || '';
 };
 
+const DATE_PRESETS = [
+  { id: 'today', label: 'Today' },
+  { id: 'yesterday', label: 'Yesterday' },
+  { id: '7', label: 'Last 7 Days' },
+  { id: '30', label: 'Last 30 Days' },
+  { id: 'this_month', label: 'This Month' },
+  { id: 'this_year', label: 'This Year' },
+  { id: 'last_year', label: 'Last Year' },
+  { id: 'all', label: 'All Time' },
+  { id: 'custom', label: 'Custom' }
+]
+
+const HISTORY_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'full', label: '📦 Full RTO' },
+  { id: 'partial', label: '🔄 Partial / Exchange' },
+  { id: 'not_restocked', label: '⚠️ Not Restocked' }
+]
+
+const authHeaders = (json = false) => {
+  const h = { 'Authorization': `Bearer ${localStorage.getItem('trace_token')}` }
+  if (json) h['Content-Type'] = 'application/json'
+  return h
+}
+
+const fmtRs = (n) => `Rs ${Math.round(parseFloat(n || 0)).toLocaleString()}`
+
 export default function ReturnsManager() {
   const { activeStoreId, addToast } = useApp()
   const navigate = useNavigate()
-  const [activeTab, setActiveTab] = useState('queue') // 'queue' | 'exchange' | 'history'
+  const [activeTab, setActiveTab] = useState('queue') // 'queue' | 'exchange' | 'history' | 'guide'
   const [trackingInput, setTrackingInput] = useState('')
   const [restockShopify, setRestockShopify] = useState(true)
   const [isProcessing, setIsProcessing] = useState(false)
@@ -33,8 +62,16 @@ export default function ReturnsManager() {
   const [selectedIds, setSelectedIds] = useState([])
   const [searchTerm, setSearchTerm] = useState('')
   const [results, setResults] = useState([])
+  const [historyFilter, setHistoryFilter] = useState('all')
+  const [showGuideModal, setShowGuideModal] = useState(false)
+  const [guideSection, setGuideSection] = useState('exchange')
   const inputRef = useRef(null)
   const lastScanRef = useRef({ code: '', time: 0 })
+
+  // Active replacement watchlist
+  const [activeReplacements, setActiveReplacements] = useState([])
+  const [overdueReplCount, setOverdueReplCount] = useState(0)
+  const [loadingReplacements, setLoadingReplacements] = useState(false)
 
   // Exchange / Partial Return Tab States
   const [exchangeQuery, setExchangeQuery] = useState('')
@@ -54,17 +91,19 @@ export default function ReturnsManager() {
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
 
+  const buildRangeQuery = () => {
+    let q = `store_id=${activeStoreId}&days=${datePreset}`
+    if (datePreset === 'custom' && customStart && customEnd) {
+      q += `&start_date=${customStart}&end_date=${customEnd}`
+    }
+    return q
+  }
+
   // Load data
   const fetchPending = async () => {
     if (!activeStoreId) return
     try {
-      let url = `/api/finance/returns/pending?store_id=${activeStoreId}&days=${datePreset}`
-      if (datePreset === 'custom' && customStart && customEnd) {
-        url += `&start_date=${customStart}&end_date=${customEnd}`
-      }
-      const res = await fetch(url, {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('trace_token')}` }
-      })
+      const res = await fetch(`/api/finance/returns/pending?${buildRangeQuery()}`, { headers: authHeaders() })
       const data = await res.json()
       setPendingReturns(Array.isArray(data) ? data : [])
     } catch (e) {
@@ -75,13 +114,7 @@ export default function ReturnsManager() {
   const fetchHistory = async () => {
     if (!activeStoreId) return
     try {
-      let url = `/api/finance/returns/history?store_id=${activeStoreId}&days=${datePreset}`
-      if (datePreset === 'custom' && customStart && customEnd) {
-        url += `&start_date=${customStart}&end_date=${customEnd}`
-      }
-      const res = await fetch(url, {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('trace_token')}` }
-      })
+      const res = await fetch(`/api/finance/returns/history?${buildRangeQuery()}`, { headers: authHeaders() })
       const data = await res.json()
       setReturnHistory(Array.isArray(data) ? data : [])
     } catch (e) {
@@ -89,32 +122,77 @@ export default function ReturnsManager() {
     }
   }
 
+  const fetchActiveReplacements = useCallback(async () => {
+    if (!activeStoreId) return
+    setLoadingReplacements(true)
+    try {
+      const res = await fetch(`/api/finance/returns/active-replacements?store_id=${activeStoreId}`, { headers: authHeaders() })
+      const data = await res.json()
+      if (res.ok && data.success) {
+        setActiveReplacements(Array.isArray(data.orders) ? data.orders : [])
+        setOverdueReplCount(data.overdue_count || 0)
+      }
+    } catch (_) {
+      // silent: watchlist is a non-critical helper
+    } finally {
+      setLoadingReplacements(false)
+    }
+  }, [activeStoreId])
+
   useEffect(() => {
     fetchPending()
     fetchHistory()
     inputRef.current?.focus()
   }, [activeStoreId, datePreset, customStart, customEnd])
 
+  useEffect(() => {
+    fetchActiveReplacements()
+  }, [fetchActiveReplacements])
+
   // Filtered lists (sorted by Order Date DESC)
+  const matchesSearch = (r) => {
+    const q = searchTerm.toLowerCase()
+    if (!q) return true
+    return (
+      r.customer_name?.toLowerCase().includes(q) ||
+      r.tracking_number?.toLowerCase().includes(q) ||
+      r.ref_number?.toLowerCase().includes(q)
+    )
+  }
+
   const filteredPending = useMemo(() => {
     return pendingReturns
-      .filter(r => 
-        r.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.tracking_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.ref_number?.toLowerCase().includes(searchTerm.toLowerCase())
-      )
+      .filter(matchesSearch)
       .sort((a, b) => new Date(b.order_date || b.created_at || 0) - new Date(a.order_date || a.created_at || 0))
   }, [pendingReturns, searchTerm])
 
   const filteredHistory = useMemo(() => {
     return returnHistory
-      .filter(r => 
-        r.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.tracking_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.ref_number?.toLowerCase().includes(searchTerm.toLowerCase())
-      )
-      .sort((a, b) => new Date(b.order_date || b.created_at || 0) - new Date(a.order_date || a.created_at || 0))
-  }, [returnHistory, searchTerm])
+      .filter(matchesSearch)
+      .filter(r => {
+        if (historyFilter === 'full') return r.return_type !== 'exchange_partial'
+        if (historyFilter === 'partial') return r.return_type === 'exchange_partial'
+        if (historyFilter === 'not_restocked') return !r.restocked_shopify
+        return true
+      })
+      .sort((a, b) => new Date(b.created_at || b.order_date || 0) - new Date(a.created_at || a.order_date || 0))
+  }, [returnHistory, searchTerm, historyFilter])
+
+  // KPI aggregates
+  const kpis = useMemo(() => {
+    const pendingValue = pendingReturns.reduce((s, r) => s + (parseFloat(r.price) || 0), 0)
+    const partialCount = returnHistory.filter(r => r.return_type === 'exchange_partial').length
+    const fullCount = returnHistory.length - partialCount
+    const restockedCount = returnHistory.filter(r => r.restocked_shopify).length
+    const restockRate = returnHistory.length > 0 ? Math.round((restockedCount / returnHistory.length) * 100) : 0
+    return { pendingValue, partialCount, fullCount, restockedCount, restockRate }
+  }, [pendingReturns, returnHistory])
+
+  const sessionStats = useMemo(() => ({
+    ok: results.filter(r => String(r.status || '').includes('✅')).length,
+    warn: results.filter(r => String(r.status || '').includes('⚠️')).length,
+    err: results.filter(r => String(r.status || '').includes('❌')).length
+  }), [results])
 
   const handleBulkVerify = async (idsToVerify) => {
     if (!activeStoreId || idsToVerify.length === 0 || isProcessing) return
@@ -122,24 +200,15 @@ export default function ReturnsManager() {
     try {
       const res = await fetch(`/api/finance/returns/bulk-verify`, {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('trace_token')}`
-        },
-        body: JSON.stringify({
-          store_id: activeStoreId,
-          ids: idsToVerify,
-          restockShopify
-        })
+        headers: authHeaders(true),
+        body: JSON.stringify({ store_id: activeStoreId, ids: idsToVerify, restockShopify })
       })
       const data = await res.json()
       if (data.success) {
         const verifiedCount = data.results.filter(r => r.status.includes('✅')).length
         const alreadyCount = data.results.filter(r => r.status.includes('⚠️')).length
-        
         if (verifiedCount > 0) addToast(`✅ Processed ${verifiedCount} returns`, 'success')
         if (alreadyCount > 0 && idsToVerify.length === 1) addToast(`⚠️ Already Verified`, 'info')
-
         setResults(prev => [...data.results, ...prev])
         setSelectedIds([])
         fetchPending()
@@ -153,11 +222,7 @@ export default function ReturnsManager() {
   }
 
   const handleExport = () => {
-    let url = `/api/finance/returns/export-csv?store_id=${activeStoreId}&days=${datePreset}`
-    if (datePreset === 'custom' && customStart && customEnd) {
-      url += `&start_date=${customStart}&end_date=${customEnd}`
-    }
-    window.open(url, '_blank')
+    window.open(`/api/finance/returns/export-csv?${buildRangeQuery()}`, '_blank')
   }
 
   const verifyTracking = async (trackNum) => {
@@ -166,15 +231,8 @@ export default function ReturnsManager() {
     try {
       const res = await fetch(`/api/finance/returns/verify-by-tracking`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('trace_token')}`
-        },
-        body: JSON.stringify({
-          store_id: activeStoreId,
-          tracking_number: trackNum,
-          restockShopify
-        })
+        headers: authHeaders(true),
+        body: JSON.stringify({ store_id: activeStoreId, tracking_number: trackNum, restockShopify })
       })
       const data = await res.json()
       if (res.ok && data.success) {
@@ -192,11 +250,7 @@ export default function ReturnsManager() {
       } else {
         const errMsg = data.error || 'Failed to verify tracking barcode'
         addToast(`❌ Error: ${errMsg}`, 'error')
-        setResults(prev => [{
-          tracking: trackNum,
-          status: '❌ Error: ' + errMsg,
-          shopifyStatus: '❌ Failed'
-        }, ...prev])
+        setResults(prev => [{ tracking: trackNum, status: '❌ Error: ' + errMsg, shopifyStatus: '❌ Failed' }, ...prev])
       }
     } catch (e) {
       addToast('Network error: ' + e.message, 'error')
@@ -214,35 +268,18 @@ export default function ReturnsManager() {
       try {
         const res = await fetch(`/api/finance/returns/verify-by-tracking`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('trace_token')}`
-          },
-          body: JSON.stringify({
-            store_id: activeStoreId,
-            tracking_number: trackNum,
-            restockShopify
-          })
+          headers: authHeaders(true),
+          body: JSON.stringify({ store_id: activeStoreId, tracking_number: trackNum, restockShopify })
         })
         const data = await res.json()
         if (res.ok && data.success) {
-          const r = data.result
-          setResults(prev => [r, ...prev])
+          setResults(prev => [data.result, ...prev])
           successCount++
         } else {
-          const errMsg = data.error || 'Error'
-          setResults(prev => [{
-            tracking: trackNum,
-            status: '❌ ' + errMsg,
-            shopifyStatus: '❌ Failed'
-          }, ...prev])
+          setResults(prev => [{ tracking: trackNum, status: '❌ ' + (data.error || 'Error'), shopifyStatus: '❌ Failed' }, ...prev])
         }
       } catch (e) {
-        setResults(prev => [{
-          tracking: trackNum,
-          status: '❌ Network Error',
-          shopifyStatus: '❌ Failed'
-        }, ...prev])
+        setResults(prev => [{ tracking: trackNum, status: '❌ Network Error', shopifyStatus: '❌ Failed' }, ...prev])
       }
     }
 
@@ -258,20 +295,14 @@ export default function ReturnsManager() {
   const handleScanInput = (val) => {
     setTrackingInput(val)
     const lines = val.split('\n').map(l => l.trim()).filter(Boolean)
-    if (lines.length > 0) {
+    if (lines.length > 0 && val.endsWith('\n')) {
       const lastScan = lines[lines.length - 1]
-      
-      if (val.endsWith('\n')) {
-        // Prevent duplicate processing of the same scan in a short window
-        const now = Date.now()
-        if (lastScan === lastScanRef.current.code && (now - lastScanRef.current.time < 2000)) {
-          return 
-        }
-        lastScanRef.current = { code: lastScan, time: now }
-        
-        verifyTracking(lastScan)
-        setTrackingInput('')
-      }
+      // Prevent duplicate processing of the same scan in a short window
+      const now = Date.now()
+      if (lastScan === lastScanRef.current.code && (now - lastScanRef.current.time < 2000)) return
+      lastScanRef.current = { code: lastScan, time: now }
+      verifyTracking(lastScan)
+      setTrackingInput('')
     }
   }
 
@@ -288,11 +319,6 @@ export default function ReturnsManager() {
       handleBulkAction()
     }
   }
-
-  const partialExchangeCount = useMemo(
-    () => returnHistory.filter(r => r.return_type === 'exchange_partial').length,
-    [returnHistory]
-  )
 
   // --- Exchange / Partial Return Handlers ---
   const initSelectionForOrder = (order) => {
@@ -338,14 +364,23 @@ export default function ReturnsManager() {
     try {
       const res = await fetch(
         `/api/finance/returns/exchange-lookup?store_id=${activeStoreId}&q=${encodeURIComponent(q)}`,
-        { headers: { 'Authorization': `Bearer ${localStorage.getItem('trace_token')}` } }
+        { headers: authHeaders() }
       )
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Lookup failed')
       const found = data.orders || []
       setExchangeMatches(found)
       if (found.length > 0) {
-        initSelectionForOrder(found[0])
+        // Prefer the original (non-replacement) Delivered order as the default selection
+        const isRepl = (o) => {
+          const t = String(o.tags || '').toLowerCase()
+          return t.includes('replacement') && !t.includes('replacement-cleared') && !t.includes('replacement_cleared')
+        }
+        const preferred =
+          found.find(o => !isRepl(o) && String(o.delivery_status || '').toLowerCase() === 'delivered') ||
+          found.find(o => !isRepl(o)) ||
+          found[0]
+        initSelectionForOrder(preferred)
       } else {
         setSelectedExchangeOrder(null)
         setSelectedReturnItems({})
@@ -355,6 +390,12 @@ export default function ReturnsManager() {
       addToast('Order lookup failed: ' + e.message, 'error')
     } finally {
       setExchangeSearching(false)
+    }
+  }
+
+  const refreshSelectedOrder = () => {
+    if (selectedExchangeOrder) {
+      handleExchangeLookup(selectedExchangeOrder.ref_number || selectedExchangeOrder.tracking_number || exchangeQuery)
     }
   }
 
@@ -383,10 +424,7 @@ export default function ReturnsManager() {
     try {
       const res = await fetch('/api/finance/returns/partial-exchange', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('trace_token')}`
-        },
+        headers: authHeaders(true),
         body: JSON.stringify({
           store_id: activeStoreId,
           order_id: selectedExchangeOrder.id,
@@ -405,7 +443,8 @@ export default function ReturnsManager() {
       )
       setExchangeNote('')
       fetchHistory()
-      handleExchangeLookup(selectedExchangeOrder.ref_number || selectedExchangeOrder.tracking_number || exchangeQuery)
+      if (data.replacementTagCleared) fetchActiveReplacements()
+      refreshSelectedOrder()
     } catch (e) {
       addToast('Partial exchange error: ' + e.message, 'error')
     } finally {
@@ -415,22 +454,19 @@ export default function ReturnsManager() {
 
   const handleClearReplacementTagNow = async (replOrderId, replRef) => {
     if (!activeStoreId || !replOrderId) return
+    if (!window.confirm(`Remove 'replacement' tag from ${replRef || '#' + replOrderId} in ERP & Shopify?\n\nTip: If the old item has physically come back, use "Process Partial Return" on the ORIGINAL order instead so stock is restocked too.`)) return
     setClearingTagId(replOrderId)
     try {
       const res = await fetch('/api/finance/returns/clear-replacement-tag', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('trace_token')}`
-        },
+        headers: authHeaders(true),
         body: JSON.stringify({ store_id: activeStoreId, order_id: replOrderId })
       })
       const data = await res.json()
       if (!res.ok || !data.success) throw new Error(data.error || 'Failed to clear tag')
       addToast(`🧹 Cleared 'replacement' tag from ${replRef || '#' + replOrderId}${data.shopifySynced ? ' (ERP + Shopify)' : ' (ERP)'}`, 'success')
-      if (selectedExchangeOrder) {
-        handleExchangeLookup(selectedExchangeOrder.ref_number || selectedExchangeOrder.tracking_number || exchangeQuery)
-      }
+      fetchActiveReplacements()
+      refreshSelectedOrder()
     } catch (e) {
       addToast('Tag clear failed: ' + e.message, 'error')
     } finally {
@@ -445,18 +481,13 @@ export default function ReturnsManager() {
     try {
       const res = await fetch('/api/finance/returns/refund-shipping-only', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('trace_token')}`
-        },
+        headers: authHeaders(true),
         body: JSON.stringify({ store_id: activeStoreId, order_id: orderId })
       })
       const data = await res.json()
       if (!res.ok || !data.success) throw new Error(data.error || 'Shipping refund failed')
       addToast(`💸 ${data.shopifyStatus} — ${refNumber || '#' + orderId} price is now Rs ${Math.round(data.newPrice || 0)}`, 'success')
-      if (selectedExchangeOrder) {
-        handleExchangeLookup(selectedExchangeOrder.ref_number || selectedExchangeOrder.tracking_number || exchangeQuery)
-      }
+      refreshSelectedOrder()
     } catch (e) {
       addToast('Shipping refund failed: ' + e.message, 'error')
     } finally {
@@ -467,8 +498,7 @@ export default function ReturnsManager() {
   const handleOpenInCommandCenter = () => {
     const currentList = activeTab === 'queue' ? pendingReturns : returnHistory;
     const filteredList = activeTab === 'queue' ? filteredPending : filteredHistory;
-
-    const targetOrders = selectedIds.length > 0 
+    const targetOrders = selectedIds.length > 0
       ? currentList.filter(r => selectedIds.includes(r.id))
       : filteredList;
 
@@ -478,1149 +508,691 @@ export default function ReturnsManager() {
     }
 
     const refs = targetOrders.map(o => o.ref_number || o.shopify_order_id).filter(Boolean).join(' ');
-    
-    navigate('/search', { 
-      state: { 
-        preset: 'All Time',
-        status: 'All Statuses',
-        keyword: refs
-      } 
-    });
+    navigate('/search', { state: { preset: 'All Time', status: 'All Statuses', keyword: refs } });
   }
 
+  const openGuide = (sectionId = 'exchange') => {
+    setGuideSection(sectionId)
+    setShowGuideModal(true)
+  }
+
+  const switchTab = (tab) => {
+    setActiveTab(tab)
+    setSelectedIds([])
+  }
+
+  const showTableTools = activeTab === 'queue' || activeTab === 'history'
+
+  const TABS = [
+    { id: 'queue', label: '📥 Approval Queue', count: pendingReturns.length },
+    { id: 'exchange', label: '🔄 Exchange & Replacement', count: activeReplacements.length, alert: overdueReplCount > 0 },
+    { id: 'history', label: '📜 Returns History', count: returnHistory.length },
+    { id: 'guide', label: '📖 Guide & SOP' }
+  ]
+
+  const KPI_CARDS = [
+    {
+      id: 'queue',
+      icon: '📥',
+      label: 'Pending Warehouse Queue',
+      value: pendingReturns.length.toLocaleString(),
+      sub: `${fmtRs(kpis.pendingValue)} awaiting physical verification`,
+      color: '#3b82f6'
+    },
+    {
+      id: 'history',
+      icon: '✅',
+      label: 'Verified Returns (Period)',
+      value: returnHistory.length.toLocaleString(),
+      sub: `${kpis.fullCount} full RTO · ${kpis.restockRate}% restocked in Shopify`,
+      color: '#22c55e'
+    },
+    {
+      id: 'history_partial',
+      icon: '🔄',
+      label: 'Partial / Exchange Returns',
+      value: kpis.partialCount.toLocaleString(),
+      sub: 'Item-level returns · orders stay Delivered',
+      color: '#a855f7'
+    },
+    {
+      id: 'exchange',
+      icon: '🏷️',
+      label: 'Open Replacement Orders',
+      value: activeReplacements.length.toLocaleString(),
+      sub: overdueReplCount > 0 ? `🔴 ${overdueReplCount} overdue (≥7 days)` : '✅ None overdue',
+      color: overdueReplCount > 0 ? '#ef4444' : '#f59e0b'
+    }
+  ]
+
   return (
-    <div className="page-container" style={{ maxWidth: '1600px', margin: '0 auto' }}>
-      <header className="page-header" style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div className="page-container returns-hub" style={{ maxWidth: '1600px', margin: '0 auto' }}>
+      <style>{`
+        .returns-hub .rh-layout {
+          display: grid;
+          grid-template-columns: minmax(280px, 330px) minmax(0, 1fr);
+          gap: 20px;
+          align-items: start;
+        }
+        @media (max-width: 1100px) {
+          .returns-hub .rh-layout { grid-template-columns: 1fr; }
+          .returns-hub .rh-scanner { position: static !important; }
+        }
+        .returns-hub .rh-kpi {
+          background: var(--bg-surface);
+          border: 1px solid var(--border);
+          border-radius: 14px;
+          padding: 14px 16px;
+          cursor: pointer;
+          text-align: left;
+          transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .returns-hub .rh-kpi:hover {
+          transform: translateY(-2px);
+          box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+          border-color: var(--border-bright);
+        }
+        .returns-hub .rh-chip {
+          padding: 5px 12px;
+          font-size: 0.74rem;
+          border-radius: 99px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: all 0.15s ease;
+        }
+        .returns-hub .rh-tab {
+          padding: 14px 16px;
+          background: none;
+          border: none;
+          border-bottom: 2px solid transparent;
+          font-weight: 700;
+          font-size: 0.84rem;
+          cursor: pointer;
+          white-space: nowrap;
+          color: var(--text-secondary);
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          transition: color 0.15s ease;
+        }
+        .returns-hub .rh-tab:hover { color: var(--text-primary); }
+        .returns-hub .rh-tab.active { color: var(--brand); border-bottom-color: var(--brand); }
+        .returns-hub .rh-scan-input {
+          width: 100%;
+          height: 118px;
+          resize: none;
+          border-radius: 10px;
+          border: 1.5px solid var(--border-bright);
+          background: var(--bg-elevated);
+          color: var(--text-primary);
+          padding: 12px 14px;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 0.92rem;
+          letter-spacing: 0.5px;
+          outline: none;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .returns-hub .rh-scan-input:focus {
+          border-color: var(--brand);
+          box-shadow: 0 0 0 3px var(--brand-glow);
+        }
+        .returns-hub .rh-log-item {
+          padding: 8px 10px;
+          border-radius: 8px;
+          font-size: 0.74rem;
+          background: var(--bg-elevated);
+          border: 1px solid var(--border);
+        }
+      `}</style>
+
+      {/* HEADER */}
+      <header style={{ marginBottom: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 14 }}>
         <div>
-          <h1 className="page-title" style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--brand)' }}>📦 Smart Returns Hub</h1>
-          <p className="page-subtitle">Track, verify, and audit incoming returns with high-precision logs.</p>
+          <h1 style={{ margin: 0, fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{
+              width: 38, height: 38, borderRadius: 11, background: 'var(--brand-glow)',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.15rem'
+            }}>📦</span>
+            Smart Returns Hub
+          </h1>
+          <p style={{ margin: '6px 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            Verify courier RTO parcels, process item-level exchanges, and close open replacement orders — with full Shopify &amp; FIFO stock sync.
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: 12 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.05)', padding: '8px 16px', borderRadius: 12, cursor: 'pointer', border: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => openGuide('exchange')}
+            style={{ fontWeight: 700, borderColor: 'rgba(168, 85, 247, 0.4)', color: 'var(--brand)' }}
+          >
+            📖 SOP &amp; Exchange Guide
+          </button>
+          <label
+            title="ON: Full RTO verification also restocks & refunds the order in Shopify and restores ERP FIFO stock."
+            style={{
+              display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 10, cursor: 'pointer',
+              border: `1px solid ${restockShopify ? 'rgba(34, 197, 94, 0.4)' : 'var(--border)'}`,
+              background: restockShopify ? 'rgba(34, 197, 94, 0.08)' : 'var(--bg-surface)'
+            }}
+          >
             <input type="checkbox" checked={restockShopify} onChange={e => setRestockShopify(e.target.checked)} />
-            <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>Restock & Refund in Shopify</span>
+            <span style={{ fontWeight: 700, fontSize: '0.8rem', color: restockShopify ? 'var(--green)' : 'var(--text-secondary)' }}>
+              Restock &amp; Refund in Shopify {restockShopify ? 'ON' : 'OFF'}
+            </span>
           </label>
-          <button className="btn btn-secondary" onClick={handleExport}>📊 Export History CSV</button>
+          <button className="btn btn-secondary" onClick={handleExport} style={{ fontWeight: 700 }}>📊 Export CSV</button>
         </div>
       </header>
 
-      {/* 📅 Date Filter Control Bar */}
+      {/* KPI STRIP */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
+        {KPI_CARDS.map(k => (
+          <button
+            key={k.id}
+            type="button"
+            className="rh-kpi"
+            style={{ borderTop: `3px solid ${k.color}` }}
+            onClick={() => {
+              if (k.id === 'history_partial') {
+                setHistoryFilter('partial')
+                switchTab('history')
+              } else {
+                if (k.id === 'history') setHistoryFilter('all')
+                switchTab(k.id)
+              }
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+              <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                {k.label}
+              </span>
+              <span style={{ fontSize: '1rem' }}>{k.icon}</span>
+            </div>
+            <div style={{ fontSize: '1.55rem', fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1.15 }}>{k.value}</div>
+            <div style={{ fontSize: '0.72rem', color: k.id === 'exchange' && overdueReplCount > 0 ? '#ef4444' : 'var(--text-secondary)', fontWeight: 600 }}>
+              {k.sub}
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {/* DATE FILTER BAR */}
       <div style={{
-        background: 'var(--bg-elevated)',
-        border: '1px solid var(--border)',
-        borderRadius: 14,
-        padding: '12px 18px',
-        marginBottom: 20,
-        display: 'flex',
-        justify: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: 12
+        background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 12,
+        padding: '10px 14px', marginBottom: 18, display: 'flex', justifyContent: 'space-between',
+        alignItems: 'center', flexWrap: 'wrap', gap: 10
       }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginRight: 4 }}>
-            📅 Verified Date Filter:
+          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginRight: 4 }}>
+            📅 Period
           </span>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('today')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === 'today' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === 'today' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === 'today' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            🔥 Today
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('yesterday')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === 'yesterday' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === 'yesterday' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === 'yesterday' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            📅 Yesterday
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('7')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === '7' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === '7' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === '7' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            ⚡ Last 7 Days
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('30')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === '30' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === '30' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === '30' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            🗓️ Last 30 Days
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('this_month')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === 'this_month' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === 'this_month' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === 'this_month' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            🏆 This Month
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('this_year')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === 'this_year' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === 'this_year' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === 'this_year' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            ✨ This Year
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('last_year')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === 'last_year' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === 'last_year' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === 'last_year' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            🏛️ Last Year
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('all')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === 'all' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === 'all' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === 'all' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            📦 All Time
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setDatePreset('custom')}
-            style={{
-              padding: '4px 12px',
-              fontSize: '0.75rem',
-              borderRadius: 12,
-              background: datePreset === 'custom' ? 'var(--brand)' : 'rgba(255,255,255,0.05)',
-              color: datePreset === 'custom' ? '#ffffff' : 'var(--text-primary)',
-              border: datePreset === 'custom' ? '1px solid var(--brand)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            📆 Custom Range
-          </button>
+          {DATE_PRESETS.map(p => {
+            const active = datePreset === p.id
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className="rh-chip"
+                onClick={() => setDatePreset(p.id)}
+                style={{
+                  background: active ? 'var(--brand)' : 'var(--bg-elevated)',
+                  color: active ? '#ffffff' : 'var(--text-secondary)',
+                  border: `1px solid ${active ? 'var(--brand)' : 'var(--border)'}`
+                }}
+              >
+                {p.label}
+              </button>
+            )
+          })}
         </div>
-
         {datePreset === 'custom' && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <input
-              type="date"
-              className="form-input"
-              style={{ fontSize: '0.75rem', padding: '3px 8px', borderRadius: 8 }}
-              value={customStart}
-              onChange={e => setCustomStart(e.target.value)}
-            />
+            <input type="date" className="form-input" style={{ fontSize: '0.75rem', padding: '3px 8px', borderRadius: 8 }} value={customStart} onChange={e => setCustomStart(e.target.value)} />
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>to</span>
-            <input
-              type="date"
-              className="form-input"
-              style={{ fontSize: '0.75rem', padding: '3px 8px', borderRadius: 8 }}
-              value={customEnd}
-              onChange={e => setCustomEnd(e.target.value)}
-            />
+            <input type="date" className="form-input" style={{ fontSize: '0.75rem', padding: '3px 8px', borderRadius: 8 }} value={customEnd} onChange={e => setCustomEnd(e.target.value)} />
           </div>
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '350px 1fr', gap: 24, alignItems: 'start' }}>
-        
-        {/* --- LEFT: SCANNER MODULE --- */}
-        <div className="scanner-card">
-          <style>{`
-            @keyframes scanline-anim {
-              0% { transform: translateY(-100%); }
-              100% { transform: translateY(100%); }
-            }
-            .scanner-card {
-              padding: 20px;
-              position: sticky;
-              top: 20px;
-              background: rgba(15, 12, 28, 0.95);
-              border: 1px solid rgba(168, 85, 247, 0.2);
-              box-shadow: 0 8px 32px 0 rgba(168, 85, 247, 0.05);
-              backdrop-filter: blur(10px);
-              border-radius: var(--radius);
-              transition: all 0.3s ease;
-            }
-            [data-theme='light'] .scanner-card {
-              background: rgba(245, 243, 255, 0.9);
-              border-color: rgba(168, 85, 247, 0.25);
-              box-shadow: 0 8px 32px 0 rgba(168, 85, 247, 0.08);
-            }
-            .scanner-console-wrapper {
-              position: relative;
-              overflow: hidden;
-              border-radius: 12px;
-              border: 1px solid rgba(168, 85, 247, 0.2);
-              box-shadow: 0 0 15px rgba(168, 85, 247, 0.05);
-              transition: all 0.3s ease;
-            }
-            [data-theme='light'] .scanner-console-wrapper {
-              border-color: rgba(168, 85, 247, 0.3);
-            }
-            .scanner-console-wrapper:focus-within {
-              border-color: rgba(168, 85, 247, 0.8);
-              box-shadow: 0 0 25px rgba(168, 85, 247, 0.25);
-            }
-            .scanner-scanline {
-              position: absolute;
-              top: 0; left: 0; right: 0;
-              height: 4px;
-              background: linear-gradient(90deg, transparent, rgba(168, 85, 247, 0.6), transparent);
-              animation: scanline-anim 2.5s linear infinite;
-              pointer-events: none;
-              z-index: 10;
-            }
-            [data-theme='light'] .scanner-scanline {
-              background: linear-gradient(90deg, transparent, rgba(168, 85, 247, 0.8), transparent);
-            }
-            .scanner-textarea {
-              width: 100%; 
-              height: 130px; 
-              background: rgba(10, 8, 20, 0.95); 
-              border: none;
-              color: #e9d5ff; 
-              padding: 16px; 
-              fontSize: 1.05rem;
-              font-family: "Share Tech Mono", monospace; 
-              outline: none; 
-              resize: none;
-              line-height: 1.4;
-              letter-spacing: 1px;
-              transition: all 0.3s ease;
-            }
-            [data-theme='light'] .scanner-textarea {
-              background: rgba(255, 255, 255, 0.95);
-              color: #581c87;
-              border: 1px solid rgba(168, 85, 247, 0.15);
-            }
-            .scanner-glow-text {
-              text-shadow: 0 0 8px rgba(168, 85, 247, 0.5);
-            }
-            [data-theme='light'] .scanner-glow-text {
-              text-shadow: none;
-            }
-            .scanner-log-item {
-              padding: 10px 12px; 
-              border: 1px solid rgba(255,255,255,0.03);
-              border-radius: 8px; 
-              font-size: 0.78rem; 
-              font-family: monospace;
-              transition: all 0.3s ease;
-            }
-            [data-theme='light'] .scanner-log-item {
-              border: 1px solid rgba(168, 85, 247, 0.08);
-              background: rgba(255, 255, 255, 0.6) !important;
-            }
-          `}</style>
-
-          <div style={{ marginBottom: 20 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ 
-                  width: 12, 
-                  height: 12, 
-                  background: isProcessing ? '#fbbf24' : '#a855f7', 
-                  borderRadius: '50%', 
-                  boxShadow: isProcessing ? '0 0 10px #fbbf24' : '0 0 10px #a855f7', 
-                  transition: 'all 0.3s' 
-                }}></div>
-                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>
-                  {isProcessing ? 'Processing Scan...' : 'Console Scanner'}
-                </h3>
-              </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <span className="badge" style={{ background: 'rgba(168, 85, 247, 0.1)', color: '#a855f7', padding: '2px 8px', fontSize: '0.7rem' }}>
-                  Scans: {results.length}
-                </span>
-                <span className="badge" style={{ background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', padding: '2px 8px', fontSize: '0.7rem' }}>
-                  OK: {results.filter(r => r.status.includes('✅')).length}
-                </span>
-              </div>
+      <div className="rh-layout">
+        {/* --- LEFT: SCANNER CONSOLE --- */}
+        <div className="rh-scanner" style={{
+          position: 'sticky', top: 20, background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 14, padding: 16, display: 'flex', flexDirection: 'column', gap: 12
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{
+                width: 9, height: 9, borderRadius: '50%',
+                background: isProcessing ? '#f59e0b' : 'var(--green)',
+                boxShadow: `0 0 0 3px ${isProcessing ? 'rgba(245,158,11,0.18)' : 'rgba(34,197,94,0.18)'}`
+              }} />
+              <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                {isProcessing ? 'Processing...' : 'RTO Barcode Scanner'}
+              </h3>
             </div>
-
-            <div className="scanner-console-wrapper">
-              <div className="scanner-scanline"></div>
-              <textarea
-                ref={inputRef}
-                value={trackingInput}
-                onChange={e => handleScanInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={isProcessing}
-                placeholder={isProcessing ? "INITIALIZING SECURE LINK..." : "SCAN BARCODE / ENTER TRACKING ID..."}
-                className="scanner-textarea scanner-glow-text"
-              />
-            </div>
-
             <button
-              className="btn"
-              onClick={handleBulkAction}
-              disabled={isProcessing || !trackingInput.trim()}
-              style={{ 
-                width: '100%', 
-                marginTop: 12, 
-                fontWeight: 700,
-                background: 'linear-gradient(135deg, #a855f7, #6366f1)',
-                color: '#fff',
-                border: 'none',
-                padding: '10px',
-                borderRadius: '8px',
-                transition: 'all 0.2s',
-                cursor: 'pointer'
-              }}
+              type="button"
+              onClick={() => openGuide('rto')}
+              title="How to use the scanner"
+              style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700 }}
             >
-              {isProcessing ? '⚡ EXECUTING...' : '⚙️ RUN BULK ACTION'}
+              ❓ Help
             </button>
-            <p style={{ fontSize: '0.72rem', opacity: 0.5, marginTop: 8, textAlign: 'center' }}>
-              Bypasses ERP restrictions. Processes any scanned tracking ID.
-            </p>
           </div>
 
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <h4 style={{ margin: 0, fontSize: '0.8rem', fontWeight: 700, opacity: 0.7 }}>Last Actions Log</h4>
+          <div style={{
+            fontSize: '0.71rem', lineHeight: 1.45, color: '#b45309', background: 'rgba(245, 158, 11, 0.08)',
+            border: '1px solid rgba(245, 158, 11, 0.28)', borderRadius: 8, padding: '7px 10px'
+          }}>
+            ⚠️ <strong>Full courier RTO parcels only.</strong> For size exchanges / partial returns use the <a onClick={() => switchTab('exchange')} style={{ color: 'var(--brand)', fontWeight: 800, cursor: 'pointer', textDecoration: 'underline' }}>Exchange tab</a>.
+          </div>
+
+          <textarea
+            ref={inputRef}
+            value={trackingInput}
+            onChange={e => handleScanInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            disabled={isProcessing}
+            placeholder={isProcessing ? 'Verifying...' : 'Scan barcode or paste tracking IDs (one per line / comma separated)...'}
+            className="rh-scan-input"
+          />
+
+          <button
+            className="btn btn-brand"
+            onClick={handleBulkAction}
+            disabled={isProcessing || !trackingInput.trim()}
+            style={{ width: '100%', fontWeight: 700, padding: '9px', borderRadius: 9 }}
+          >
+            {isProcessing ? '⏳ Verifying...' : '✅ Verify & Mark Return Received'}
+          </button>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+            {[
+              { label: 'Success', val: sessionStats.ok, color: 'var(--green)', bg: 'rgba(34,197,94,0.08)' },
+              { label: 'Already', val: sessionStats.warn, color: '#d97706', bg: 'rgba(245,158,11,0.08)' },
+              { label: 'Failed', val: sessionStats.err, color: '#ef4444', bg: 'rgba(239,68,68,0.08)' }
+            ].map(s => (
+              <div key={s.label} style={{ background: s.bg, borderRadius: 8, padding: '6px 8px', textAlign: 'center' }}>
+                <div style={{ fontSize: '1rem', fontWeight: 800, color: s.color }}>{s.val}</div>
+                <div style={{ fontSize: '0.64rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{s.label}</div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <h4 style={{ margin: 0, fontSize: '0.74rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Session Scan Log ({results.length})
+              </h4>
               {results.length > 0 && (
-                <button 
-                  onClick={() => setResults([])} 
-                  style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '0.72rem', cursor: 'pointer', fontWeight: 600 }}
-                >
-                  Clear Logs
+                <button onClick={() => setResults([])} style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '0.7rem', cursor: 'pointer', fontWeight: 700 }}>
+                  Clear
                 </button>
               )}
             </div>
-            <div style={{ maxHeight: 350, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
               {results.map((r, i) => {
-                let borderColor = '#ef4444'
-                let bg = 'rgba(239, 68, 68, 0.03)'
-                if (r.status.includes('✅')) {
-                  borderColor = '#22c55e'
-                  bg = 'rgba(34, 197, 94, 0.03)'
-                }
-                if (r.status.includes('⚠️')) {
-                  borderColor = '#eab308'
-                  bg = 'rgba(234, 179, 8, 0.03)'
-                }
-                
+                const st = String(r.status || '')
+                const color = st.includes('✅') ? 'var(--green)' : st.includes('⚠️') ? '#d97706' : '#ef4444'
                 return (
-                  <div key={i} className="scanner-log-item" style={{ 
-                    background: bg, 
-                    borderLeft: `4px solid ${borderColor}`,
-                  }}>
-                    <div style={{ fontWeight: 700 }}>{r.tracking}</div>
-                    <div style={{ opacity: 0.8, marginTop: 2, display: 'flex', justifyContent: 'space-between' }}>
-                      <span>{r.status}</span>
-                      <span style={{ opacity: 0.6 }}>{r.shopifyStatus}</span>
+                  <div key={i} className="rh-log-item" style={{ borderLeft: `3px solid ${color}` }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                      <span style={{ fontWeight: 800, fontFamily: 'monospace', color: 'var(--text-primary)' }}>{r.tracking || r.id}</span>
+                      {r.ref_number && <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>{r.ref_number}</span>}
+                    </div>
+                    <div style={{ marginTop: 2, display: 'flex', justifyContent: 'space-between', gap: 6, color: 'var(--text-secondary)' }}>
+                      <span style={{ color }}>{st}</span>
+                      <span style={{ opacity: 0.75 }}>{r.shopifyStatus}</span>
                     </div>
                   </div>
                 )
               })}
-              {results.length === 0 && <div style={{ opacity: 0.3, fontSize: '0.78rem', textAlign: 'center', padding: '20px 0' }}>No scans recorded in session.</div>}
+              {results.length === 0 && (
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem', textAlign: 'center', padding: '16px 0' }}>
+                  No scans yet in this session.
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* --- RIGHT: TABS SECTION --- */}
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-          <div style={{ padding: '0 20px', background: 'rgba(255,255,255,0.02)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ display: 'flex' }}>
-              <button 
-                onClick={() => setActiveTab('queue')}
-                style={{ 
-                  padding: '16px 18px', background: 'none', border: 'none', 
-                  borderBottom: activeTab === 'queue' ? '2px solid var(--brand)' : 'none',
-                  color: activeTab === 'queue' ? 'var(--brand)' : 'inherit',
-                  fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
-                }}
-              >
-                Approval Queue ({pendingReturns.length})
-              </button>
-              <button 
-                onClick={() => setActiveTab('exchange')}
-                style={{ 
-                  padding: '16px 18px', background: 'none', border: 'none', 
-                  borderBottom: activeTab === 'exchange' ? '2px solid #a855f7' : 'none',
-                  color: activeTab === 'exchange' ? '#a855f7' : 'inherit',
-                  fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
-                }}
-              >
-                🔄 Exchange / Partial {partialExchangeCount > 0 ? `(${partialExchangeCount})` : ''}
-              </button>
-              <button 
-                onClick={() => setActiveTab('history')}
-                style={{ 
-                  padding: '16px 18px', background: 'none', border: 'none', 
-                  borderBottom: activeTab === 'history' ? '2px solid var(--brand)' : 'none',
-                  color: activeTab === 'history' ? 'var(--brand)' : 'inherit',
-                  fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
-                }}
-              >
-                Returns History ({returnHistory.length})
-              </button>
-            </div>
-            <div style={{ padding: '10px 0', display: 'flex', gap: 10 }}>
-              <input 
-                type="text" 
-                placeholder="Search..." 
-                className="form-input" 
-                style={{ width: 200, padding: '4px 10px' }}
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-              />
-              <button 
-                className="btn btn-secondary btn-sm" 
-                onClick={handleOpenInCommandCenter}
-              >
-                🔍 Open in Command Center {selectedIds.length > 0 ? `(${selectedIds.length})` : ''}
-              </button>
-              {activeTab === 'queue' && selectedIds.length > 0 && (
-                <button 
-                  className="btn btn-brand btn-sm" 
-                  onClick={() => handleBulkVerify(selectedIds)}
-                  disabled={isProcessing}
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 14, overflow: 'hidden', minWidth: 0 }}>
+          <div style={{
+            padding: '0 14px', borderBottom: '1px solid var(--border)', display: 'flex',
+            justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8
+          }}>
+            <div style={{ display: 'flex', overflowX: 'auto' }}>
+              {TABS.map(t => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`rh-tab ${activeTab === t.id ? 'active' : ''}`}
+                  onClick={() => switchTab(t.id)}
                 >
-                  {isProcessing ? 'Processing...' : 'Verify Selected'}
+                  {t.label}
+                  {typeof t.count === 'number' && (
+                    <span style={{
+                      fontSize: '0.66rem', fontWeight: 800, padding: '1px 7px', borderRadius: 99,
+                      background: t.alert ? 'rgba(239,68,68,0.14)' : (activeTab === t.id ? 'var(--brand-glow)' : 'var(--bg-elevated)'),
+                      color: t.alert ? '#ef4444' : (activeTab === t.id ? 'var(--brand)' : 'var(--text-muted)')
+                    }}>
+                      {t.count}
+                    </span>
+                  )}
                 </button>
-              )}
+              ))}
             </div>
+            {showTableTools && (
+              <div style={{ padding: '8px 0', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  placeholder="🔍 Search ref, tracking, name..."
+                  className="form-input"
+                  style={{ width: 210, padding: '5px 10px', fontSize: '0.78rem' }}
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                />
+                <button className="btn btn-secondary btn-sm" onClick={handleOpenInCommandCenter}>
+                  ↗ Command Center {selectedIds.length > 0 ? `(${selectedIds.length})` : ''}
+                </button>
+                {activeTab === 'queue' && selectedIds.length > 0 && (
+                  <button className="btn btn-brand btn-sm" onClick={() => handleBulkVerify(selectedIds)} disabled={isProcessing}>
+                    {isProcessing ? 'Processing...' : `✅ Verify Selected (${selectedIds.length})`}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
-          <div style={{ overflowX: 'auto', maxHeight: '75vh' }}>
-            {activeTab === 'queue' ? (
-              <table className="order-table" style={{ width: '100%' }}>
-                <thead>
-                  <tr>
-                    <th style={{ width: 40, padding: '12px 20px' }}>
-                      <input 
-                        type="checkbox" 
-                        onChange={e => setSelectedIds(e.target.checked ? filteredPending.map(p => p.id) : [])}
-                        checked={selectedIds.length > 0 && selectedIds.length === filteredPending.length}
-                        disabled={isProcessing}
-                      />
-                    </th>
-                    <th>Order</th>
-                    <th>Tracking</th>
-                    <th>Dates</th>
-                    <th>Courier Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredPending.map(row => (
-                    <tr key={row.id}>
-                      <td style={{ padding: '12px 20px' }}>
-                        <input 
-                          type="checkbox" 
-                          checked={selectedIds.includes(row.id)}
-                          onChange={e => setSelectedIds(prev => e.target.checked ? [...prev, row.id] : prev.filter(id => id !== row.id))}
+          <div style={{ overflowX: 'auto', maxHeight: activeTab === 'queue' || activeTab === 'history' ? '75vh' : 'none' }}>
+            {activeTab === 'queue' && (
+              <>
+                <div style={{
+                  padding: '10px 18px', fontSize: '0.74rem', color: 'var(--text-secondary)',
+                  background: 'rgba(59, 130, 246, 0.05)', borderBottom: '1px solid var(--border)'
+                }}>
+                  ℹ️ Orders marked <strong>Returned</strong> by courier sync. Verify only after the parcel is <strong>physically received &amp; checked</strong> — status changes to <code>Return Received</code> (manual-only).
+                </div>
+                <table className="order-table" style={{ width: '100%' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: 40, padding: '12px 18px' }}>
+                        <input
+                          type="checkbox"
+                          onChange={e => setSelectedIds(e.target.checked ? filteredPending.map(p => p.id) : [])}
+                          checked={selectedIds.length > 0 && selectedIds.length === filteredPending.length}
                           disabled={isProcessing}
                         />
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 700 }}>{row.ref_number || row.shopify_order_id}</div>
-                        <div style={{ fontSize: '0.75rem', opacity: 0.6 }}>{row.customer_name}</div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ 
-                              fontSize: '0.7rem', 
-                              fontWeight: 700, 
-                              color: '#16a34a',
-                              background: 'rgba(22, 163, 74, 0.08)', 
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              display: 'inline-block'
-                            }}>
-                              Rs. {Math.round(parseFloat(row.price || 0)).toLocaleString()}
+                      </th>
+                      <th>Order</th>
+                      <th>Tracking</th>
+                      <th>Dates</th>
+                      <th>Courier Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredPending.map(row => (
+                      <tr key={row.id}>
+                        <td style={{ padding: '12px 18px' }}>
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(row.id)}
+                            onChange={e => setSelectedIds(prev => e.target.checked ? [...prev, row.id] : prev.filter(id => id !== row.id))}
+                            disabled={isProcessing}
+                          />
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 800 }}>{row.ref_number || row.shopify_order_id}</span>
+                            <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#16a34a', background: 'rgba(22, 163, 74, 0.08)', padding: '1px 6px', borderRadius: 4 }}>
+                              {fmtRs(row.price)}
                             </span>
                           </div>
+                          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{row.customer_name}</div>
                           {formatItems(row) && (
-                            <div style={{ 
-                              fontSize: '0.7rem', 
-                              opacity: 0.7,
-                              color: 'var(--text-secondary)',
-                              lineHeight: '1.3',
-                              maxWidth: '260px',
-                              wordBreak: 'break-word',
-                              whiteSpace: 'normal'
-                            }}>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', lineHeight: 1.3, maxWidth: 280, whiteSpace: 'normal', marginTop: 3 }}>
                               📦 {formatItems(row)}
                             </div>
                           )}
-                        </div>
-                        {row.notes && (
-                          <div style={{ 
-                            fontSize: '0.72rem', 
-                            color: 'var(--brand)', 
-                            background: 'var(--brand-glow)', 
-                            padding: '3px 8px', 
-                            borderRadius: '6px', 
-                            marginTop: '6px', 
-                            display: 'inline-block', 
-                            border: '1px solid rgba(168, 85, 247, 0.2)',
-                            maxWidth: '240px',
-                            wordBreak: 'break-word',
-                            whiteSpace: 'normal',
-                            textAlign: 'left'
-                          }}>
-                            📝 {row.notes}
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ fontFamily: 'monospace' }}>{row.tracking_number}</td>
-                      <td>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                          Order: <span style={{ fontWeight: 400, opacity: 0.8 }}>{row.order_date ? row.order_date.substring(0, 10) : '—'}</span>
-                        </div>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 2 }}>
-                          Courier: <span style={{ fontWeight: 400, opacity: 0.8 }}>{row.status_date ? row.status_date.substring(0, 10) : '—'}</span>
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
-                          <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.1)', color: 'var(--red)', display: 'inline-block' }}>{row.delivery_status}</span>
-                          {row.courier_status && row.courier_status.toLowerCase() !== row.delivery_status.toLowerCase() && (
-                            <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                              ({row.courier_status})
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <button 
-                          className="btn btn-secondary btn-sm" 
-                          onClick={() => handleBulkVerify([row.id])}
-                          disabled={isProcessing}
-                        >
-                          Verify
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredPending.length === 0 && (
-                    <tr>
-                      <td colSpan="6" style={{ textAlign: 'center', padding: '40px', opacity: 0.4 }}>No pending returns.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            ) : activeTab === 'exchange' ? (
-              <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {/* Header & Order Lookup Bar */}
-                <div style={{
-                  background: 'rgba(168, 85, 247, 0.06)',
-                  border: '1px solid rgba(168, 85, 247, 0.25)',
-                  borderRadius: 12,
-                  padding: '14px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <div>
-                      <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                        🔄 Exchange &amp; Partial Item Return
-                      </div>
-                      <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                        Select only the item(s) returned by the customer — original order stays <strong>Delivered</strong> and only selected item(s) are restocked in Shopify.
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="Scan/Enter Original Order Ref (#TR33500), Tracking #, or Customer Phone..."
-                      value={exchangeQuery}
-                      onChange={e => setExchangeQuery(e.target.value)}
-                      onKeyDown={e => e.key === 'Enter' && handleExchangeLookup()}
-                      style={{ flex: '1 1 260px', height: 38, fontSize: '0.85rem' }}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-brand"
-                      onClick={() => handleExchangeLookup()}
-                      disabled={exchangeSearching || !exchangeQuery.trim()}
-                      style={{ height: 38, padding: '0 18px', fontWeight: 700, whiteSpace: 'nowrap' }}
-                    >
-                      {exchangeSearching ? '⏳ Searching...' : '🔍 Lookup Order'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Multiple Order Match Selector */}
-                {exchangeMatches.length > 1 && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)' }}>
-                      Found {exchangeMatches.length} orders:
-                    </span>
-                    {exchangeMatches.map(m => {
-                      const active = selectedExchangeOrder?.id === m.id
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => initSelectionForOrder(m)}
-                          style={{
-                            padding: '5px 11px',
-                            borderRadius: 16,
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            background: active ? '#a855f7' : 'var(--bg-elevated)',
-                            color: active ? '#fff' : 'var(--text-primary)',
-                            border: `1px solid ${active ? '#a855f7' : 'var(--border)'}`
-                          }}
-                        >
-                          {m.ref_number || `#${m.id}`} · {m.delivery_status} · Rs {Math.round(parseFloat(m.price || 0)).toLocaleString()}
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-
-                {/* Selected Order Details & Item Selector */}
-                {selectedExchangeOrder ? (
-                  <div style={{ border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', background: 'var(--bg-surface)' }}>
-                    {/* Order Summary Banner */}
-                    <div style={{
-                      padding: '14px 16px',
-                      background: 'var(--bg-elevated)',
-                      borderBottom: '1px solid var(--border)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: 10
-                    }}>
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 800, fontSize: '0.96rem' }}>
-                            {selectedExchangeOrder.ref_number || `Order #${selectedExchangeOrder.id}`}
-                          </span>
-                          <span className="badge" style={{
-                            background: String(selectedExchangeOrder.delivery_status || '').toLowerCase() === 'delivered' ? 'rgba(34,197,94,0.14)' : 'rgba(245,158,11,0.14)',
-                            color: String(selectedExchangeOrder.delivery_status || '').toLowerCase() === 'delivered' ? 'var(--green)' : '#d97706',
-                            fontWeight: 700
-                          }}>
-                            {selectedExchangeOrder.delivery_status || 'Unknown'}
-                          </span>
-                          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#16a34a' }}>
-                            Rs {Math.round(parseFloat(selectedExchangeOrder.price || 0)).toLocaleString()}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                          {selectedExchangeOrder.customer_name} · {selectedExchangeOrder.phone || 'No Phone'} · Tracking: <strong style={{ fontFamily: 'monospace' }}>{selectedExchangeOrder.tracking_number || 'N/A'}</strong> ({selectedExchangeOrder.courier || '—'})
-                        </div>
-                      </div>
-                      <span style={{
-                        fontSize: '0.72rem', fontWeight: 700, padding: '4px 10px', borderRadius: 8,
-                        background: 'rgba(34,197,94,0.1)', color: 'var(--green)', border: '1px solid rgba(34,197,94,0.3)'
-                      }}>
-                        🛡️ Status stays {selectedExchangeOrder.delivery_status || 'Delivered'}
-                      </span>
-                    </div>
-
-                    {/* Active Replacement Tag Reminder Banner */}
-                    {selectedExchangeOrder.active_replacements && selectedExchangeOrder.active_replacements.length > 0 && (
-                      <div style={{
-                        padding: '12px 16px',
-                        background: 'rgba(245, 158, 11, 0.08)',
-                        borderBottom: '1px solid rgba(245, 158, 11, 0.3)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8
-                      }}>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#d97706' }}>
-                          🏷️ Active &apos;replacement&apos; Tagged Order(s) Found for This Customer:
-                        </div>
-                        {selectedExchangeOrder.active_replacements.map(rep => {
-                          const isOverdue = (rep.age_days || 0) >= 7
-                          return (
-                            <div key={rep.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: '0.78rem' }}>
-                              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={clearReplOrderId === rep.id}
-                                  onChange={e => setClearReplOrderId(e.target.checked ? rep.id : null)}
-                                />
-                                <span>
-                                  Also clear <code>replacement</code> tag on <strong>{rep.ref_number || `#${rep.id}`}</strong> ({rep.delivery_status} · {rep.age_days ?? 0}d ago)
-                                </span>
-                                {isOverdue && (
-                                  <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#ef4444', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', padding: '1px 6px', borderRadius: 6 }}>
-                                    🔴 OVERDUE
-                                  </span>
-                                )}
-                              </label>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={clearingTagId === rep.id}
-                                onClick={() => handleClearReplacementTagNow(rep.id, rep.ref_number)}
-                                style={{ fontSize: '0.72rem', padding: '3px 10px' }}
-                              >
-                                {clearingTagId === rep.id ? '⏳ Clearing...' : '🧹 Clear Tag Only'}
-                              </button>
+                          {row.notes && (
+                            <div style={{
+                              fontSize: '0.7rem', color: 'var(--brand)', background: 'var(--brand-glow)', padding: '3px 8px',
+                              borderRadius: 6, marginTop: 5, display: 'inline-block', maxWidth: 260, whiteSpace: 'normal'
+                            }}>
+                              📝 {row.notes}
                             </div>
-                          )
-                        })}
-                      </div>
+                          )}
+                        </td>
+                        <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{row.tracking_number}</td>
+                        <td style={{ fontSize: '0.76rem' }}>
+                          <div><span style={{ color: 'var(--text-muted)' }}>Order:</span> {row.order_date ? row.order_date.substring(0, 10) : '—'}</div>
+                          <div style={{ marginTop: 2 }}><span style={{ color: 'var(--text-muted)' }}>Courier:</span> {row.status_date ? row.status_date.substring(0, 10) : '—'}</div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                            <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.1)', color: 'var(--red)' }}>{row.delivery_status}</span>
+                            {row.courier_status && row.courier_status.toLowerCase() !== String(row.delivery_status || '').toLowerCase() && (
+                              <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>({row.courier_status})</span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <button className="btn btn-secondary btn-sm" onClick={() => handleBulkVerify([row.id])} disabled={isProcessing}>
+                            ✅ Verify
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {filteredPending.length === 0 && (
+                      <tr>
+                        <td colSpan="6" style={{ textAlign: 'center', padding: '48px 20px' }}>
+                          <div style={{ fontSize: '1.8rem', marginBottom: 6 }}>🎉</div>
+                          <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.88rem' }}>Queue is clear</div>
+                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 2 }}>No courier-returned parcels awaiting verification in this period.</div>
+                        </td>
+                      </tr>
                     )}
+                  </tbody>
+                </table>
+              </>
+            )}
 
-                    {/* Line Items Selection Table */}
-                    <table className="order-table" style={{ width: '100%' }}>
-                      <thead>
-                        <tr>
-                          <th style={{ width: 42, padding: '10px 16px' }}>Pick</th>
-                          <th>Product / Variant</th>
-                          <th style={{ textAlign: 'center' }}>Ordered / Returned</th>
-                          <th style={{ textAlign: 'center' }}>Return Qty</th>
-                          <th>QC &amp; Shopify Restock</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(selectedExchangeOrder.parsed_items || []).map(it => {
-                          const sel = selectedReturnItems[it.idx] || { checked: false, quantity: 1, qc_status: 'good', restock: true }
-                          const fullyReturned = (it.remaining_qty || 0) <= 0
-                          return (
-                            <tr key={it.idx} style={{ background: sel.checked ? 'rgba(168,85,247,0.06)' : 'transparent' }}>
-                              <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                                <input
-                                  type="checkbox"
-                                  disabled={fullyReturned}
-                                  checked={Boolean(sel.checked)}
-                                  onChange={e => setSelectedReturnItems(prev => ({
-                                    ...prev,
-                                    [it.idx]: { ...sel, checked: e.target.checked, quantity: e.target.checked ? Math.max(1, sel.quantity || 1) : sel.quantity }
-                                  }))}
-                                />
-                              </td>
-                              <td>
-                                <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{it.title}</div>
-                                <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
-                                  {it.variant_title && <span>{it.variant_title}</span>}
-                                  {it.sku && <span style={{ fontFamily: 'monospace' }}>SKU: {it.sku}</span>}
-                                  {fullyReturned && (
-                                    <span style={{ color: 'var(--green)', fontWeight: 700 }}>✅ Already Returned</span>
-                                  )}
-                                </div>
-                              </td>
-                              <td style={{ textAlign: 'center', fontSize: '0.8rem' }}>
-                                <strong>{it.ordered_qty}</strong>
-                                {it.already_returned_qty > 0 && (
-                                  <span style={{ color: '#a855f7', marginLeft: 5, fontWeight: 700 }}>
-                                    ({it.already_returned_qty} ret.)
-                                  </span>
-                                )}
-                              </td>
-                              <td style={{ textAlign: 'center' }}>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={Math.max(1, it.remaining_qty || 1)}
-                                  disabled={fullyReturned || !sel.checked}
-                                  value={sel.quantity || 1}
-                                  onChange={e => {
-                                    const val = Math.max(1, Math.min(it.remaining_qty || 1, parseInt(e.target.value, 10) || 1))
-                                    setSelectedReturnItems(prev => ({ ...prev, [it.idx]: { ...sel, quantity: val } }))
-                                  }}
-                                  className="form-input"
-                                  style={{ width: 64, textAlign: 'center', padding: '4px 6px', fontSize: '0.82rem' }}
-                                />
-                              </td>
-                              <td>
-                                <select
-                                  disabled={fullyReturned || !sel.checked}
-                                  className="form-input"
-                                  value={sel.qc_status === 'damaged' ? 'damaged' : (sel.restock ? 'good_restock' : 'good_norestock')}
-                                  onChange={e => {
-                                    const v = e.target.value
-                                    setSelectedReturnItems(prev => ({
-                                      ...prev,
-                                      [it.idx]: {
-                                        ...sel,
-                                        qc_status: v === 'damaged' ? 'damaged' : 'good',
-                                        restock: v === 'good_restock'
-                                      }
-                                    }))
-                                  }}
-                                  style={{ fontSize: '0.78rem', padding: '5px 8px', width: 'auto' }}
-                                >
-                                  <option value="good_restock">✅ Good — Restock Shopify (+Qty)</option>
-                                  <option value="good_norestock">📝 Good — Log Only (No Shopify Restock)</option>
-                                  <option value="damaged">⚠️ Damaged — Do Not Restock</option>
-                                </select>
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
+            {activeTab === 'exchange' && (
+              <ExchangeWorkspace
+                activeReplacements={activeReplacements}
+                overdueReplCount={overdueReplCount}
+                loadingReplacements={loadingReplacements}
+                onRefreshReplacements={fetchActiveReplacements}
+                exchangeQuery={exchangeQuery}
+                setExchangeQuery={setExchangeQuery}
+                exchangeSearching={exchangeSearching}
+                exchangeMatches={exchangeMatches}
+                selectedExchangeOrder={selectedExchangeOrder}
+                selectedReturnItems={selectedReturnItems}
+                setSelectedReturnItems={setSelectedReturnItems}
+                exchangeNote={exchangeNote}
+                setExchangeNote={setExchangeNote}
+                clearReplOrderId={clearReplOrderId}
+                setClearReplOrderId={setClearReplOrderId}
+                gotDeliveryCharges={gotDeliveryCharges}
+                setGotDeliveryCharges={setGotDeliveryCharges}
+                setDeliveryChoiceTouched={setDeliveryChoiceTouched}
+                processingExchange={processingExchange}
+                clearingTagId={clearingTagId}
+                refundingShipping={refundingShipping}
+                onInitSelection={initSelectionForOrder}
+                onLookup={handleExchangeLookup}
+                onProcessPartialExchange={handleProcessPartialExchange}
+                onClearReplacementTag={handleClearReplacementTagNow}
+                onRefundShippingOnly={handleRefundShippingOnly}
+                onOpenFullGuide={() => openGuide('exchange')}
+              />
+            )}
 
-                    {/* Delivery Charges Control + Already-Restocked Remaining Shipping Cleanup */}
-                    {(() => {
-                      const items = selectedExchangeOrder.parsed_items || []
-                      const allReturned = items.length > 0 && items.every(it => (it.remaining_qty || 0) <= 0)
-                      const currentPrice = Math.round(parseFloat(selectedExchangeOrder.price || 0))
-                      const selectedValue = items.reduce((sum, it) => {
-                        const sel = selectedReturnItems[it.idx]
-                        if (!sel?.checked) return sum
-                        return sum + ((it.price || 0) * (sel.quantity || 0))
-                      }, 0)
-                      const selectedUnitsCount = Object.values(selectedReturnItems)
-                        .filter(s => s.checked)
-                        .reduce((sum, s) => sum + (s.quantity || 0), 0)
-
-                      if (allReturned && currentPrice > 0) {
-                        return (
-                          <div style={{
-                            padding: '12px 16px',
-                            background: 'rgba(239, 68, 68, 0.06)',
-                            borderTop: '1px solid rgba(239, 68, 68, 0.25)',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            flexWrap: 'wrap',
-                            gap: 10
-                          }}>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-primary)' }}>
-                              <strong>💸 Remaining Shipping Charge Detected (Rs {currentPrice.toLocaleString()})</strong>
-                              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                                All items are already restocked. If you did NOT receive delivery charges from customer, zero it out below.
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              disabled={refundingShipping}
-                              onClick={() => handleRefundShippingOnly(selectedExchangeOrder.id, selectedExchangeOrder.ref_number)}
-                              style={{
-                                borderColor: '#ef4444', color: '#ef4444', fontWeight: 700,
-                                padding: '6px 14px', whiteSpace: 'nowrap'
-                              }}
-                            >
-                              {refundingShipping ? '⏳ Zeroing...' : `💸 Zero Out Shipping (Rs ${currentPrice.toLocaleString()} → Rs 0)`}
-                            </button>
-                          </div>
-                        )
-                      }
-
-                      if (allReturned) return null
-
-                      return (
-                        <div style={{
-                          padding: '12px 16px',
-                          background: 'rgba(99, 102, 241, 0.05)',
-                          borderTop: '1px solid var(--border)',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: 10
-                        }}>
-                          <div>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                              🚚 Got Delivery Charges from Customer?
-                            </div>
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                              {gotDeliveryCharges
-                                ? 'Delivery charges will stay on the order (only returned item price is deducted).'
-                                : 'Delivery charges will ALSO be zeroed out in Shopify (full return → Rs 0).'}
-                              {selectedUnitsCount > 0 && selectedValue > 0 && (
-                                <span style={{ marginLeft: 6, color: 'var(--brand)', fontWeight: 700 }}>
-                                  · Est. Item Deduction: -Rs {Math.round(selectedValue).toLocaleString()}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              onClick={() => { setDeliveryChoiceTouched(true); setGotDeliveryCharges(false) }}
-                              style={{
-                                padding: '6px 12px', borderRadius: 8, fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer',
-                                background: !gotDeliveryCharges ? 'rgba(239,68,68,0.14)' : 'var(--bg-surface)',
-                                color: !gotDeliveryCharges ? '#ef4444' : 'var(--text-muted)',
-                                border: `1.5px solid ${!gotDeliveryCharges ? '#ef4444' : 'var(--border)'}`,
-                                whiteSpace: 'nowrap'
-                              }}
-                            >
-                              ❌ No — Zero Out Shipping
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => { setDeliveryChoiceTouched(true); setGotDeliveryCharges(true) }}
-                              style={{
-                                padding: '6px 12px', borderRadius: 8, fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer',
-                                background: gotDeliveryCharges ? 'rgba(34,197,94,0.14)' : 'var(--bg-surface)',
-                                color: gotDeliveryCharges ? 'var(--green)' : 'var(--text-muted)',
-                                border: `1.5px solid ${gotDeliveryCharges ? 'var(--green)' : 'var(--border)'}`,
-                                whiteSpace: 'nowrap'
-                              }}
-                            >
-                              ✅ Yes — Keep Delivery Charges
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })()}
-
-                    {/* Action Footer */}
-                    <div style={{
-                      padding: '14px 16px',
-                      background: 'var(--bg-elevated)',
-                      borderTop: '1px solid var(--border)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: 10
-                    }}>
-                      <input
-                        type="text"
-                        className="form-input"
-                        placeholder="Optional note (e.g. Size exchange XL → XXL, customer sent via TCS)..."
-                        value={exchangeNote}
-                        onChange={e => setExchangeNote(e.target.value)}
-                        style={{ flex: '1 1 240px', height: 36, fontSize: '0.8rem' }}
-                      />
-                      {(() => {
-                        const selectedUnits = Object.values(selectedReturnItems)
-                          .filter(s => s.checked)
-                          .reduce((sum, s) => sum + (s.quantity || 0), 0)
-                        return (
-                          <button
-                            type="button"
-                            className="btn btn-brand"
-                            disabled={processingExchange || selectedUnits === 0}
-                            onClick={handleProcessPartialExchange}
-                            style={{ height: 38, padding: '0 20px', fontWeight: 700, whiteSpace: 'nowrap' }}
-                          >
-                            {processingExchange
-                              ? '⏳ Processing Partial Return...'
-                              : `✅ Process Partial Return (${selectedUnits} unit${selectedUnits !== 1 ? 's' : ''})`}
-                          </button>
-                        )
-                      })()}
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ textAlign: 'center', padding: '44px 20px', opacity: 0.55, fontSize: '0.86rem' }}>
-                    <div style={{ fontSize: '2.2rem', marginBottom: 8 }}>🔄</div>
-                    <div>Search an order by <strong>Order Ref (#TR...)</strong>, <strong>Tracking #</strong>, or <strong>Phone</strong> above to restock individual exchanged items.</div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <table className="order-table" style={{ width: '100%' }}>
-                <thead>
-                  <tr>
-                    <th style={{ padding: '12px 20px' }}>Verified At</th>
-                    <th>Order</th>
-                    <th>Tracking</th>
-                    <th>Verified By</th>
-                    <th>Shopify Restock</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredHistory.map(row => {
-                    const isPartialExchange = row.return_type === 'exchange_partial'
-                    let partialItemsText = ''
-                    if (isPartialExchange && row.returned_items_json) {
-                      try {
-                        const parsed = JSON.parse(row.returned_items_json)
-                        if (Array.isArray(parsed)) {
-                          partialItemsText = parsed.map(it => {
-                            const label = it.variant_title ? `${it.title} (${it.variant_title})` : it.title
-                            return `${label} x${it.quantity}${it.qc_status === 'damaged' ? ' [Damaged]' : ''}`
-                          }).join(', ')
-                        }
-                      } catch (_) {}
-                    }
+            {activeTab === 'history' && (
+              <>
+                <div style={{
+                  padding: '10px 18px', borderBottom: '1px solid var(--border)', display: 'flex',
+                  gap: 6, flexWrap: 'wrap', alignItems: 'center'
+                }}>
+                  {HISTORY_FILTERS.map(f => {
+                    const active = historyFilter === f.id
+                    const count = f.id === 'all' ? returnHistory.length
+                      : f.id === 'full' ? kpis.fullCount
+                      : f.id === 'partial' ? kpis.partialCount
+                      : returnHistory.length - kpis.restockedCount
                     return (
-                    <tr key={row.id}>
-                      <td style={{ padding: '12px 20px', fontSize: '0.8rem' }}>
-                        {new Date(row.created_at).toLocaleString()}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 700 }}>{row.ref_number}</span>
-                          {isPartialExchange && (
-                            <span style={{
-                              fontSize: '0.66rem', fontWeight: 800, padding: '1px 6px', borderRadius: 6,
-                              background: 'rgba(168,85,247,0.14)', color: '#a855f7', border: '1px solid rgba(168,85,247,0.35)'
-                            }}>
-                              🔄 Partial Exchange
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: '0.75rem', opacity: 0.6 }}>{row.customer_name}</div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ 
-                              fontSize: '0.7rem', 
-                              fontWeight: 700, 
-                              color: '#16a34a',
-                              background: 'rgba(22, 163, 74, 0.08)', 
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              display: 'inline-block'
-                            }}>
-                              Rs. {Math.round(parseFloat(row.price || 0)).toLocaleString()}
-                            </span>
-                          </div>
-                          {(partialItemsText || formatItems(row)) && (
-                            <div style={{ 
-                              fontSize: '0.7rem', 
-                              opacity: 0.78,
-                              color: isPartialExchange ? '#a855f7' : 'var(--text-secondary)',
-                              lineHeight: '1.3',
-                              maxWidth: '280px',
-                              wordBreak: 'break-word',
-                              whiteSpace: 'normal'
-                            }}>
-                              {isPartialExchange ? `🔄 Returned: ${partialItemsText}` : `📦 ${formatItems(row)}`}
-                            </div>
-                          )}
-                        </div>
-                        {(row.return_notes || row.notes) && (
-                          <div style={{ 
-                            fontSize: '0.72rem', 
-                            color: 'var(--brand)', 
-                            background: 'var(--brand-glow)', 
-                            padding: '3px 8px', 
-                            borderRadius: '6px', 
-                            marginTop: '6px', 
-                            display: 'inline-block', 
-                            border: '1px solid rgba(168, 85, 247, 0.2)',
-                            maxWidth: '240px',
-                            wordBreak: 'break-word',
-                            whiteSpace: 'normal',
-                            textAlign: 'left'
-                          }}>
-                            📝 {row.return_notes || row.notes}
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ fontFamily: 'monospace' }}>{row.tracking_number}</td>
-                      <td style={{ fontWeight: 600 }}>{row.processed_by}</td>
-                      <td>
-                        <span className="badge" style={{ background: row.restocked_shopify ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)', color: row.restocked_shopify ? 'var(--green)' : 'var(--red)' }}>
-                          {row.restocked_shopify ? '✅ Yes' : '❌ No'}
-                        </span>
-                      </td>
-                      <td>
-                        {isPartialExchange ? (
-                          <button
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => {
-                              setActiveTab('exchange')
-                              setExchangeQuery(row.ref_number || row.tracking_number || '')
-                              handleExchangeLookup(row.ref_number || row.tracking_number || '')
-                            }}
-                          >
-                            🔄 Open
-                          </button>
-                        ) : (
-                          <button 
-                            className="btn btn-secondary btn-sm" 
-                            onClick={() => handleBulkVerify([row.order_id || row.id])}
-                            disabled={isProcessing}
-                          >
-                            Verify Again
-                          </button>
-                        )}
-                      </td>
-                    </tr>
+                      <button
+                        key={f.id}
+                        type="button"
+                        className="rh-chip"
+                        onClick={() => setHistoryFilter(f.id)}
+                        style={{
+                          background: active ? 'var(--brand)' : 'var(--bg-elevated)',
+                          color: active ? '#fff' : 'var(--text-secondary)',
+                          border: `1px solid ${active ? 'var(--brand)' : 'var(--border)'}`
+                        }}
+                      >
+                        {f.label} ({count})
+                      </button>
                     )
                   })}
-                  {filteredHistory.length === 0 && (
+                </div>
+                <table className="order-table" style={{ width: '100%' }}>
+                  <thead>
                     <tr>
-                      <td colSpan="6" style={{ textAlign: 'center', padding: '40px', opacity: 0.4 }}>No history records found.</td>
+                      <th style={{ padding: '12px 18px' }}>Verified At</th>
+                      <th>Order</th>
+                      <th>Tracking</th>
+                      <th>Verified By</th>
+                      <th>Shopify Restock</th>
+                      <th>Action</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {filteredHistory.map(row => {
+                      const isPartialExchange = row.return_type === 'exchange_partial'
+                      let partialItemsText = ''
+                      if (isPartialExchange && row.returned_items_json) {
+                        try {
+                          const parsed = JSON.parse(row.returned_items_json)
+                          if (Array.isArray(parsed)) {
+                            partialItemsText = parsed.map(it => {
+                              const label = it.variant_title ? `${it.title} (${it.variant_title})` : it.title
+                              return `${label} x${it.quantity}${it.qc_status === 'damaged' ? ' [Damaged]' : ''}`
+                            }).join(', ')
+                          }
+                        } catch (_) {}
+                      }
+                      return (
+                        <tr key={row.id}>
+                          <td style={{ padding: '12px 18px', fontSize: '0.76rem', whiteSpace: 'nowrap' }}>
+                            {row.created_at ? new Date(row.created_at).toLocaleString() : '—'}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 800 }}>{row.ref_number}</span>
+                              <span style={{
+                                fontSize: '0.64rem', fontWeight: 800, padding: '1px 6px', borderRadius: 6,
+                                background: isPartialExchange ? 'rgba(168,85,247,0.12)' : 'rgba(59,130,246,0.1)',
+                                color: isPartialExchange ? 'var(--brand)' : '#3b82f6'
+                              }}>
+                                {isPartialExchange ? '🔄 Partial / Exchange' : '📦 Full RTO'}
+                              </span>
+                              <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#16a34a', background: 'rgba(22, 163, 74, 0.08)', padding: '1px 6px', borderRadius: 4 }}>
+                                {fmtRs(row.price)}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{row.customer_name}</div>
+                            {(partialItemsText || formatItems(row)) && (
+                              <div style={{
+                                fontSize: '0.7rem', lineHeight: 1.3, maxWidth: 300, whiteSpace: 'normal', marginTop: 3,
+                                color: isPartialExchange ? 'var(--brand)' : 'var(--text-secondary)'
+                              }}>
+                                {isPartialExchange ? `↩️ Returned: ${partialItemsText}` : `📦 ${formatItems(row)}`}
+                              </div>
+                            )}
+                            {(row.return_notes || row.notes) && (
+                              <div style={{
+                                fontSize: '0.7rem', color: 'var(--brand)', background: 'var(--brand-glow)', padding: '3px 8px',
+                                borderRadius: 6, marginTop: 5, display: 'inline-block', maxWidth: 260, whiteSpace: 'normal'
+                              }}>
+                                📝 {row.return_notes || row.notes}
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{row.tracking_number}</td>
+                          <td style={{ fontWeight: 600, fontSize: '0.8rem' }}>{row.processed_by}</td>
+                          <td>
+                            <span className="badge" style={{
+                              background: row.restocked_shopify ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                              color: row.restocked_shopify ? 'var(--green)' : 'var(--red)'
+                            }}>
+                              {row.restocked_shopify ? '✅ Restocked' : '❌ Not Restocked'}
+                            </span>
+                          </td>
+                          <td>
+                            {isPartialExchange ? (
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  switchTab('exchange')
+                                  setExchangeQuery(row.ref_number || row.tracking_number || '')
+                                  handleExchangeLookup(row.ref_number || row.tracking_number || '')
+                                }}
+                              >
+                                🔄 Open
+                              </button>
+                            ) : (
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleBulkVerify([row.order_id || row.id])}
+                                disabled={isProcessing}
+                                title="Retry Shopify restock for this order"
+                              >
+                                ↻ Verify Again
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                    {filteredHistory.length === 0 && (
+                      <tr>
+                        <td colSpan="6" style={{ textAlign: 'center', padding: '44px', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                          No history records found for this filter &amp; period.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </>
+            )}
+
+            {activeTab === 'guide' && (
+              <ReturnsGuidePanel key={`inline-${guideSection}`} initialSection={guideSection} onJumpToTab={switchTab} />
             )}
           </div>
         </div>
-
       </div>
+
+      {showGuideModal && (
+        <ReturnsGuidePanel
+          asModal
+          key={`modal-${guideSection}`}
+          initialSection={guideSection}
+          onJumpToTab={switchTab}
+          onClose={() => setShowGuideModal(false)}
+        />
+      )}
     </div>
   )
 }

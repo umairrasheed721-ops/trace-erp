@@ -315,6 +315,95 @@ function parseOrderLineItemsSafe(order) {
   return items;
 }
 
+const OVERDUE_REPLACEMENT_DAYS = 7; // Days after which an uncleared 'replacement' tag is flagged overdue
+
+// GET /api/finance/returns/active-replacements?store_id=1
+// Lists open 'replacement' tagged orders with overdue age flags + matched original order ref (single-pass lookup)
+router.get('/returns/active-replacements', authenticateToken, (req, res) => {
+  const { store_id } = req.query;
+  if (!store_id) return res.status(400).json({ error: 'store_id required' });
+
+  const sid = Number(store_id);
+  try {
+    const rows = db.prepare(`
+      SELECT id, shopify_order_id, ref_number, customer_name, phone, tracking_number, courier,
+             delivery_status, order_date, price, tags, product_titles, line_items, notes,
+             CAST(julianday('now') - julianday(substr(order_date, 1, 10)) AS INTEGER) as age_days
+      FROM orders
+      WHERE store_id = ?
+        AND LOWER(COALESCE(tags, '')) LIKE '%replacement%'
+        AND LOWER(COALESCE(tags, '')) NOT LIKE '%replacement-cleared%'
+        AND LOWER(COALESCE(tags, '')) NOT LIKE '%replacement_cleared%'
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('cancelled', 'voided')
+      ORDER BY order_date ASC
+      LIMIT 100
+    `).all(sid);
+
+    // Collect distinct normalized 10-digit phone suffixes to resolve original orders in a single DB scan
+    const suffixSet = new Set();
+    const rowSuffixes = rows.map(r => {
+      const digits = String(r.phone || '').replace(/\D/g, '');
+      const suffix = digits.length >= 9 ? digits.slice(-10) : '';
+      if (suffix) suffixSet.add(suffix);
+      return suffix;
+    });
+
+    const originalBySuffix = new Map();
+    const suffixes = Array.from(suffixSet).slice(0, 40);
+    if (suffixes.length > 0) {
+      const normalizedPhoneSql = "REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), ' ', ''), '-', ''), '+', '')";
+      const orClauses = suffixes.map(() => `${normalizedPhoneSql} LIKE ?`).join(' OR ');
+      const candidates = db.prepare(`
+        SELECT id, ref_number, phone, order_date, price, delivery_status, tracking_number
+        FROM orders
+        WHERE store_id = ?
+          AND LOWER(COALESCE(tags, '')) NOT LIKE '%replacement%'
+          AND LOWER(COALESCE(delivery_status, '')) NOT IN ('cancelled', 'voided')
+          AND (${orClauses})
+        ORDER BY CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN 0 ELSE 1 END, order_date DESC
+        LIMIT 250
+      `).all(sid, ...suffixes.map(s => `%${s}%`));
+
+      for (const c of candidates) {
+        const cDigits = String(c.phone || '').replace(/\D/g, '');
+        const cSuffix = cDigits.length >= 9 ? cDigits.slice(-10) : '';
+        if (cSuffix && !originalBySuffix.has(cSuffix)) {
+          originalBySuffix.set(cSuffix, {
+            id: c.id,
+            ref_number: c.ref_number,
+            order_date: c.order_date,
+            price: c.price,
+            delivery_status: c.delivery_status,
+            tracking_number: c.tracking_number
+          });
+        }
+      }
+    }
+
+    const enriched = rows.map((r, idx) => {
+      const age = Number.isFinite(Number(r.age_days)) ? Math.max(0, Number(r.age_days)) : 0;
+      const suffix = rowSuffixes[idx];
+      return {
+        ...r,
+        age_days: age,
+        is_overdue: age >= OVERDUE_REPLACEMENT_DAYS,
+        original_order: suffix ? (originalBySuffix.get(suffix) || null) : null
+      };
+    });
+
+    const overdueCount = enriched.filter(r => r.is_overdue).length;
+    res.json({
+      success: true,
+      overdue_days: OVERDUE_REPLACEMENT_DAYS,
+      total: enriched.length,
+      overdue_count: overdueCount,
+      orders: enriched
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // GET /api/finance/returns/exchange-lookup?store_id=1&q=...
 // Lookup any order (typically Delivered) for Partial / Exchange item-level restocking
 router.get('/returns/exchange-lookup', authenticateToken, (req, res) => {
