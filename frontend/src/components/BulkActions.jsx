@@ -44,148 +44,163 @@ export default function BulkActions({
 
   const styles = {
     container: {
-      background: '#111827', // Slate 900
-      color: '#f3f4f6',      // Slate 100
-      padding: '10px 18px',
-      borderRadius: '12px',
-      marginBottom: '16px',
+      background: 'var(--bg-surface)',
+      color: 'var(--text-primary)',
+      padding: '7px 12px',
+      borderRadius: '11px',
+      marginBottom: '10px',
       position: 'sticky',
-      top: '12px',
+      top: '10px',
       zIndex: 100,
-      boxShadow: '0 10px 30px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3)',
-      border: '1px solid rgba(168, 85, 247, 0.25)', // Brand purple border
+      boxShadow: '0 8px 24px -6px rgba(124, 58, 237, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06)',
+      border: '1.5px solid var(--brand)',
       display: 'flex',
       alignItems: 'center',
-      gap: '10px',
+      gap: '6px',
       flexWrap: 'wrap'
     },
     divider: {
       width: '1px',
-      height: '22px',
-      background: 'rgba(255, 255, 255, 0.12)',
-      margin: '0 4px'
+      height: '20px',
+      background: 'var(--border)',
+      margin: '0 2px'
     },
     selectionText: {
-      fontSize: '13.5px',
-      fontWeight: '600',
-      color: '#e5e7eb',
-      display: 'flex',
+      fontSize: '12px',
+      fontWeight: '800',
+      color: 'var(--brand)',
+      background: 'var(--brand-glow)',
+      border: '1px solid var(--brand)',
+      padding: '3px 8px',
+      borderRadius: '7px',
+      display: 'inline-flex',
       alignItems: 'center',
-      gap: '6px'
+      gap: '4px',
+      whiteSpace: 'nowrap'
     },
     btnSelectAll: {
-      background: '#ffffff',
-      color: '#111827',
-      fontWeight: '600',
-      border: '1px solid #e5e7eb',
-      borderRadius: '8px',
-      padding: '6px 12px',
-      fontSize: '12.5px',
+      background: 'var(--bg-elevated)',
+      color: 'var(--text-primary)',
+      fontWeight: '700',
+      border: '1px solid var(--border-bright)',
+      borderRadius: '7px',
+      padding: '4px 9px',
+      fontSize: '11.5px',
       cursor: 'pointer',
-      transition: 'all 0.2s'
+      whiteSpace: 'nowrap',
+      transition: 'all 0.15s'
     },
     selectBook: {
-      background: '#a855f7',
+      background: 'var(--brand)',
       color: '#ffffff',
-      fontWeight: '600',
-      border: 'none',
-      borderRadius: '8px',
-      padding: '6px 12px',
-      fontSize: '12.5px',
+      fontWeight: '700',
+      border: '1px solid var(--brand)',
+      borderRadius: '7px',
+      padding: '4px 9px',
+      fontSize: '11.5px',
+      minWidth: '132px',
       cursor: 'pointer',
       outline: 'none',
-      boxShadow: '0 4px 10px rgba(168, 85, 247, 0.15)'
+      boxShadow: '0 2px 8px var(--brand-glow)'
     },
     btnCancelBooking: {
       background: 'rgba(239, 68, 68, 0.1)',
-      color: '#fca5a5',
-      fontWeight: '600',
-      border: '1px solid rgba(239, 68, 68, 0.25)',
-      borderRadius: '8px',
-      padding: '6px 12px',
-      fontSize: '12.5px',
+      color: '#dc2626',
+      fontWeight: '700',
+      border: '1px solid rgba(239, 68, 68, 0.3)',
+      borderRadius: '7px',
+      padding: '4px 9px',
+      fontSize: '11.5px',
+      whiteSpace: 'nowrap',
       cursor: 'pointer',
-      transition: 'all 0.2s'
+      transition: 'all 0.15s'
     },
     btnConfirm: {
-      background: 'rgba(16, 185, 129, 0.1)',
-      color: '#34d399',
-      fontWeight: '600',
-      border: '1px solid rgba(16, 185, 129, 0.25)',
-      borderRadius: '8px',
-      padding: '6px 12px',
-      fontSize: '12.5px',
+      background: 'rgba(16, 185, 129, 0.12)',
+      color: '#059669',
+      fontWeight: '700',
+      border: '1px solid rgba(16, 185, 129, 0.35)',
+      borderRadius: '7px',
+      padding: '4px 9px',
+      fontSize: '11.5px',
+      whiteSpace: 'nowrap',
       cursor: 'pointer',
-      transition: 'all 0.2s'
+      transition: 'all 0.15s'
     },
     btnRevert: {
-      background: 'rgba(245, 158, 11, 0.1)',
-      color: '#fbbf24',
-      fontWeight: '600',
-      border: '1px solid rgba(245, 158, 11, 0.25)',
-      borderRadius: '8px',
-      padding: '6px 12px',
-      fontSize: '12.5px',
+      background: 'rgba(245, 158, 11, 0.12)',
+      color: '#d97706',
+      fontWeight: '700',
+      border: '1px solid rgba(245, 158, 11, 0.35)',
+      borderRadius: '7px',
+      padding: '4px 9px',
+      fontSize: '11.5px',
+      whiteSpace: 'nowrap',
       cursor: 'pointer',
-      transition: 'all 0.2s'
+      transition: 'all 0.15s'
     },
     selectStatus: {
-      background: '#1f2937',
-      color: '#f3f4f6',
-      fontWeight: '600',
-      border: '1px solid #374151',
-      borderRadius: '8px',
-      padding: '6px 12px',
-      fontSize: '12.5px',
+      background: 'var(--bg-elevated)',
+      color: 'var(--text-primary)',
+      fontWeight: '700',
+      border: '1px solid var(--border-bright)',
+      borderRadius: '7px',
+      padding: '4px 9px',
+      fontSize: '11.5px',
+      minWidth: '116px',
       cursor: 'pointer',
       outline: 'none'
     },
     btnSecondary: {
-      background: '#1f2937',
-      color: '#e5e7eb',
-      fontWeight: '600',
-      border: '1px solid #374151',
-      borderRadius: '8px',
-      padding: '6px 12px',
-      fontSize: '12.5px',
+      background: 'var(--bg-elevated)',
+      color: 'var(--text-primary)',
+      fontWeight: '700',
+      border: '1px solid var(--border-bright)',
+      borderRadius: '7px',
+      padding: '4px 9px',
+      fontSize: '11.5px',
+      whiteSpace: 'nowrap',
       cursor: 'pointer',
-      transition: 'all 0.2s'
+      transition: 'all 0.15s'
     },
     btnCancel: {
+      marginLeft: 'auto',
       background: 'transparent',
-      color: '#9ca3af',
-      border: 'none',
-      fontWeight: '600',
-      padding: '6px 12px',
-      fontSize: '12.5px',
+      color: 'var(--text-secondary)',
+      border: '1px solid var(--border)',
+      borderRadius: '7px',
+      fontWeight: '700',
+      padding: '4px 9px',
+      fontSize: '11.5px',
+      whiteSpace: 'nowrap',
       cursor: 'pointer',
-      transition: 'all 0.2s'
+      transition: 'all 0.15s'
     }
   }
 
   return (
     <div style={styles.container}>
-      <div style={styles.selectionText}>📦 {selectedIds.length} selected</div>
+      <div style={styles.selectionText}>📦 {selectedIds.length}</div>
 
       {hasSelectionMeta && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
           {pendingCount > 0 && (
-            <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'rgba(148,163,184,0.18)', color: '#cbd5e1' }}>
+            <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
               {pendingCount} Pending
             </span>
           )}
           {confirmedCount > 0 && (
-            <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'rgba(16,185,129,0.18)', color: '#34d399' }}>
+            <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', color: '#059669' }}>
               {confirmedCount} Confirmed
             </span>
           )}
           {trackedCount > 0 && (
-            <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'rgba(99,102,241,0.22)', color: '#a5b4fc' }}>
+            <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.3)', color: '#4f46e5' }}>
               {trackedCount} Tracked
             </span>
           )}
           {zeroCostCount > 0 && (
-            <span style={{ fontSize: '11px', fontWeight: 800, padding: '2px 7px', borderRadius: 99, background: 'rgba(239,68,68,0.22)', color: '#fca5a5' }}>
+            <span style={{ fontSize: '10.5px', fontWeight: 800, padding: '2px 7px', borderRadius: 99, background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#dc2626' }}>
               🛑 {zeroCostCount} Rs 0 Cost
             </span>
           )}
@@ -196,10 +211,8 @@ export default function BulkActions({
         <button 
           onClick={handleSelectAllMatching}
           style={styles.btnSelectAll}
-          onMouseOver={(e) => e.target.style.background = '#f3f4f6'}
-          onMouseOut={(e) => e.target.style.background = '#ffffff'}
         >
-          Select all {totalMatching} matching orders
+          Select all {totalMatching}
         </button>
       )}
 
@@ -208,30 +221,28 @@ export default function BulkActions({
         style={{ ...styles.selectBook, opacity: (!canBook || bulkActionLoading) ? 0.45 : 1, cursor: (!canBook || bulkActionLoading) ? 'not-allowed' : 'pointer' }}
         disabled={bulkActionLoading || !canBook}
         title={canBook ? 'Book selected untracked orders' : 'All selected orders already have tracking numbers'}
-        onMouseOver={(e) => { if (canBook) e.target.style.background = '#9333ea' }}
-        onMouseOut={(e) => { e.target.style.background = '#a855f7' }}
         onChange={(e) => {
           const val = e.target.value;
           if (val === 'postex') handleBulkBookPostEx();
           else if (val) handleBulkBookInstaworld(val);
-          e.target.value = ''; // Reset
+          e.target.value = '';
         }}
         value=""
       >
-        <option value="" disabled>🚀 BOOK ORDER...</option>
-        {activeStore?.postex_token && <option value="postex">PostEx</option>}
+        <option value="" disabled style={{ color: '#111827', background: '#ffffff' }}>🚀 Book Order</option>
+        {activeStore?.postex_token && <option value="postex" style={{ color: '#111827', background: '#ffffff' }}>PostEx</option>}
         {activeStore?.instaworld_key && (
-          <option value="insta:primary">
+          <option value="insta:primary" style={{ color: '#111827', background: '#ffffff' }}>
             Instaworld (API 1: {activeStore.instaworld_key.substring(0, 4)}...)
           </option>
         )}
         {activeStore?.instaworld_key_backup && (
-          <option value="insta:backup">
+          <option value="insta:backup" style={{ color: '#111827', background: '#ffffff' }}>
             Instaworld (API 2: {activeStore.instaworld_key_backup.substring(0, 4)}...)
           </option>
         )}
         {activeStore?.instaworld_key_3 && (
-          <option value="insta:key3">
+          <option value="insta:key3" style={{ color: '#111827', background: '#ffffff' }}>
             Instaworld (API 3: {activeStore.instaworld_key_3.substring(0, 4)}...)
           </option>
         )}
@@ -241,11 +252,9 @@ export default function BulkActions({
         disabled={bulkActionLoading || !canCancel}
         onClick={handleBulkCancel}
         title={canCancel ? `Cancel booking on ${trackedCount} tracked order(s)` : 'No tracked/booked orders selected'}
-        style={{ ...styles.btnCancelBooking, opacity: (!canCancel || bulkActionLoading) ? 0.45 : 1, cursor: (!canCancel || bulkActionLoading) ? 'not-allowed' : 'pointer' }}
-        onMouseOver={(e) => { if (canCancel) e.target.style.background = 'rgba(239, 68, 68, 0.2)' }}
-        onMouseOut={(e) => { e.target.style.background = 'rgba(239, 68, 68, 0.1)' }}
+        style={{ ...styles.btnCancelBooking, opacity: (!canCancel || bulkActionLoading) ? 0.42 : 1, cursor: (!canCancel || bulkActionLoading) ? 'not-allowed' : 'pointer' }}
       >
-        🛑 CANCEL BOOKING{trackedCount > 0 ? ` (${trackedCount})` : ''}
+        🛑 Cancel Book{trackedCount > 0 ? ` (${trackedCount})` : ''}
       </button>
 
       <div style={styles.divider} />
@@ -255,21 +264,17 @@ export default function BulkActions({
         onClick={handleBulkConfirm}
         title='Mark Confirmed & add "Ready to Book" tag on Shopify'
         style={styles.btnConfirm}
-        onMouseOver={(e) => { e.target.style.background = 'rgba(16, 185, 129, 0.2)' }}
-        onMouseOut={(e) => { e.target.style.background = 'rgba(16, 185, 129, 0.1)' }}
       >
-        {bulkActionLoading ? '⌛...' : '✅ CONFIRM + TAG'}
+        {bulkActionLoading ? '⌛...' : '✅ Confirm'}
       </button>
 
       <button 
         disabled={bulkActionLoading || !canRevert}
         onClick={handleBulkRevert}
         title={canRevert ? 'Revert untracked orders to Pending & remove "Ready to Book" tag' : 'Tracked orders must use Cancel Booking instead of Revert'}
-        style={{ ...styles.btnRevert, opacity: (!canRevert || bulkActionLoading) ? 0.45 : 1, cursor: (!canRevert || bulkActionLoading) ? 'not-allowed' : 'pointer' }}
-        onMouseOver={(e) => { if (canRevert) e.target.style.background = 'rgba(245, 158, 11, 0.2)' }}
-        onMouseOut={(e) => { e.target.style.background = 'rgba(245, 158, 11, 0.1)' }}
+        style={{ ...styles.btnRevert, opacity: (!canRevert || bulkActionLoading) ? 0.42 : 1, cursor: (!canRevert || bulkActionLoading) ? 'not-allowed' : 'pointer' }}
       >
-        {bulkActionLoading ? '⌛...' : '↩️ REVERT + UNTAG'}
+        {bulkActionLoading ? '⌛...' : '↩️ Revert'}
       </button>
 
       <div style={styles.divider} />
@@ -277,12 +282,10 @@ export default function BulkActions({
       <select 
         style={styles.selectStatus}
         disabled={bulkActionLoading}
-        onMouseOver={(e) => { e.target.style.background = '#374151' }}
-        onMouseOut={(e) => { e.target.style.background = '#1f2937' }}
         onChange={(e) => handleBulkUpdateStatus(e.target.value)}
         value=""
       >
-        <option value="" disabled>🏷️ BULK STATUS...</option>
+        <option value="" disabled>🏷️ Set Status</option>
         <option value="Pending">Pending</option>
         <option value="Confirmed">Confirmed</option>
         <option value="Booked">Booked</option>
@@ -303,10 +306,8 @@ export default function BulkActions({
           onClick={handleBulkSyncStatus}
           title="Pull latest status, tags & details from Shopify for selected orders"
           style={styles.btnSecondary}
-          onMouseOver={(e) => { e.target.style.background = '#374151' }}
-          onMouseOut={(e) => { e.target.style.background = '#1f2937' }}
         >
-          🔄 SYNC SHOPIFY
+          🔄 Shopify
         </button>
       )}
 
@@ -315,11 +316,9 @@ export default function BulkActions({
           disabled={bulkActionLoading || !canCancel}
           onClick={handleBulkSyncCourier}
           title={canCancel ? 'Fetch live PostEx / Instaworld courier status for selected orders' : 'Select tracked orders to sync courier status'}
-          style={{ ...styles.btnSecondary, opacity: (!canCancel || bulkActionLoading) ? 0.45 : 1, cursor: (!canCancel || bulkActionLoading) ? 'not-allowed' : 'pointer' }}
-          onMouseOver={(e) => { if (canCancel) e.target.style.background = '#374151' }}
-          onMouseOut={(e) => { e.target.style.background = '#1f2937' }}
+          style={{ ...styles.btnSecondary, opacity: (!canCancel || bulkActionLoading) ? 0.42 : 1, cursor: (!canCancel || bulkActionLoading) ? 'not-allowed' : 'pointer' }}
         >
-          🚚 SYNC COURIER
+          🚚 Courier
         </button>
       )}
 
@@ -330,14 +329,12 @@ export default function BulkActions({
           title="Generate SKU-wise Warehouse Pick-List for selected orders"
           style={{
             ...styles.btnSecondary,
-            color: '#c4b5fd',
-            border: '1px solid rgba(139, 92, 246, 0.35)',
-            background: 'rgba(139, 92, 246, 0.12)',
+            color: 'var(--brand)',
+            border: '1px solid var(--brand)',
+            background: 'var(--brand-glow)',
           }}
-          onMouseOver={(e) => { e.target.style.background = 'rgba(139, 92, 246, 0.22)' }}
-          onMouseOut={(e) => { e.target.style.background = 'rgba(139, 92, 246, 0.12)' }}
         >
-          📋 PICK-LIST ({selectedIds.length})
+          📋 Pick-List ({selectedIds.length})
         </button>
       )}
 
@@ -348,49 +345,44 @@ export default function BulkActions({
           title={canCancel ? `Retry pushing tracking to Shopify Fulfillment for ${trackedCount} tracked order(s)` : 'Select tracked orders to retry Shopify fulfillment'}
           style={{
             ...styles.btnSecondary,
-            color: '#38bdf8',
-            border: '1px solid rgba(56, 189, 248, 0.32)',
-            background: 'rgba(56, 189, 248, 0.1)',
-            opacity: (!canCancel || bulkActionLoading) ? 0.45 : 1,
+            color: '#0284c7',
+            border: '1px solid rgba(2, 132, 199, 0.35)',
+            background: 'rgba(2, 132, 199, 0.1)',
+            opacity: (!canCancel || bulkActionLoading) ? 0.42 : 1,
             cursor: (!canCancel || bulkActionLoading) ? 'not-allowed' : 'pointer',
           }}
-          onMouseOver={(e) => { if (canCancel) e.target.style.background = 'rgba(56, 189, 248, 0.2)' }}
-          onMouseOut={(e) => { e.target.style.background = 'rgba(56, 189, 248, 0.1)' }}
         >
-          🔁 RETRY FULFILL
+          🔁 Fulfill
         </button>
       )}
 
       <button 
         onClick={handleExportTracking}
+        title="Export tracking numbers"
         style={styles.btnSecondary}
-        onMouseOver={(e) => { e.target.style.background = '#374151' }}
-        onMouseOut={(e) => { e.target.style.background = '#1f2937' }}
       >
-        📋 EXPORT TRACKINGS
+        📄 Export
       </button>
 
       <button 
         onClick={handleBulkWhatsApp}
+        title="Open Bulk WhatsApp Queue"
         style={{
           ...styles.btnSecondary,
-          color: '#34d399',
-          border: '1px solid rgba(16, 185, 129, 0.25)',
-          background: 'rgba(16, 185, 129, 0.05)'
+          color: '#059669',
+          border: '1px solid rgba(16, 185, 129, 0.35)',
+          background: 'rgba(16, 185, 129, 0.1)'
         }}
-        onMouseOver={(e) => { e.target.style.background = 'rgba(16, 185, 129, 0.15)' }}
-        onMouseOut={(e) => { e.target.style.background = 'rgba(16, 185, 129, 0.05)' }}
       >
-        💬 BULK WHATSAPP
+        💬 WhatsApp
       </button>
 
       <button 
         onClick={() => setSelectedIds([])}
+        title="Clear selection"
         style={styles.btnCancel}
-        onMouseOver={(e) => { e.target.style.color = '#ffffff' }}
-        onMouseOut={(e) => { e.target.style.color = '#9ca3af' }}
       >
-        CANCEL
+        ✕ Deselect
       </button>
     </div>
   )

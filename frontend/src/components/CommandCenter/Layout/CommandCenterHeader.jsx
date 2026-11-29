@@ -14,15 +14,15 @@ export default function CommandCenterHeader({ compactMode, preset, setPreset, st
   return (
     <>
       {/* Title row */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: compactMode ? 10 : 16, flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <h2 style={{ margin: 0, fontSize: compactMode ? '1.1rem' : '1.4rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: compactMode ? 8 : 12, flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+          <h2 style={{ margin: 0, fontSize: compactMode ? '1.05rem' : '1.3rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
             🔍 Command Center
           </h2>
 
           {/* ⚡ Quick Preset Chips */}
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', marginLeft: 4 }}>⚡ Quick Presets:</span>
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', marginLeft: 2, marginRight: 2, whiteSpace: 'nowrap' }}>⚡ Presets:</span>
             <button
               type="button"
               onClick={() => { setPreset && setPreset('Today'); setStatus && setStatus('All Statuses'); }}
@@ -207,6 +207,28 @@ export default function CommandCenterHeader({ compactMode, preset, setPreset, st
               🔁 Unfulfilled Tracked
             </button>
           </div>
+        </div>
+
+        {/* Compact Live Sync indicator (relocated from filter row to save 160px of horizontal filter space) */}
+        <div
+          style={{
+            padding: '4px 10px',
+            fontSize: '0.7rem',
+            fontWeight: 700,
+            background: 'rgba(16, 185, 129, 0.1)',
+            color: '#059669',
+            border: '1px solid rgba(16, 185, 129, 0.28)',
+            borderRadius: '99px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
+          }}
+          title="Real-Time Webhooks + Automated Background Sync Active"
+        >
+          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981', display: 'inline-block', boxShadow: '0 0 6px #10b981' }} />
+          <span>Live Sync</span>
         </div>
       </div>
     </>

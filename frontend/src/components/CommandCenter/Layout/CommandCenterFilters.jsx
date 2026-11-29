@@ -69,17 +69,17 @@ export default function CommandCenterFilters({
     }
   }
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div style={{ marginBottom: 10 }}>
       {/* ── Primary Filters Row ─────────────────────────────────────────── */}
-      <div className="card" style={{ padding: compactMode ? '8px 12px' : '14px 16px', marginBottom: 10 }}>
+      <div className="card" style={{ padding: compactMode ? '7px 12px' : '10px 14px', marginBottom: 8 }}>
         <div className="flex flex-wrap items-end gap-3" style={{
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'end',
-          gap: 12
+          gap: 10
         }}>
-          {/* Keyword Search */}
-          <div className="w-80" style={{ width: '320px', minWidth: '320px' }}>
+          {/* Keyword Search (fluid flex so it expands naturally without squishing) */}
+          <div style={{ flex: '1.25 1 230px', minWidth: '210px' }}>
             <label className="form-label">
               🔑 Keyword <span style={{ fontSize: '0.6rem', color: 'var(--brand)', background: 'rgba(168,85,247,0.15)', padding: '1px 5px', borderRadius: 4, marginLeft: 4, fontWeight: 700 }}>⌘K</span>
             </label>
@@ -123,7 +123,7 @@ export default function CommandCenterFilters({
           </div>
 
           {/* Date Preset */}
-          <div style={{ width: '180px', minWidth: '180px' }}>
+          <div style={{ flex: '0 1 155px', minWidth: '140px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
               <label className="form-label" style={{ margin: 0 }}>📅 Date Preset</label>
               <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
@@ -174,7 +174,7 @@ export default function CommandCenterFilters({
           )}
 
           {/* Status / Mode */}
-          <div style={{ width: '180px', minWidth: '180px' }}>
+          <div style={{ flex: '0 1 158px', minWidth: '145px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
               <label className="form-label" style={{ margin: 0 }}>🏷️ Status / Mode</label>
               <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
@@ -211,7 +211,7 @@ export default function CommandCenterFilters({
           </div>
 
           {/* Aging Filter Dropdown */}
-          <div style={{ width: '180px', minWidth: '180px' }}>
+          <div style={{ flex: '0 1 142px', minWidth: '132px' }}>
             <label className="form-label">⏳ Aging Filter</label>
             <select 
               className="form-select" 
@@ -228,12 +228,12 @@ export default function CommandCenterFilters({
 
 
           {/* Saved Views + Copy Across Stores */}
-          <div style={{ minWidth: '230px' }}>
+          <div style={{ flex: '0.85 1 255px', minWidth: '235px' }}>
             <label className="form-label">⭐ Saved Views</label>
             <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
               <select
                 className="form-select"
-                style={{ flex: 1, minWidth: 155 }}
+                style={{ flex: 1, minWidth: 135 }}
                 value={selectedView}
                 onChange={e => {
                   const val = e.target.value
@@ -263,7 +263,7 @@ export default function CommandCenterFilters({
                 style={{
                   height: 36,
                   padding: '0 10px',
-                  fontSize: '0.75rem',
+                  fontSize: '0.74rem',
                   fontWeight: 700,
                   background: 'rgba(59, 130, 246, 0.12)',
                   color: '#3b82f6',
@@ -293,39 +293,22 @@ export default function CommandCenterFilters({
             </div>
           </div>
 
-          {/* Clear / Refresh / Sync Shopify */}
-          <button
-            className="btn btn-secondary"
-            onClick={onClear}
-            style={{ padding: '8px 12px', fontSize: '0.75rem', fontWeight: 600, height: '36px' }}
-          >
-            🧹 Clear
-          </button>
-          <button
-            className="btn btn-primary"
-            onClick={() => runSearch()}
-            style={{ padding: '8px 12px', fontSize: '0.75rem', fontWeight: 600, height: '36px' }}
-          >
-            🔄 Refresh
-          </button>
-          <div
-            style={{
-              padding: '6px 12px',
-              fontSize: '0.72rem',
-              fontWeight: 700,
-              height: '36px',
-              background: 'rgba(16, 185, 129, 0.1)',
-              color: '#10b981',
-              border: '1px solid rgba(16, 185, 129, 0.3)',
-              borderRadius: '8px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
-            title="Real-Time Webhooks + Automated Background Sync Active"
-          >
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', display: 'inline-block', boxShadow: '0 0 8px #10b981' }}></span>
-            <span>⚡ Automated Live Sync</span>
+          {/* Clear / Refresh */}
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button
+              className="btn btn-secondary"
+              onClick={onClear}
+              style={{ padding: '0 12px', fontSize: '0.75rem', fontWeight: 600, height: '36px', whiteSpace: 'nowrap' }}
+            >
+              🧹 Clear
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={() => runSearch()}
+              style={{ padding: '0 13px', fontSize: '0.75rem', fontWeight: 700, height: '36px', whiteSpace: 'nowrap' }}
+            >
+              🔄 Refresh
+            </button>
           </div>
         </div>
       </div>
@@ -345,15 +328,25 @@ export default function CommandCenterFilters({
         setShowAgingConfig={setShowAgingConfig}
       />
 
-      {/* ── Action Buttons Group ────────────────────────────────────── */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 12 }}>
-        <button className={`btn btn-sm ${compactMode ? 'btn-primary' : 'btn-secondary'}`} onClick={toggleCompact}>
+      {/* ── Grouped Action Toolbar (Display Toggles | Table Tools | Save View) ── */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 8 }}>
+        {/* Group 1: Display Toggles (subtle tinted active state so they don't compete with Refresh CTA) */}
+        <button
+          className="btn btn-sm"
+          onClick={toggleCompact}
+          style={compactMode
+            ? { background: 'var(--brand-glow)', color: 'var(--brand)', border: '1px solid var(--brand)', fontWeight: 700 }
+            : { background: 'var(--bg-elevated)', color: 'var(--text-secondary)', border: '1px solid var(--border)', fontWeight: 600 }}
+        >
           {compactMode ? '📱 Ultra Compact' : '🖥️ Standard View'}
         </button>
         <button
-          className={`btn btn-sm ${sortMode === 'instant' ? 'btn-primary' : 'btn-secondary'}`}
+          className="btn btn-sm"
           onClick={() => setSortMode(sortMode === 'instant' ? 'deep' : 'instant')}
           title={sortMode === 'instant' ? 'Sorting only the current page (blazing fast)' : 'Sorting entire database (slower but deep)'}
+          style={sortMode === 'instant'
+            ? { background: 'var(--brand-glow)', color: 'var(--brand)', border: '1px solid var(--brand)', fontWeight: 700 }
+            : { background: 'var(--bg-elevated)', color: 'var(--text-secondary)', border: '1px solid var(--border)', fontWeight: 600 }}
         >
           {sortMode === 'instant' ? '⚡ Instant Mode' : '🌐 Deep Mode'}
         </button>
@@ -363,6 +356,10 @@ export default function CommandCenterFilters({
         <button className="btn btn-secondary btn-sm" onClick={toggleKPIs}>
           {showKPIs ? '📉 Hide Stats' : '📈 Show Stats'}
         </button>
+
+        <span style={{ width: 1, height: 18, background: 'var(--border)', margin: '0 3px' }} />
+
+        {/* Group 2: Table Tools */}
         <button className="btn btn-secondary btn-sm" onClick={() => setShowNameDialog(true)}>
           👤 Name Rules
         </button>
@@ -378,22 +375,14 @@ export default function CommandCenterFilters({
             🏷️ Clean Ready Tags
           </button>
         )}
-        <button className="btn btn-brand btn-sm" onClick={() => setShowSaveDialog(true)} style={{ fontWeight: 800 }}>
-          💾 Save Current View
-        </button>
+
+        {/* Group 3: Primary View Save CTA (single non-duplicated copy button already next to Saved Views) */}
         <button
-          type="button"
-          className="btn btn-sm"
-          onClick={openCopyModal}
-          title="Copy saved views to other stores or import from another store"
-          style={{
-            background: 'rgba(59, 130, 246, 0.12)',
-            color: '#3b82f6',
-            border: '1px solid rgba(59, 130, 246, 0.35)',
-            fontWeight: 700,
-          }}
+          className="btn btn-brand btn-sm"
+          onClick={() => setShowSaveDialog(true)}
+          style={{ marginLeft: 'auto', fontWeight: 800 }}
         >
-          📋 Copy View to Store
+          💾 Save Current View
         </button>
       </div>
 

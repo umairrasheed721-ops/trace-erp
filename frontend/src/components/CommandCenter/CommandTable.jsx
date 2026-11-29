@@ -472,32 +472,61 @@ export default function CommandTable({
           color: var(--brand) !important;
           transform: scale(1.15);
         }
+        .command-table-wrapper {
+          position: relative;
+          box-shadow: inset -10px 0 10px -10px rgba(15, 23, 42, 0.14);
+        }
+        .command-table-wrapper tr.row-selected td {
+          background: rgba(124, 58, 237, 0.08) !important;
+        }
+        .command-table-wrapper tr.row-selected td:first-child {
+          box-shadow: inset 3px 0 0 var(--brand);
+        }
       `}</style>
       <div className="table-wrapper command-table-wrapper" style={{ minWidth: '100%', width: '100%' }}>
         <div style={{ 
           background: 'var(--bg-elevated)', 
           borderBottom: '1px solid var(--border)', 
-          padding: '8px 24px', 
-          fontSize: '0.8rem', 
+          padding: '5px 14px', 
+          fontSize: '0.73rem', 
+          color: 'var(--text-secondary)',
           display: 'flex', 
           alignItems: 'center', 
           justifyContent: 'space-between',
+          gap: 10,
           position: 'sticky',
           left: 0,
           zIndex: 10
         }}>
-          <span>
-            💡 <b>Showing {filteredOrders.length.toLocaleString()} of {(filteredOrders.length < allOrders.length || filteredOrders.length < totalCount) ? `${filteredOrders.length.toLocaleString()} (Filtered from ${totalCount.toLocaleString()})` : totalCount.toLocaleString()} matching orders.</b>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span>Showing <b style={{ color: 'var(--text-primary)' }}>{filteredOrders.length.toLocaleString()}</b> of <b style={{ color: 'var(--text-primary)' }}>{(filteredOrders.length < allOrders.length || filteredOrders.length < totalCount) ? `${filteredOrders.length.toLocaleString()} (Filtered from ${totalCount.toLocaleString()})` : totalCount.toLocaleString()}</b> orders</span>
+            {Object.values(colFilters || {}).some(v => String(v || '').trim() !== '') && (
+              <button
+                type="button"
+                onClick={() => { setLocalFilters({}); setColFilters({}); }}
+                style={{
+                  padding: '2px 7px', borderRadius: 6, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer',
+                  background: 'rgba(239, 68, 68, 0.1)', color: '#dc2626', border: '1px solid rgba(239, 68, 68, 0.28)'
+                }}
+              >
+                ✕ Clear Column Filters
+              </button>
+            )}
           </span>
-          {(parentKeyword || parentStatus !== 'All Statuses') && (
-            <button 
-              onClick={clearAllFilters || (() => { setKeyword(''); setColFilters({}); setStatus('All Statuses'); })}
-              className="btn btn-primary btn-sm"
-              style={{ padding: '2px 8px', borderRadius: 4, fontWeight: 'bold', fontSize: '0.7rem' }}
-            >
-              CLEAR ALL FILTERS
-            </button>
-          )}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', opacity: 0.8 }}>⇆ Scroll horizontally for more columns</span>
+            {(parentKeyword || parentStatus !== 'All Statuses') && (
+              <button 
+                onClick={clearAllFilters || (() => { setKeyword(''); setColFilters({}); setStatus('All Statuses'); })}
+                style={{
+                  padding: '2px 8px', borderRadius: 6, fontWeight: 700, fontSize: '0.68rem', cursor: 'pointer',
+                  background: 'var(--bg-surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)'
+                }}
+              >
+                ↺ Reset All
+              </button>
+            )}
+          </div>
         </div>
         
         <table 

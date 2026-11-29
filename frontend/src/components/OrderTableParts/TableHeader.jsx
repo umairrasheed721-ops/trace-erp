@@ -22,9 +22,10 @@ export default function TableHeader({
   return (
     <thead>
       <tr className="header-title-row">
-        <th style={{ width: 40, minWidth: 40, maxWidth: 40, textAlign: 'center' }}>
+        <th style={{ width: 40, minWidth: 40, maxWidth: 40, textAlign: 'center', verticalAlign: 'middle' }}>
           <input 
             type="checkbox" 
+            style={{ verticalAlign: 'middle', cursor: 'pointer' }}
             checked={filteredOrders.length > 0 && selectedIds.length === filteredOrders.length}
             onChange={(e) => {
               if (e.target.checked) setSelectedIds(filteredOrders.map(o => o.id))
@@ -156,37 +157,39 @@ export default function TableHeader({
                       )}
                     </span>
                   </span>
+                ) : col.id === 'customer_name' ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span>{col.label}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setShowNameDialog(true); }}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.7rem', opacity: 0.65, flexShrink: 0, padding: 0, lineHeight: 1 }}
+                      title="Edit Name Rules"
+                    >
+                      🖊️
+                    </button>
+                  </span>
                 ) : col.label}
               </span>
-              <span style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                flexShrink: 0,
-                marginLeft: 6,
-                zIndex: TABLE_CONSTANTS.Z_INDEX.TABLE_HEADER
-              }}>
-                {sortKey === col.id && col.id !== 'ref_number' && col.id !== 'tracking_number' && (
-                  <span style={{ fontSize: '0.65rem', color: 'var(--brand)', flexShrink: 0 }}>
-                    {sortDir === 'asc' ? '▲' : '▼'}
-                  </span>
-                )}
-                {col.id === 'customer_name' && (
-                  <button 
-                    onClick={(e) => { e.stopPropagation(); setShowNameDialog(true); }} 
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.75rem', opacity: 0.6, flexShrink: 0, padding: 0 }}
-                    title="Edit Name Rules"
-                  >
-                    🖊️
-                  </button>
-                )}
-              </span>
+              {sortKey === col.id && col.id !== 'ref_number' && col.id !== 'tracking_number' && (
+                <span style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  flexShrink: 0,
+                  marginLeft: 4,
+                  fontSize: '0.65rem',
+                  color: 'var(--brand)',
+                  zIndex: TABLE_CONSTANTS.Z_INDEX.TABLE_HEADER
+                }}>
+                  {sortDir === 'asc' ? '▲' : '▼'}
+                </span>
+              )}
             </div>
           </th>
         ))}
       </tr>
       <tr className="header-search-row">
-        <th style={{ width: 40, minWidth: 40, maxWidth: 40, padding: '4px 8px' }}></th>
+        <th style={{ width: 40, minWidth: 40, maxWidth: 40, padding: '3px 6px', height: 30 }}></th>
         {cols.map(col => {
           const isFiltered = ['ref_number','customer_name','phone','city','courier','tracking_number','notes','tags'].includes(col.id);
           return (
@@ -194,7 +197,9 @@ export default function TableHeader({
               key={col.id} 
               className={col.id === 'address' ? 'break-words whitespace-normal' : ''}
               style={{ 
-                padding: '4px 8px',
+                padding: '3px 6px',
+                height: 30,
+                verticalAlign: 'middle',
                 width: COLUMN_WIDTHS[col.id] || 120,
                 minWidth: COLUMN_WIDTHS[col.id] || 120,
                 maxWidth: COLUMN_WIDTHS[col.id] || 120,

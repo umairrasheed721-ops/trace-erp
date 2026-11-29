@@ -169,40 +169,38 @@ const CommandTableRow = React.memo(({
                   </button>
                 </div>
                 
-                <span style={{ 
-                  fontSize: '0.55rem', 
-                  opacity: 0.85, 
-                  fontWeight: 'bold',
-                  background: 'rgba(255, 255, 255, 0.08)',
-                  padding: '1px 4px',
-                  borderRadius: '3px',
-                  color: 'var(--text-secondary)',
-                  textTransform: 'uppercase',
-                  border: '1px solid rgba(255, 255, 255, 0.06)',
-                  marginTop: '2px',
-                  letterSpacing: '0.02em',
-                  lineHeight: '1',
-                  display: 'inline-block',
-                  maxWidth: '100%',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap'
-                }}>
-                  {o.store_name && o.store_name !== 'My Store' && o.store_name !== 'Store' ? o.store_name : (o.shop_domain ? o.shop_domain.replace('.myshopify.com', '') : '—')}
-                </span>
-
-                <div style={{ 
-                  fontSize: '0.70rem', 
-                  color: dateAged ? 'var(--orange)' : 'var(--text-muted)', 
-                  fontWeight: dateAged ? 700 : 400,
-                  marginTop: '3px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  whiteSpace: 'nowrap'
-                }}>
-                  <span>{o.order_date || '—'}</span>
-                  {dateAged && <span style={{ fontSize: '0.62rem', color: 'var(--orange)' }}>{daysOld}d</span>}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '3px', flexWrap: 'nowrap', maxWidth: '100%' }}>
+                  <span style={{ 
+                    fontSize: '0.6rem', 
+                    fontWeight: 700,
+                    background: 'var(--bg-elevated)',
+                    padding: '1px 5px',
+                    borderRadius: '4px',
+                    color: 'var(--text-secondary)',
+                    textTransform: 'uppercase',
+                    border: '1px solid var(--border)',
+                    letterSpacing: '0.02em',
+                    lineHeight: '1.3',
+                    display: 'inline-block',
+                    maxWidth: '72px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap'
+                  }}>
+                    {(activeStore && String(o.store_id) === String(activeStore.id) && activeStore.store_name)
+                      ? activeStore.store_name
+                      : (o.store_name && o.store_name !== 'My Store' && o.store_name !== 'Store'
+                          ? o.store_name
+                          : (o.shop_domain ? o.shop_domain.replace('.myshopify.com', '') : '—'))}
+                  </span>
+                  <span style={{ 
+                    fontSize: '0.68rem', 
+                    color: dateAged ? 'var(--orange)' : 'var(--text-muted)', 
+                    fontWeight: dateAged ? 700 : 500,
+                    whiteSpace: 'nowrap'
+                  }}>
+                    {o.order_date || '—'}{dateAged ? ` · ${daysOld}d` : ''}
+                  </span>
                 </div>
               </div>
             </div>
