@@ -212,12 +212,6 @@ router.post('/instaworld', (req, res) => {
       order.id
     );
 
-    // Check for post-delivery feedback scheduling
-    const isDelivered = (mappedStatus === 'Delivered' || rawStatus === 'Delivered');
-    if (isDelivered) {
-      handlePostDeliveryFeedbackCheck(db, order);
-    }
-
     // Broadcast the update in real-time to the frontend
     try {
       broadcast('order_updated', { storeId: order.store_id, shopifyOrderId: order.shopify_order_id });

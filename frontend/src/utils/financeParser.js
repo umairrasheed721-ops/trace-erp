@@ -1,4 +1,5 @@
-import * as XLSX from 'xlsx'
+// xlsx is lazy-loaded on demand inside parseSpreadsheetFile/downloadSampleTemplate
+// so SheetJS (~450KB) never bloats the initial ERP startup bundle.
 
 /**
  * Cleanly parses Pakistani/Excel currency values like "Rs. 3,500", "PKR 2,450.50", "(250)", "1,200"
@@ -153,6 +154,7 @@ export async function parseSpreadsheetFile(file) {
     return text
   }
 
+  const XLSX = await import('xlsx')
   const buffer = await file.arrayBuffer()
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
   const firstSheetName = wb.SheetNames[0]
@@ -170,7 +172,8 @@ export async function parseSpreadsheetFile(file) {
 /**
  * Generate & download a clean 7-column Excel reconciliation template
  */
-export function downloadSampleTemplate() {
+export async function downloadSampleTemplate() {
+  const XLSX = await import('xlsx')
   const sampleData = [
     ['Order ID', 'Tracking', 'Type (D/R)', 'COD', 'Charges', 'CPR', 'Date'],
     ['#TR35118', '26710123456789', 'D', 3500, 340, 'CPR-2026-101', '2026-11-28'],

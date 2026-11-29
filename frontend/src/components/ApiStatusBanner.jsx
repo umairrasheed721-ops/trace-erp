@@ -5,6 +5,7 @@ export default function ApiStatusBanner() {
   const [latency, setLatency] = useState(null);
 
   const checkStatus = async () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const start = Date.now();
     try {
       const res = await fetch('/api/health', { method: 'GET', cache: 'no-store' });
@@ -20,7 +21,7 @@ export default function ApiStatusBanner() {
   };
 
   useEffect(() => {
-    const interval = setInterval(checkStatus, 30000); // Check every 30 seconds
+    const interval = setInterval(checkStatus, 60000); // Check every 60s (paused when tab hidden)
     checkStatus();
     return () => clearInterval(interval);
   }, []);

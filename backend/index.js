@@ -135,12 +135,16 @@ app.use('/uploads', express.static(path.join(DB_DIR, 'uploads')));
 app.use(require('./routes'));
 
 app.use(express.static(path.join(__dirname, 'public'), {
-  etag: false,
-  maxAge: 0,
-  setHeaders: (res, path) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
+  etag: true,
+  setHeaders: (res, filePath) => {
+    // Vite hashed bundles under /assets/ are content-addressed and safe to cache immutably
+    if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
   }
 }));
 
@@ -154,14 +158,7 @@ app.get('*', (req, res) => {
 });
 
 // --- 🚀 START SERVER ---
-const { initWebSocket } = require('./websocket');
-
 const server = app.listen(PORT, () => {
   console.log(`🚀 TRACE ERP Backend running on http://localhost:${PORT}`);
   startup.initPostListen(server); // Initialize post-listen cron, audit, and graceful shutdowns
 });
-
-initWebSocket(server);
-
-const startShopifySyncJob = require('./services/shopifySyncJob');
-startShopifySyncJob(); // Starts the background 15-min interval

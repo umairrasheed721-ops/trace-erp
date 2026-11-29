@@ -307,7 +307,7 @@ export default function Connect() {
                 {filteredConnected.map(st => {
                   const isSelected = selectedStore && String(selectedStore.id) === String(st.id)
                   const isActive = String(activeStoreId) === String(st.id)
-                  const isFrozen = (st.shop_domain || '').toLowerCase().includes(FROZEN_DOMAIN)
+                  const isFrozen = Boolean(Number(st.is_frozen)) || (st.shop_domain || '').toLowerCase().includes(FROZEN_DOMAIN)
                   const isSync = st.sync_status === 'syncing'
                   return (
                     <button

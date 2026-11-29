@@ -26,29 +26,6 @@ const CommandTableRow = React.memo(({
   const navigate = useNavigate();
   const { addToast, activeStore } = useApp();
 
-  const handleAutoCODConfirm = async () => {
-    addToast("⏳ Triggering Auto COD confirmation...", "info");
-    try {
-      const token = localStorage.getItem('trace_token') || localStorage.getItem('token') || '';
-      const res = await fetch('/api/whatsapp-governance/cod-verify/trigger', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ order_id: o.id })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        addToast("✅ Auto COD confirmation message triggered successfully!", "success");
-      } else {
-        addToast(`❌ Failed to trigger Auto COD: ${data.error || 'Unknown error'}`, "error");
-      }
-    } catch (err) {
-      addToast(`❌ Error triggering Auto COD: ${err.message || err}`, "error");
-    }
-  };
-
   const isClear = Math.abs(diff) <= 1;
   const { bg, color } = getStatusColor(o.delivery_status);
   const s = (o.delivery_status||'').toLowerCase();

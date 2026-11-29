@@ -25,8 +25,18 @@ if (!fs.existsSync(DB_DIR)) {
   }
 }
 
+(() => {
 try {
   const db = new DatabaseSync(DB_PATH);
+
+  // Skip redundant legacy boot verification once already completed on this DB
+  try {
+    const done = db.prepare("SELECT value FROM app_settings WHERE key = 'startup_legacy_migration_v1'").get();
+    if (done && done.value === '1') {
+      db.close();
+      return;
+    }
+  } catch (_) {}
 
   // Helper function to check column existence
   function getColumns(tableName) {
@@ -124,6 +134,11 @@ try {
     console.error('⚠️ [Startup Migration] Failed to correct historical Partial payments:', err.message);
   }
 
+  try {
+    db.exec("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)");
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('startup_legacy_migration_v1', '1')").run();
+  } catch (_) {}
+  try { db.close(); } catch (_) {}
   console.log('✔ [Startup Migration] Schema verification completed.');
 } catch (err) {
   console.error('🛑 [Startup Migration] Database schema verification failed:', err.message);
@@ -133,3 +148,4 @@ try {
     throw err;
   }
 }
+})();

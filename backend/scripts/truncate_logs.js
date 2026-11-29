@@ -30,35 +30,28 @@ if (fs.existsSync(DB_PATH)) {
   try {
     const db = new DatabaseSync(DB_PATH);
     
-    // Check row counts before delete
-    let initialCount = 0;
+    // 1. Cap system_logs to newest 5,000 rows (prevents multi-GB SQLite bloat)
+    let deletedTotal = 0;
     try {
-      const res = db.prepare('SELECT COUNT(*) as count FROM whatsapp_messages').get();
-      initialCount = res.count;
-      console.log(`💬 WhatsApp messages before truncation: ${initialCount.toLocaleString()} rows`);
-    } catch(e) {
-      console.log('⚠️ Could not fetch whatsapp_messages count. Maybe table does not exist yet.');
+      const sysCount = db.prepare('SELECT COUNT(*) as count FROM system_logs').get()?.count || 0;
+      if (sysCount > 5000) {
+        const res = db.prepare('DELETE FROM system_logs WHERE id NOT IN (SELECT id FROM system_logs ORDER BY id DESC LIMIT 5000)').run();
+        deletedTotal += res.changes;
+        console.log(`✅ Trimmed ${res.changes.toLocaleString()} stale system_logs rows (kept newest 5,000).`);
+      }
+    } catch (_) {}
+
+    // 2. Truncate legacy whatsapp_messages older than 15 days if any exist
+    try {
+      const res = db.prepare("DELETE FROM whatsapp_messages WHERE created_at < datetime('now', '+5 hours', '-15 days')").run();
+      deletedTotal += res.changes;
+      if (res.changes > 0) console.log(`✅ Deleted ${res.changes.toLocaleString()} old whatsapp_messages rows.`);
+    } catch (_) {}
+
+    if (deletedTotal === 0) {
+      console.log('ℹ️ No stale log rows to truncate.');
       process.exit(0);
     }
-
-    if (initialCount === 0) {
-      console.log('ℹ️ No whatsapp messages to truncate.');
-      process.exit(0);
-    }
-
-    // Truncate messages older than 15 days
-    // Note: created_at format is: YYYY-MM-DD HH:MM:SS (datetime('now', '+5 hours'))
-    console.log('Purging logs older than 15 days...');
-    const result = db.prepare(`
-      DELETE FROM whatsapp_messages 
-      WHERE created_at < datetime('now', '+5 hours', '-15 days')
-    `).run();
-    
-    console.log(`✅ Successfully deleted ${result.changes.toLocaleString()} old log rows.`);
-
-    // Check row count after delete
-    const finalCount = db.prepare('SELECT COUNT(*) as count FROM whatsapp_messages').get().count;
-    console.log(`💬 WhatsApp messages after truncation: ${finalCount.toLocaleString()} rows`);
 
     // Run VACUUM to reclaim space from deleted records
     console.log('🧹 Reclaiming empty space via database VACUUM...');

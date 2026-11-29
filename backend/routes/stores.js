@@ -33,6 +33,8 @@ const STORE_SELECT_COLS = `
   CASE WHEN meta_access_token IS NOT NULL AND meta_access_token != '' THEN 1 ELSE 0 END as has_meta_token,
   wa_phone_number_id, wa_webhook_verify_token,
   CASE WHEN wa_access_token IS NOT NULL AND wa_access_token != '' THEN 1 ELSE 0 END as has_wa_token,
+  COALESCE(is_frozen, 0) as is_frozen,
+  COALESCE(frozen_at, '') as frozen_at,
   CASE WHEN access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING' THEN 1 ELSE 0 END as is_connected
 `;
 
@@ -544,6 +546,56 @@ router.post('/:id/reauth', (req, res) => {
   }
 });
 
+// PUT /api/stores/:id/freeze - Freeze or unfreeze a store to stop all background syncs & save Railway CPU/billing
+router.put('/:id/freeze', (req, res) => {
+  try {
+    if (req.user && req.user.role !== 'admin') {
+      return res.status(403).json({ success: false, error: 'Only admins can freeze or unfreeze stores.' });
+    }
+    const store = db.prepare('SELECT id, store_name, shop_domain, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE id = ?').get(req.params.id);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+
+    const targetFrozen = req.body?.is_frozen !== undefined
+      ? (req.body.is_frozen ? 1 : 0)
+      : (Number(store.is_frozen) ? 0 : 1);
+
+    // Permanently frozen legacy store cannot be unfrozen
+    if (targetFrozen === 0 && String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+      return res.status(403).json({ success: false, error: 'Legacy store 1i7tnb-bb.myshopify.com is permanently frozen.' });
+    }
+
+    const pktNow = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+    if (targetFrozen === 1) {
+      db.prepare(`
+        UPDATE stores
+        SET is_frozen = 1, frozen_at = ?, sync_abort = 1, sync_status = 'idle', sync_progress = 'Frozen (All Syncs Paused)'
+        WHERE id = ?
+      `).run(pktNow, store.id);
+      if (global.syncProgress && global.syncProgress[store.id]) {
+        global.syncProgress[store.id].abort = true;
+      }
+    } else {
+      db.prepare(`
+        UPDATE stores
+        SET is_frozen = 0, frozen_at = '', sync_abort = 0, sync_progress = 'Ready'
+        WHERE id = ?
+      `).run(store.id);
+    }
+
+    res.json({
+      success: true,
+      id: store.id,
+      is_frozen: targetFrozen,
+      frozen_at: targetFrozen ? pktNow : '',
+      message: targetFrozen
+        ? `❄️ ${store.store_name || store.shop_domain} frozen — all background syncs & webhooks paused.`
+        : `🔥 ${store.store_name || store.shop_domain} unfrozen — live syncs resumed.`,
+    });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
 // POST /api/stores/:id/abort-sync - Abort stuck or running historical sync
 router.post('/:id/abort-sync', (req, res) => {
   try {
@@ -619,6 +671,9 @@ router.post('/:id/deep-sync', async (req, res) => {
   const { fetchShopifyOrders } = require('../engines/shopify');
   const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(req.params.id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+    return res.status(423).json({ error: '❄️ Store is frozen. Unfreeze it in Connect Store to run syncs.' });
+  }
 
   const { startDate, syncStatus = true, syncCosts = true } = req.body;
 
@@ -647,6 +702,9 @@ router.post('/:id/sync-order', async (req, res) => {
   const { syncOrderByNumber } = require('../engines/shopify');
   const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(req.params.id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+    return res.status(423).json({ error: '❄️ Store is frozen. Unfreeze it in Connect Store to sync orders.' });
+  }
 
   const { orderName } = req.body;
   if (!orderName) return res.status(400).json({ error: 'orderName required (e.g. #16374)' });

@@ -45,8 +45,10 @@ export default function StoreDetailWorkspace({
   const [sniperLogs, setSniperLogs] = useState([])
   const [pickupLocations, setPickupLocations] = useState([])
   const [pickupFetching, setPickupFetching] = useState(false)
+  const [freezeBusy, setFreezeBusy] = useState(false)
 
-  const isFrozen = (store.shop_domain || '').toLowerCase().includes(FROZEN_DOMAIN)
+  const isPermanentlyFrozen = (store.shop_domain || '').toLowerCase().includes(FROZEN_DOMAIN)
+  const isFrozen = Boolean(Number(store.is_frozen)) || isPermanentlyFrozen
   const isSyncing = store.sync_status === 'syncing'
   const progressPct = store.sync_total > 0
     ? Math.min(Math.round((store.sync_processed / store.sync_total) * 100), 99)
@@ -98,9 +100,36 @@ export default function StoreDetailWorkspace({
       .then(d => { if (!cancelled && d) setStats(d) })
       .catch(() => {})
 
-    runHealthAudit(true, () => cancelled)
+    // Skip automatic live Shopify/Courier API audit for frozen stores to save Railway & API requests
+    if (!isFrozen) {
+      runHealthAudit(true, () => cancelled)
+    }
     return () => { cancelled = true }
-  }, [store.id])
+  }, [store.id, isFrozen])
+
+  const handleToggleFreeze = async () => {
+    if (isPermanentlyFrozen || freezeBusy) return
+    const nextFrozen = !isFrozen
+    setFreezeBusy(true)
+    try {
+      const res = await fetch(`/api/stores/${store.id}/freeze`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_frozen: nextFrozen }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.success) {
+        addToast(data.message || (nextFrozen ? '❄️ Store frozen!' : '🔥 Store unfrozen!'), nextFrozen ? 'info' : 'success', 3500)
+        await onRefreshFleet?.(true)
+      } else {
+        addToast(`❌ ${data.error || 'Failed to update freeze state'}`, 'error')
+      }
+    } catch (err) {
+      addToast(`❌ ${err.message}`, 'error')
+    } finally {
+      setFreezeBusy(false)
+    }
+  }
 
   const runHealthAudit = async (silent = false, isCancelled = () => false) => {
     setHealthLoading(true)
@@ -482,8 +511,10 @@ export default function StoreDetailWorkspace({
               {isFrozen && (
                 <span style={{
                   fontSize: '0.68rem', fontWeight: 800, padding: '2px 9px', borderRadius: 20,
-                  background: 'rgba(59,130,246,0.12)', color: '#2563eb', border: '1px solid rgba(59,130,246,0.3)'
-                }}>❄️ FROZEN (Theme Sync Excluded)</span>
+                  background: 'rgba(59,130,246,0.14)', color: '#2563eb', border: '1px solid rgba(59,130,246,0.35)'
+                }}>
+                  {isPermanentlyFrozen ? '❄️ PERMANENTLY FROZEN' : '❄️ FROZEN · Syncs Paused'}
+                </span>
               )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4, flexWrap: 'wrap', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -544,8 +575,76 @@ export default function StoreDetailWorkspace({
           >
             {healthLoading ? '⏳ Checking...' : '🩺 Live Health Audit'}
           </button>
+          <button
+            type="button"
+            disabled={isPermanentlyFrozen || freezeBusy}
+            onClick={handleToggleFreeze}
+            title={
+              isPermanentlyFrozen
+                ? 'Legacy store is permanently frozen'
+                : isFrozen
+                  ? 'Resume all Shopify, Courier, Webhook & Email background syncs'
+                  : 'Pause all Shopify, Courier, Webhook, Watchdog & Email syncs to save Railway CPU & billing'
+            }
+            style={{
+              padding: '7px 13px',
+              borderRadius: 9,
+              cursor: (isPermanentlyFrozen || freezeBusy) ? 'not-allowed' : 'pointer',
+              opacity: isPermanentlyFrozen ? 0.55 : 1,
+              background: isFrozen ? 'rgba(249, 115, 22, 0.12)' : 'rgba(59, 130, 246, 0.11)',
+              border: `1px solid ${isFrozen ? 'rgba(249, 115, 22, 0.38)' : 'rgba(59, 130, 246, 0.35)'}`,
+              color: isFrozen ? '#ea580c' : '#2563eb',
+              fontSize: '0.76rem',
+              fontWeight: 800,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {freezeBusy
+              ? '⏳ Saving...'
+              : isPermanentlyFrozen
+                ? '❄️ Permanently Frozen'
+                : isFrozen
+                  ? '🔥 Unfreeze Store'
+                  : '❄️ Freeze Store'}
+          </button>
         </div>
       </div>
+
+      {/* ─── Frozen Store Notice Banner ─── */}
+      {isFrozen && (
+        <div style={{
+          padding: '10px 22px',
+          borderBottom: '1px solid rgba(59,130,246,0.22)',
+          background: 'rgba(59,130,246,0.07)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          flexWrap: 'wrap',
+          fontSize: '0.76rem',
+        }}>
+          <div style={{ color: 'var(--text-primary)', lineHeight: 1.4 }}>
+            <strong style={{ color: '#2563eb' }}>❄️ Store Frozen</strong>
+            {store.frozen_at ? <span style={{ color: 'var(--text-muted)' }}> (since {store.frozen_at})</span> : null}
+            {' — '}
+            All Shopify polling, Courier tracking syncs, Watchdog audits, Webhooks, Theme pushes &amp; Email crons are <strong>PAUSED</strong> to keep Railway CPU/billing low. Historical orders, PNL &amp; Finance remain viewable.
+          </div>
+          {!isPermanentlyFrozen && (
+            <button
+              type="button"
+              disabled={freezeBusy}
+              onClick={handleToggleFreeze}
+              style={{
+                padding: '5px 11px', borderRadius: 8, cursor: 'pointer',
+                background: 'rgba(249,115,22,0.14)', border: '1px solid rgba(249,115,22,0.38)',
+                color: '#ea580c', fontSize: '0.73rem', fontWeight: 800, whiteSpace: 'nowrap',
+              }}
+            >
+              🔥 Resume Syncs
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ─── Live Sync Banner (if syncing) ─── */}
       {isSyncing && (

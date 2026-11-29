@@ -11,7 +11,7 @@ export default function PriceDriftBanner() {
   const [dismissed, setDismissed] = useState(false);
 
   const fetchDriftSummary = async () => {
-    if (!activeStoreId) return;
+    if (!activeStoreId || (typeof document !== 'undefined' && document.hidden)) return;
     try {
       const res = await fetch(`/api/cost-manager/drift-summary?store_id=${activeStoreId}`);
       if (res.ok) {

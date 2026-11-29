@@ -182,6 +182,9 @@ router.post('/start', async (req, res) => {
     if (!store) {
       return res.status(404).json({ error: 'Store not found' });
     }
+    if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+      return res.status(423).json({ error: '❄️ Store is frozen — unfreeze it in Connect Store before syncing.' });
+    }
 
     const { fetchShopifyOrders, syncOrderByNumber } = require('../engines/shopify');
     const { syncPostEx, syncInstaworld } = require('../engines/tracking');

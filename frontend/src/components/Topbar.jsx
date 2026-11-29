@@ -84,30 +84,19 @@ export default function Topbar() {
     }, 600);
   };
 
-  // 🔔 Live Monitor Alert Counters Engine
+  // 🔔 Live Monitor Alert Counters Engine (skips background tabs & dead /api/monitors endpoints)
   useEffect(() => {
     if (!activeStoreId) return;
     const fetchCounts = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
-        const [advRes, stuckRes, driftRes] = await Promise.all([
-          fetch(`/api/monitors/advice?store_id=${activeStoreId}`),
-          fetch(`/api/monitors/stuck?store_id=${activeStoreId}`),
-          fetch(`/api/cost-manager/drift-summary?store_id=${activeStoreId}`)
-        ]);
-        if (advRes.ok) {
-          const advData = await advRes.json();
-          setAdviceCount(Array.isArray(advData) ? advData.length : (advData.total || 0));
-        }
-        if (stuckRes.ok) {
-          const stuckData = await stuckRes.json();
-          setStuckCount(Array.isArray(stuckData) ? stuckData.length : (stuckData.total || 0));
-        }
+        const driftRes = await fetch(`/api/cost-manager/drift-summary?store_id=${activeStoreId}`);
         if (driftRes && driftRes.ok) {
           const driftData = await driftRes.json();
           setDriftCount(driftData.drift_count || 0);
         }
       } catch (e) {
-        console.warn('Failed to fetch monitor alert counts:', e.message);
+        console.warn('Failed to fetch drift alert count:', e.message);
       }
     };
 

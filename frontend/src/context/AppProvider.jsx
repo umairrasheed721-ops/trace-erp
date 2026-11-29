@@ -157,19 +157,6 @@ export default function AppProvider({ children }) {
   useEffect(() => {
     if (!activeStoreId || !token) return
     localStorage.setItem('activeStoreId', activeStoreId)
-    Promise.all([
-      fetch(`/api/monitors/stuck?store_id=${activeStoreId}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      }).then(r => r.json()),
-      fetch(`/api/monitors/advice?store_id=${activeStoreId}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      }).then(r => r.json()),
-    ]).then(([stuck, advice]) => {
-      setBadgeCounts({
-        stuck: Array.isArray(stuck) ? stuck.length : 0,
-        advice: Array.isArray(advice) ? advice.length : 0,
-      })
-    }).catch(() => {})
   }, [activeStoreId, token])
 
   const activeStore = stores.find(s => s.id === activeStoreId)

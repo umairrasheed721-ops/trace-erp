@@ -40,15 +40,12 @@ const usersRoutes       = safeRequire('./users',        'Users');
 const webhooksRoutes    = safeRequire('./webhooks',     'Webhooks');
 const publicRoutes      = safeRequire('./public',       'Public');
 const templatesRoutes   = safeRequire('./templates',    'Templates');
-const statusMappingsRoutes = safeRequire('./status-mappings', 'StatusMappings');
-const schedulerRoutes   = safeRequire('./scheduler',    'SchedulerAPI');
 const costManagerRoutes = safeRequire('./cost-manager', 'CostManager');
 const syncRoutes        = safeRequire('./sync',         'Sync');
 const customerSuccessRoutes = safeRequire('./customer-success', 'CustomerSuccess');
 const settingsRoutes    = safeRequire('./settings',     'Settings');
 const citiesRoutes      = require('./cities');
 const bulkRoutes        = require('./bulk_booking');
-const postexRoutes      = safeRequire('./postex',       'PostEx');
 const reviewsRoutes     = safeRequire('./reviews',      'Reviews');
 const remarketingRoutes = safeRequire('./remarketing',  'Remarketing');
 const poLedgerRoutes    = safeRequire('./po-ledger',    'PoLedger');
@@ -69,15 +66,12 @@ router.use('/api/users', usersRoutes);
 router.use('/api/webhooks', webhooksRoutes);
 router.use('/api/public', publicRoutes);
 router.use('/api/templates', templatesRoutes);
-router.use('/api/status-mappings', statusMappingsRoutes);
 router.use('/api/cost-manager', costManagerRoutes);
 router.use('/api/sync', syncRoutes);
-router.use('/api/scheduler', schedulerRoutes);
 router.use('/api/customer-success', customerSuccessRoutes);
 router.use('/api/settings', settingsRoutes);
 router.use('/api/cities', citiesRoutes);
 router.use('/api/bulk', bulkRoutes);
-router.use('/api/postex', postexRoutes);
 router.use('/api/reviews', reviewsRoutes);
 router.use('/api/remarketing', remarketingRoutes);
 router.use('/api/po-ledger', poLedgerRoutes);
@@ -135,31 +129,9 @@ router.get('/api/logistics/couriers', (req, res, next) => {
   ordersRoutes(req, res, next);
 });
 
-// ⚡ GET RABBI TRENDS ACCESS TOKEN FOR LOCAL SCRIPTS ⚡
-router.get('/api/public/get-rabbi-token', (req, res) => {
-  try {
-    const store = db.prepare("SELECT shop_domain, access_token FROM stores WHERE shop_domain LIKE '%72d3a1-e7%' AND access_token IS NOT NULL AND access_token != 'PENDING'").get();
-    if (!store) return res.status(404).json({ error: 'Rabbi Trends store not found or token missing' });
-    res.json({ domain: store.shop_domain, token: store.access_token });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ⚡ GET ACE 2 ACCESS TOKEN FOR LOCAL SCRIPTS ⚡
-router.get('/api/public/get-ace2-token', (req, res) => {
-  try {
-    const store = db.prepare("SELECT shop_domain, access_token FROM stores WHERE shop_domain LIKE '%1vhrbj%' AND access_token IS NOT NULL AND access_token != 'PENDING'").get();
-    if (!store) return res.status(404).json({ error: 'ACE 2 store not found or token missing' });
-    res.json({ domain: store.shop_domain, token: store.access_token });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Permanently frozen Shopify stores — excluded from all theme & metafield pushes (ERP order history preserved)
+// Permanently frozen Shopify stores + user-frozen stores (is_frozen = 1) — excluded from all theme & metafield pushes
 const FROZEN_THEME_STORE_DOMAINS = ['1i7tnb-bb.myshopify.com'];
-const isActiveThemeStore = (s) => s && !FROZEN_THEME_STORE_DOMAINS.includes(String(s.shop_domain || '').toLowerCase());
+const isActiveThemeStore = (s) => s && !Number(s.is_frozen) && !FROZEN_THEME_STORE_DOMAINS.includes(String(s.shop_domain || '').toLowerCase());
 
 // ⚡ GET ALL CONNECTED STORES — For local theme push scripts ⚡
 // Usage: GET /api/public/get-all-stores?key=trace-erp-deploy-2024
@@ -171,7 +143,7 @@ router.get('/api/public/get-all-stores', (req, res) => {
   }
   try {
     const stores = db.prepare(
-      "SELECT id, store_name, shop_domain, access_token FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING' ORDER BY id"
+      "SELECT id, store_name, shop_domain, access_token, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING' ORDER BY id"
     ).all().filter(isActiveThemeStore);
     res.json({ stores, count: stores.length });
   } catch (err) {
@@ -179,13 +151,11 @@ router.get('/api/public/get-all-stores', (req, res) => {
   }
 });
 
-
-
 // ⚡ AUTOMATIC MULTI-STORE METAFIELD REGISTRATION ENDPOINT ⚡
 router.get('/api/public/sync-metafields-all', async (req, res) => {
   const { syncStoreMetafields } = require('../services/themeMetafieldsService');
   try {
-    const stores = db.prepare("SELECT id, shop_domain, store_name, access_token FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING'").all().filter(isActiveThemeStore);
+    const stores = db.prepare("SELECT id, shop_domain, store_name, access_token, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING'").all().filter(isActiveThemeStore);
     const results = [];
     for (const store of stores) {
       const storeRes = await syncStoreMetafields(store, { pin: true });
@@ -230,7 +200,7 @@ router.get('/api/public/deploy-theme-all', async (req, res) => {
   const themeDir = path.join(__dirname, '../../shopify_theme');
 
   try {
-    const stores = db.prepare("SELECT id, shop_domain, store_name, access_token FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING'").all().filter(isActiveThemeStore);
+    const stores = db.prepare("SELECT id, shop_domain, store_name, access_token, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING'").all().filter(isActiveThemeStore);
     const results = [];
 
     for (const store of stores) {
@@ -321,11 +291,11 @@ router.post('/api/public/upload-theme-asset', async (req, res) => {
   try {
     let store;
     if (store_id) {
-      store = db.prepare('SELECT id, shop_domain, access_token FROM stores WHERE id = ?').get(Number(store_id));
+      store = db.prepare('SELECT id, shop_domain, access_token, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE id = ?').get(Number(store_id));
     } else if (domain) {
-      store = db.prepare('SELECT id, shop_domain, access_token FROM stores WHERE shop_domain = ? OR shop_domain LIKE ?').get(domain, `%${domain}%`);
+      store = db.prepare('SELECT id, shop_domain, access_token, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE shop_domain = ? OR shop_domain LIKE ?').get(domain, `%${domain}%`);
     } else {
-      store = db.prepare("SELECT id, shop_domain, access_token FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING' LIMIT 1").get();
+      store = db.prepare("SELECT id, shop_domain, access_token, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING' LIMIT 1").get();
     }
 
     if (!store || !store.access_token) {
@@ -441,72 +411,14 @@ router.get('/api/admin/logs', (req, res) => {
   res.send(stats.logBuffer.map(l => `[${l.ts}] ${l.level}: ${l.msg}`).join('\n'));
 });
 
-// Incoming media local proxy serving route (prevents ephemeral link expiry)
-router.get('/api/media/:filename', async (req, res) => {
-  try {
-    const fsPromises = require('fs').promises;
-    const filename = path.basename(req.params.filename);
-    const storageDir = process.env.MEDIA_STORAGE_DIR 
-      ? path.resolve(process.env.MEDIA_STORAGE_DIR)
-      : path.join(DB_DIR || '/app/data', 'media');
-    let filePath = path.join(storageDir, filename);
-
-    try {
-      await fsPromises.access(filePath);
-    } catch (err) {
-      const fallbackPath = path.join(process.cwd(), 'storage', 'media', filename);
-      try {
-        await fsPromises.access(fallbackPath);
-        filePath = fallbackPath;
-      } catch (fallbackErr) {
-        console.warn(`⚠️ Media file not found: ${filePath}`);
-        return res.status(404).json({ error: 'Media file not found' });
-      }
-    }
-
-    const userTenantId = req.user?.tenant_id || 'default';
-    const targetUrl = `/api/media/${filename}`;
-
-    const tenantContext = require('../tenant-context');
-    const hasMedia = tenantContext.run(userTenantId, () => {
-      const { db } = require('../db');
-      try {
-        const row = db.prepare("SELECT id FROM whatsapp_messages WHERE media_url = ? LIMIT 1").get(targetUrl);
-        return !!row;
-      } catch (err) {
-        console.error(`Error querying media in tenant [${userTenantId}]:`, err.message);
-        return false;
-      }
-    });
-
-    if (!hasMedia) {
-      console.error(`🛑 Access denied: Media file [${filename}] does not belong to tenant [${userTenantId}]`);
-      return res.status(403).json({ error: 'Access denied: Tenant mismatch or media not found' });
-    }
-
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    return res.sendFile(filePath);
-  } catch (error) {
-    console.error(`[MEDIA_PROXY_ROUTE_ERROR]: ${error.message}`);
-    return res.status(500).json({ error: 'Internal server error serving media proxy' });
-  }
-});
-
 // Indestructible Health Check
 router.get('/api/health', (req, res) => {
-  let waBotStatus = 'DECOUPLED';
-  try {
-    const botPath = require.resolve('../engines/whatsapp_bot');
-    const waBot = require.cache[botPath]?.exports;
-    if (waBot) waBotStatus = waBot.getStatus().status;
-  } catch (_) {}
-
   res.json({
     status: 'ALIVE',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
     memory: process.memoryUsage(),
-    wa_bot: waBotStatus,
+    wa_bot: 'DECOUPLED',
     failedModules: Object.entries(moduleRegistry)
       .filter(([, v]) => v.status === 'FAILED')
       .map(([k]) => k),

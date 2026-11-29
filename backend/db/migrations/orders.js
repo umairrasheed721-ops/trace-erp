@@ -1695,6 +1695,24 @@ module.exports = [
     } catch (e) {
       console.error('Migration #61 failed:', e.message);
     }
+  },
+
+  // 62. Store Freeze toggle columns (is_frozen, frozen_at) — pauses all background syncs & saves Railway CPU/billing
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(stores)').all().map(c => c.name);
+      if (!cols.includes('is_frozen')) db.prepare('ALTER TABLE stores ADD COLUMN is_frozen INTEGER DEFAULT 0').run();
+      if (!cols.includes('frozen_at')) db.prepare("ALTER TABLE stores ADD COLUMN frozen_at TEXT DEFAULT ''").run();
+      // Auto-mark legacy permanently frozen store
+      db.prepare(`
+        UPDATE stores
+        SET is_frozen = 1, frozen_at = COALESCE(NULLIF(frozen_at, ''), datetime('now', '+5 hours'))
+        WHERE LOWER(COALESCE(shop_domain, '')) = '1i7tnb-bb.myshopify.com' AND COALESCE(is_frozen, 0) = 0
+      `).run();
+      console.log('✅ [Migration #62] Store Freeze columns (is_frozen, frozen_at) verified.');
+    } catch (e) {
+      console.error('Migration #62 failed:', e.message);
+    }
   }
 ];
 

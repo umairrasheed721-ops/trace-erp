@@ -183,6 +183,11 @@ module.exports = async function handleShopifyWebhook(req, res) {
       return res.status(404).send('Store not found');
     }
 
+    // Store Freeze Guard: ignore webhooks silently with 200 OK so Shopify doesn't retry and Railway uses 0 CPU
+    if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+      return res.status(200).send('OK (Store Frozen)');
+    }
+
     // Process inside the matched tenant context
     await tenantContext.run(matchedTenantId, async () => {
       if (topic && topic.startsWith('products/')) {

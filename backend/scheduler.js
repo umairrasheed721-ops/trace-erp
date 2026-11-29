@@ -3,13 +3,31 @@ const { db, DB_DIR } = require('./db');
 const { fetchShopifyOrders, refreshShopifyUpdates } = require('./engines/shopify');
 const { syncPostEx, syncInstaworld } = require('./engines/tracking');
 const { runWatchdog } = require('./engines/watchdog');
-const { getShopifyInventoryCosts } = require('./engines/shopify_finance');
-let runSniperScan = async () => {};
-try { ({ runSniperScan } = require('./engines/sniper')); } catch (_) {}
 const tenantContext = require('./tenant-context');
 const fs = require('fs');
 const { sendReviewRequestEmail } = require('./services/reviewEmailService');
 const { recordSyncEvent } = require('./services/syncHistoryService');
+
+// Single source of truth for active syncable stores — excludes frozen stores & permanently frozen legacy domain
+function getActiveSyncStores() {
+  try {
+    return db.prepare(`
+      SELECT * FROM stores
+      WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING'
+        AND COALESCE(is_frozen, 0) = 0
+        AND LOWER(COALESCE(shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+      ORDER BY id ASC
+    `).all();
+  } catch (_) {
+    // Fallback if is_frozen column isn't added yet on first boot
+    return db.prepare(`
+      SELECT * FROM stores
+      WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING'
+        AND LOWER(COALESCE(shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+      ORDER BY id ASC
+    `).all();
+  }
+}
 
 function getAllTenants() {
   const tenants = ['default'];
@@ -87,7 +105,7 @@ async function runDynamicScheduler() {
           db.prepare('UPDATE sync_schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?')
             .run(now.toISOString(), newNextRun.toISOString(), s.id);
 
-          const stores = db.prepare("SELECT * FROM stores").all();
+          const stores = getActiveSyncStores();
           for (const store of stores) {
             try {
               const res = s.courier === 'PostEx'
@@ -138,10 +156,10 @@ async function sendReviewEmails(daysWindow = 7, targetStoreId = null) {
     const windowDays = parseInt(daysWindow) || 7;
     const isManualSingleStore = Boolean(targetStoreId);
 
-    // Resolve store list: either single requested store (manual button) or all connected stores (daily cron)
+    // Resolve store list: either single requested store (manual button) or all active non-frozen stores (daily cron)
     const stores = isManualSingleStore
       ? [{ id: Number(targetStoreId), store_name: `Store #${targetStoreId}` }]
-      : db.prepare('SELECT id, store_name FROM stores ORDER BY id ASC').all();
+      : getActiveSyncStores();
 
     let totalProcessed = 0;
     let totalSent = 0;
@@ -275,15 +293,13 @@ module.exports = function schedulerInit() {
   // 1. Every 1 minute: Check for due dynamic syncs
   cron.schedule('* * * * *', runDynamicScheduler);
 
-  // 1b. Every 2 minutes: Automated background Shopify order ingestion (Zero-Miss Polling)
-  cron.schedule('*/2 * * * *', async () => {
-    console.log('🔄 [CRON] 2-minute Shopify order ingestion polling starting...');
-    await runMultiTenant('shopify_poll_2m', async (tenantId) => {
+  // 1b. Every 5 minutes: Automated background Shopify order ingestion (webhooks handle real-time; 5m fallback saves Railway CPU)
+  cron.schedule('*/5 * * * *', async () => {
+    await runMultiTenant('shopify_poll_5m', async (tenantId) => {
       try {
-        const stores = db.prepare("SELECT * FROM stores").all();
+        const stores = getActiveSyncStores();
         for (const store of stores) {
           try {
-            console.log(`[Shopify Poll] Fetching orders for store ${store.shop_domain} (Tenant: ${tenantId})...`);
             const r = await fetchShopifyOrders(store);
             if ((r?.added || 0) > 0 || (r?.failed || 0) > 0) {
               recordSyncEvent({
@@ -306,13 +322,11 @@ module.exports = function schedulerInit() {
     });
   });
 
-
-  // 3. Every 3 minutes: Refresh recent Shopify updates (Fulfillments, notes, status changes)
-  cron.schedule('*/3 * * * *', async () => {
-    console.log('🔄 [CRON] 3-minute Shopify updates refresh starting...');
-    await runMultiTenant('shopify_refresh_3m', async (tenantId) => {
+  // 3. Every 10 minutes: Refresh recent Shopify updates (webhooks handle real-time; 10m fallback saves Railway CPU)
+  cron.schedule('*/10 * * * *', async () => {
+    await runMultiTenant('shopify_refresh_10m', async (tenantId) => {
       try {
-        const stores = db.prepare("SELECT * FROM stores").all();
+        const stores = getActiveSyncStores();
         for (const store of stores) {
           try { await refreshShopifyUpdates(store); } catch (e) { console.error(`[CRON] Refresh error for store ${store.shop_domain} (Tenant: ${tenantId}):`, e.message); }
         }
@@ -325,7 +339,7 @@ module.exports = function schedulerInit() {
     console.log('🌙 [CRON] Nightly deep reconcile starting (7-day lookback)...');
     await runMultiTenant('shopify_deep_reconcile_nightly', async (tenantId) => {
       try {
-        const stores = db.prepare("SELECT * FROM stores").all();
+        const stores = getActiveSyncStores();
         for (const store of stores) {
           try {
             const r = await refreshShopifyUpdates(store, null, { deepReconcile: true });
@@ -358,12 +372,11 @@ module.exports = function schedulerInit() {
     });
   });
 
-  // 4. Every 5 minutes: Watchdog & Courier audit
-  cron.schedule('*/5 * * * *', async () => {
-    console.log('🐕 [CRON] Watchdog audit starting...');
-    await runMultiTenant('watchdog_audit_5m', async (tenantId) => {
+  // 4. Every 15 minutes: Watchdog & Courier audit (relaxed from 5m to save Railway CPU)
+  cron.schedule('*/15 * * * *', async () => {
+    await runMultiTenant('watchdog_audit_15m', async (tenantId) => {
       try {
-        const stores = db.prepare("SELECT * FROM stores").all();
+        const stores = getActiveSyncStores();
         for (const store of stores) {
           try { await runWatchdog(store); } catch (e) { console.error(`[CRON] Watchdog error for store ${store.shop_domain} (Tenant: ${tenantId}):`, e.message); }
         }
@@ -376,7 +389,7 @@ module.exports = function schedulerInit() {
     console.log('📦 [CRON] Automated 6-hour inventory & cost sync starting...');
     await runMultiTenant('inventory_sync_6h', async (tenantId) => {
       try {
-        const stores = db.prepare("SELECT * FROM stores").all();
+        const stores = getActiveSyncStores();
         for (const store of stores) {
           try { await syncStoreInventoryAndCosts(store); } catch (e) { console.error(`[CRON] Catalog sync error for store ${store.shop_domain} (Tenant: ${tenantId}):`, e.message); }
         }
@@ -397,50 +410,13 @@ module.exports = function schedulerInit() {
     });
   });
 
-  // 6. Every 2 hours: Stuck Parcel Sniper — auto-alert customers with stuck parcels
-  cron.schedule('0 */2 * * *', async () => {
-    console.log('🎯 [CRON] Stuck Parcel Sniper scan starting...');
-    await runMultiTenant('parcel_sniper_2h', async (tenantId) => {
-      try { await runSniperScan(); } catch (e) { console.error(`Sniper cron error (Tenant: ${tenantId}):`, e.message); }
-    });
-  });
-
-  // 7. Every day at midnight: Automated database backups
-  cron.schedule('0 0 * * *', async () => {
-    console.log('💾 [CRON] Starting daily database backup...');
-    await runMultiTenant('db_backup_daily', async (tenantId) => {
-      try {
-        if (typeof db.backupDatabase === 'function') {
-          db.backupDatabase();
-        }
-      } catch (e) {
-        console.error(`Backup cron error (Tenant: ${tenantId}):`, e.message);
-      }
-    });
-  });
-
-  // 8. Every day at midnight UTC: Nightly Self-Learning Audit Loop
-  cron.schedule('0 0 * * *', async () => {
-    console.log('🌙 [CRON] Starting Self-Learning Audit Loop...');
-    await runMultiTenant('self_learning_audit_daily', async (tenantId) => {
-      try {
-        const { runNightlyAuditService } = require('./engines/audit_service');
-        await runNightlyAuditService();
-      } catch (e) {
-        console.error(`[Audit Cron Error] (Tenant: ${tenantId}):`, e.message);
-      }
-    });
-  }, {
-    timezone: "UTC"
-  });
-
-  // 9. Every day at 1:00 AM: Pull full Shopify product catalog and sync to local cache
+  // 6. Every day at 1:00 AM: Pull full Shopify product catalog and sync to local cache (active non-frozen stores only)
   cron.schedule('0 1 * * *', async () => {
     console.log('🔄 [CRON] Starting daily full Shopify catalog pull & sync...');
     const { syncFullProductCatalog } = require('./engines/shopify');
     await runMultiTenant('full_catalog_sync_daily', async (tenantId) => {
       try {
-        const stores = db.prepare("SELECT * FROM stores").all();
+        const stores = getActiveSyncStores();
         for (const store of stores) {
           try { await syncFullProductCatalog(store); } catch (e) { console.error(`Full catalog sync cron error for store ${store.shop_domain} (Tenant: ${tenantId}):`, e.message); }
         }
@@ -448,20 +424,7 @@ module.exports = function schedulerInit() {
     });
   });
 
-  // 10. Every day at 2:00 AM: Purge old media files from Google Drive and SQLite
-  cron.schedule('0 2 * * *', async () => {
-    console.log('🗑️ [CRON] Starting daily WhatsApp media purge cycle...');
-    await runMultiTenant('media_purge_daily', async (tenantId) => {
-      try {
-        const { runPurge } = require('./scripts/purge_old_media');
-        await runPurge();
-      } catch (e) {
-        console.error(`Media purge cron error (Tenant: ${tenantId}):`, e.message);
-      }
-    });
-  });
-
-  // 11. Every day at 3:00 AM: Clean up sync_journal and report files older than 3 days
+  // 7. Every day at 3:00 AM: Clean up sync_journal and report files older than 3 days
   cron.schedule('0 3 * * *', async () => {
     console.log('🗑️ [CRON] Sync journal auto-cleanup starting...');
     await runMultiTenant('journal_cleanup_daily', async (tenantId) => {
@@ -474,45 +437,21 @@ module.exports = function schedulerInit() {
     });
   });
 
-  // 12. Every day at 3:30 AM: Clean up reconciliation sessions older than 3 days
+  // 8. Every day at 3:30 AM: Clean up reconciliation sessions older than 3 days & cap system_logs at 5,000 rows
   cron.schedule('30 3 * * *', async () => {
-    console.log('🗑️ [CRON] Reconciliation history auto-cleanup starting...');
-    try {
-      const fs = require('fs');
-      const path = require('path');
-      const { DatabaseSync } = require('node:sqlite');
-      
-      const defaultDbPath = process.env.NODE_ENV === 'production' || 
-                           process.env.RAILWAY_ENVIRONMENT !== undefined ||
-                           process.env.BOT_ENABLED === 'true'
-        ? '/app/data/trace_erp.db' 
-        : path.join(__dirname, 'trace_erp.db');
-      const DB_PATH = path.resolve(process.env.DB_PATH || defaultDbPath);
-      const DB_DIR = path.dirname(DB_PATH);
-
-      if (fs.existsSync(DB_DIR)) {
-        const files = fs.readdirSync(DB_DIR);
-        for (const file of files) {
-          if (file.startsWith('trace_erp') && file.endsWith('.db')) {
-            const filePath = path.join(DB_DIR, file);
-            try {
-              const tempDb = new DatabaseSync(filePath);
-              tempDb.prepare("DELETE FROM recon_logs WHERE session_id IN (SELECT id FROM recon_sessions WHERE created_at < datetime('now', '+5 hours', '-3 days'))").run();
-              tempDb.prepare("DELETE FROM recon_sessions WHERE created_at < datetime('now', '+5 hours', '-3 days')").run();
-              tempDb.close();
-              console.log(`      🧹 Cleaned up old reconciliation logs in ${file}`);
-            } catch (e) {
-              console.error(`Failed to clean up db ${file}:`, e.message);
-            }
-          }
-        }
+    console.log('🗑️ [CRON] Daily reconciliation & system_logs auto-cleanup starting...');
+    await runMultiTenant('daily_log_retention', async () => {
+      try {
+        db.prepare("DELETE FROM recon_logs WHERE session_id IN (SELECT id FROM recon_sessions WHERE created_at < datetime('now', '+5 hours', '-3 days'))").run();
+        db.prepare("DELETE FROM recon_sessions WHERE created_at < datetime('now', '+5 hours', '-3 days')").run();
+        db.prepare("DELETE FROM system_logs WHERE id NOT IN (SELECT id FROM system_logs ORDER BY id DESC LIMIT 5000)").run();
+      } catch (e) {
+        console.error('Daily cleanup cron error:', e.message);
       }
-    } catch (e) {
-      console.error('Reconciliation history auto-cleanup cron error:', e.message);
-    }
+    });
   });
 
-  // 13. Every day at 4:00 AM: Safe Emergency Volume Cleaner
+  // 9. Every day at 4:00 AM: Safe Emergency Volume Cleaner
   cron.schedule('0 4 * * *', async () => {
     console.log('🧹 [CRON] Daily volume cleanup cycle starting...');
     try {
@@ -523,52 +462,10 @@ module.exports = function schedulerInit() {
     }
   });
 
-  const getBotSafe = () => {
-    try { return require('./engines/whatsapp_bot'); }
-    catch (_) { return { sendMessage: () => null, getBot: () => null }; }
-  };
-
-  // 14. Every 30 minutes: 24-Hour COD Verification Follow-up reminder
-  cron.schedule('*/30 * * * *', async () => {
-    console.log('⏰ [CRON] 24-Hour COD Verification Follow-up reminder scan starting...');
-    await runMultiTenant('cod_followups_30m', async (tenantId) => {
-      try {
-        let checkAndSendCODFollowUps = async () => {};
-        try { ({ checkAndSendCODFollowUps } = require('./engines/cod_verifier')); } catch (_) {}
-        await checkAndSendCODFollowUps(db, getBotSafe());
-      } catch (e) {
-        console.error(`[Follow-up Cron Error] (Tenant: ${tenantId}):`, e.message);
-      }
-    });
-  });
-
-  // 15. Every 30 minutes: 24-Hour Post-Delivery Feedback review requests
-  cron.schedule('*/30 * * * *', async () => {
-    console.log('⏰ [CRON] 24-Hour Post-Delivery Feedback scan starting...');
-    await runMultiTenant('post_delivery_feedback_30m', async (tenantId) => {
-      try {
-        const { checkAndSendPostDeliveryFeedback } = require('./engines/post_delivery_feedback');
-        await checkAndSendPostDeliveryFeedback(db, getBotSafe());
-      } catch (e) {
-        console.error(`[Feedback Cron Error] (Tenant: ${tenantId}):`, e.message);
-      }
-    });
-  });
-
-  // Fire tracking sync, sniper, follow-ups & feedback once on boot (after 5s delay)
+  // Fire initial tracking & courier cities refresh once on boot (after 5s delay)
   setTimeout(async () => {
-    await runMultiTenant('boot_initial_checks', async (tenantId) => {
-      try { console.log('🚚 [BOOT] Running initial tracking sync on startup...'); await runDynamicScheduler(); } catch(e) { console.error('Boot tracking sync error:', e.message); }
-      try { await runSniperScan(); } catch(e) {}
-      try {
-        let checkAndSendCODFollowUps = async () => {};
-        try { ({ checkAndSendCODFollowUps } = require('./engines/cod_verifier')); } catch (_) {}
-        await checkAndSendCODFollowUps(db, getBotSafe());
-      } catch(e) {}
-      try {
-        const { checkAndSendPostDeliveryFeedback } = require('./engines/post_delivery_feedback');
-        await checkAndSendPostDeliveryFeedback(db, getBotSafe());
-      } catch(e) {}
+    await runMultiTenant('boot_initial_checks', async () => {
+      try { console.log('🚚 [BOOT] Running initial tracking sync on startup...'); await runDynamicScheduler(); } catch (e) { console.error('Boot tracking sync error:', e.message); }
       try {
         const { syncAllCouriersNow } = require('./engines/logistics');
         const cityRes = await syncAllCouriersNow({ onlyIfStale: true });

@@ -291,9 +291,9 @@ async function scanStoreTaggedOrders(store, days) {
 }
 
 function getEligibleStores(storeIds) {
-  const all = db.prepare("SELECT id, store_name, shop_domain, access_token FROM stores WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING'").all();
+  const all = db.prepare("SELECT id, store_name, shop_domain, access_token, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING'").all();
   const wanted = Array.isArray(storeIds) && storeIds.length ? new Set(storeIds.map(Number)) : null;
-  return all.filter(s => !isFrozenStore(s.shop_domain) && (!wanted || wanted.has(Number(s.id))));
+  return all.filter(s => !Number(s.is_frozen) && !isFrozenStore(s.shop_domain) && (!wanted || wanted.has(Number(s.id))));
 }
 
 /** Dry-run preview: per-store counts of fulfilled-but-tagged orders & tagged-unfulfilled orders. */

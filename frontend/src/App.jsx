@@ -3,7 +3,6 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { useApp } from './context/AppContext'
 import AppProvider from './context/AppProvider'
 import { TenantProvider } from './context/TenantContext'
-import { QuoteDraftProvider } from './context/QuoteDraftContext'
 import { FinanceProvider } from './context/FinanceContext'
 import { RoutePersistenceProvider, RoutePersistenceWatcher } from './context/RoutePersistenceContext'
 
@@ -267,7 +266,7 @@ function AppContent() {
     let isChecking = false;
 
     const checkVersion = async () => {
-      if (isChecking) return;
+      if (isChecking || document.hidden) return;
       isChecking = true;
       try {
         const res = await fetch(`/version.json?t=${Date.now()}`);
@@ -370,11 +369,9 @@ export default function App() {
     <AppProvider>
       <TenantProvider>
         <FinanceProvider>
-          <QuoteDraftProvider>
-            <RoutePersistenceProvider>
-              <AppContent />
-            </RoutePersistenceProvider>
-          </QuoteDraftProvider>
+          <RoutePersistenceProvider>
+            <AppContent />
+          </RoutePersistenceProvider>
         </FinanceProvider>
       </TenantProvider>
     </AppProvider>

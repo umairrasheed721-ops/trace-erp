@@ -136,8 +136,13 @@ async function runReconciliation() {
   log('Starting Tracking ID Reconciliation Engine...');
   log('==================================================');
 
-  // Load active stores
-  const stores = db.prepare("SELECT * FROM stores WHERE access_token != 'PENDING'").all();
+  // Load active non-frozen stores
+  const stores = db.prepare(`
+    SELECT * FROM stores
+    WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING'
+      AND COALESCE(is_frozen, 0) = 0
+      AND LOWER(COALESCE(shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+  `).all();
   log(`Found ${stores.length} active store(s) to process.`);
 
   let totalProcessed = 0;

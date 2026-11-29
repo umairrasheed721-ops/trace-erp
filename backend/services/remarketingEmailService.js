@@ -677,7 +677,12 @@ async function runPostDeliveryAutopilot(targetStoreId = null) {
 
   const stores = targetStoreId
     ? [{ id: Number(targetStoreId) }]
-    : db.prepare('SELECT id FROM stores ORDER BY id ASC').all();
+    : db.prepare(`
+        SELECT id FROM stores
+        WHERE COALESCE(is_frozen, 0) = 0
+          AND LOWER(COALESCE(shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+        ORDER BY id ASC
+      `).all();
 
   let totalSent = 0;
   for (const s of stores) {

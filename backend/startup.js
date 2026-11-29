@@ -76,14 +76,6 @@ console.error = (...a) => {
       const logFilePath = path.join(dbDir, 'remote_errors.log');
       fs.appendFileSync(logFilePath, logMsg, 'utf8');
     } catch (err) {}
-
-    try {
-      const { broadcast } = require('./websocket');
-      broadcast('error_logged', {
-        ts: new Date().toISOString(),
-        msg: a.map(x => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ')
-      });
-    } catch (wsErr) {}
   } finally {
     isInternalError = false;
   }
@@ -108,7 +100,7 @@ function runDiskCleanup() {
     const availablePercent = (availableKB / totalKB) * 100;
 
     console.log(`💾 Auto-Healer Check: Available disk space is ${availableMB} MB (${availablePercent.toFixed(1)}%)`);
-    if (availableMB < 50 || availablePercent < 10) {
+    if (availableMB < 100) {
       console.warn(`🚨 Auto-Healer: Critical disk space detected (${availableMB} MB, ${availablePercent.toFixed(1)}%). Starting emergency cleanup...`);
       
       // Execute the safe volume cleaner
@@ -119,16 +111,12 @@ function runDiskCleanup() {
       }
 
       const truncateScript = path.join(__dirname, 'scripts', 'truncate_logs.js');
-      const purgeScript = path.join(__dirname, 'scripts', 'purge_old_media.js');
       const optimizeScript = path.join(__dirname, 'scripts', 'optimize_db.js');
 
-      console.log('1/3: Truncating message logs older than 15 days...');
+      console.log('1/2: Truncating stale logs...');
       try { execSync(`node "${truncateScript}"`, { stdio: 'inherit', env: process.env }); } catch (_) {}
 
-      console.log('2/3: Purging old media older than 30 days from Google Drive...');
-      try { execSync(`node "${purgeScript}"`, { stdio: 'inherit', env: process.env }); } catch (_) {}
-
-      console.log('3/3: Reclaiming unused space via database VACUUM...');
+      console.log('2/2: Reclaiming unused space via database VACUUM...');
       try { execSync(`node "${optimizeScript}"`, { stdio: 'inherit', env: process.env }); } catch (_) {}
 
       console.log('Auto-Healer: Disk space freed automatically');
@@ -252,12 +240,17 @@ function initPostListen(server) {
     console.error('⚠️ Failed to initialize scheduler:', err.message);
   }
 
-  // Auto-register Shopify webhooks for active stores on boot
+  // Auto-register Shopify webhooks for active (non-frozen) stores on boot
   try {
     const { db } = require('./db');
     const { registerShopifyWebhooks } = require('./engines/shopify');
     const appUrl = process.env.APP_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'https://trace-erp-production.up.railway.app');
-    const stores = db.prepare("SELECT * FROM stores WHERE access_token IS NOT NULL AND access_token != 'PENDING'").all();
+    const stores = db.prepare(`
+      SELECT * FROM stores
+      WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING'
+        AND COALESCE(is_frozen, 0) = 0
+        AND LOWER(COALESCE(shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+    `).all();
     for (const store of stores) {
       registerShopifyWebhooks(store, appUrl).then(ok => {
         if (ok) console.log(`⚓ [Webhook Boot] Auto-registered webhooks for ${store.shop_domain}`);
@@ -266,6 +259,21 @@ function initPostListen(server) {
   } catch (err) {
     console.error('⚠️ Webhook startup check failed:', err.message);
   }
+
+  // Cap system_logs table to newest 5,000 rows after boot so SQLite never bloats to GBs
+  setTimeout(() => {
+    try {
+      const { db } = require('./db');
+      const countRow = db.prepare('SELECT COUNT(*) as n FROM system_logs').get();
+      if ((countRow?.n || 0) > 5000) {
+        const res = db.prepare(`
+          DELETE FROM system_logs
+          WHERE id NOT IN (SELECT id FROM system_logs ORDER BY id DESC LIMIT 5000)
+        `).run();
+        if (res.changes > 0) console.log(`🧹 [Boot Log Cap] Trimmed ${res.changes} stale system_logs rows (capped at 5,000).`);
+      }
+    } catch (_) {}
+  }, 15000);
 
   // Startup Storage Audit
   try {
