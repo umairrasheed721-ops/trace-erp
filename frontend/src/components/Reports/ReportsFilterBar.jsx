@@ -63,7 +63,10 @@ export default function ReportsFilterBar({
     };
   }, [showColPicker, setShowColPicker]);
 
-  const otherStores = (stores || []).filter(s => String(s.id) !== String(activeStoreId));
+  const otherStores = (stores || []).filter(s =>
+    String(s.id) !== String(activeStoreId) &&
+    String(s.shop_domain || '').toLowerCase() !== '1i7tnb-bb.myshopify.com'
+  );
   const currentViewObj = (savedViews || []).find(v => String(v.id) === String(activeSavedView));
 
   const handleSaveSubmit = (e) => {

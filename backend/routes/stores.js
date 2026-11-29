@@ -737,9 +737,35 @@ router.get('/:id/stats', (req, res) => {
 });
 
 // ─── SAVED VIEWS ───
+const FROZEN_STORE_DOMAINS = ['1i7tnb-bb.myshopify.com'];
+
 router.get('/:id/views', (req, res) => {
-  const { type } = req.query;
+  const { type, all_stores } = req.query;
   let views;
+  if (all_stores === '1') {
+    if (type) {
+      views = db.prepare(`
+        SELECT v.*, u.username as creator, s.store_name, s.shop_domain
+        FROM saved_views v
+        LEFT JOIN users u ON v.user_id = u.id
+        JOIN stores s ON s.id = v.store_id
+        WHERE LOWER(COALESCE(s.shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+          AND (v.view_type = ? OR (v.view_type IS NULL AND ? = 'orders'))
+        ORDER BY v.store_id ASC, v.created_at DESC
+      `).all(type, type);
+    } else {
+      views = db.prepare(`
+        SELECT v.*, u.username as creator, s.store_name, s.shop_domain
+        FROM saved_views v
+        LEFT JOIN users u ON v.user_id = u.id
+        JOIN stores s ON s.id = v.store_id
+        WHERE LOWER(COALESCE(s.shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+        ORDER BY v.store_id ASC, v.created_at DESC
+      `).all();
+    }
+    return res.json(views);
+  }
+
   if (type) {
     views = db.prepare('SELECT v.*, u.username as creator FROM saved_views v LEFT JOIN users u ON v.user_id = u.id WHERE v.store_id = ? AND (v.view_type = ? OR (v.view_type IS NULL AND ? = \'orders\')) ORDER BY v.created_at DESC').all(req.params.id, type, type);
   } else {
@@ -753,6 +779,7 @@ router.post('/:id/views', (req, res) => {
   if (!view_name || !column_config) return res.status(400).json({ error: 'view_name and column_config required' });
 
   try {
+    let savedId = null;
     const existing = db.prepare('SELECT id FROM saved_views WHERE store_id = ? AND view_name = ? AND (view_type = ? OR (view_type IS NULL AND ? = \'orders\'))').get(req.params.id, view_name, view_type, view_type);
     if (existing) {
       db.prepare(`
@@ -760,13 +787,15 @@ router.post('/:id/views', (req, res) => {
         SET column_config = ?, is_locked = ?, user_id = ?, view_type = ?
         WHERE id = ?
       `).run(JSON.stringify(column_config), is_locked ? 1 : 0, req.user ? req.user.id : 1, view_type, existing.id);
+      savedId = existing.id;
     } else {
-      db.prepare(`
+      const info = db.prepare(`
         INSERT INTO saved_views (store_id, user_id, view_name, view_type, column_config, is_locked)
         VALUES (?, ?, ?, ?, ?, ?)
       `).run(req.params.id, req.user ? req.user.id : 1, view_name, view_type, JSON.stringify(column_config), is_locked ? 1 : 0);
+      savedId = Number(info.lastInsertRowid);
     }
-    res.json({ success: true });
+    res.json({ success: true, id: savedId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -790,18 +819,24 @@ router.post('/:store_id/views/:view_id/copy', (req, res) => {
   const sourceView = db.prepare('SELECT * FROM saved_views WHERE id = ?').get(req.params.view_id);
   if (!sourceView) return res.status(404).json({ error: 'View not found' });
 
-  // Resolve target store ids
+  // Resolve target store ids (strictly excluding permanently frozen store 1i7tnb-bb.myshopify.com)
   let targets = [];
   if (target_store_ids === 'all' || target_store_id === 'all') {
-    const allStores = db.prepare('SELECT id, store_name FROM stores').all();
-    targets = allStores.filter(s => String(s.id) !== String(sourceView.store_id));
+    const allStores = db.prepare('SELECT id, store_name, shop_domain FROM stores').all();
+    targets = allStores.filter(s =>
+      String(s.id) !== String(sourceView.store_id) &&
+      !FROZEN_STORE_DOMAINS.includes(String(s.shop_domain || '').toLowerCase())
+    );
   } else {
     const rawIds = target_store_ids || (target_store_id ? [target_store_id] : []);
     const idList = Array.isArray(rawIds) ? rawIds : [rawIds];
     if (idList.length > 0) {
       const placeholders = idList.map(() => '?').join(',');
-      const allStores = db.prepare(`SELECT id, store_name FROM stores WHERE id IN (${placeholders})`).all(...idList);
-      targets = allStores.filter(s => String(s.id) !== String(sourceView.store_id));
+      const allStores = db.prepare(`SELECT id, store_name, shop_domain FROM stores WHERE id IN (${placeholders})`).all(...idList);
+      targets = allStores.filter(s =>
+        String(s.id) !== String(sourceView.store_id) &&
+        !FROZEN_STORE_DOMAINS.includes(String(s.shop_domain || '').toLowerCase())
+      );
     }
   }
 

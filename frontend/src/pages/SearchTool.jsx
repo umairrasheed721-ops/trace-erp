@@ -1425,11 +1425,12 @@ export default function SearchTool() {
   const [savedViews, setSavedViews] = useState([])
   const [selectedView, setSelectedView] = useState('')
 
-  const fetchViews = async () => {
+  const fetchViews = useCallback(async () => {
     if (!activeStoreId) return
     try {
-      const res = await fetch(`/api/stores/${activeStoreId}/views`, {
-        headers: { 'Authorization': `Bearer ${token || localStorage.getItem('trace_token') || ''}` }
+      const authToken = token || localStorage.getItem('trace_token') || ''
+      const res = await fetch(`/api/stores/${activeStoreId}/views?type=orders&t=${Date.now()}`, {
+        headers: { ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {}) }
       })
       if (res.ok) {
         const data = await res.json()
@@ -1441,9 +1442,27 @@ export default function SearchTool() {
       console.error('Failed to fetch views', e)
       setSavedViews([])
     }
-  }
+  }, [activeStoreId, token])
 
-  useEffect(() => { fetchViews() }, [activeStoreId, token])
+  const fetchOtherStoreViews = useCallback(async () => {
+    if (!activeStoreId) return []
+    try {
+      const authToken = token || localStorage.getItem('trace_token') || ''
+      const res = await fetch(`/api/stores/${activeStoreId}/views?type=orders&all_stores=1&t=${Date.now()}`, {
+        headers: { ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {}) }
+      })
+      if (!res.ok) return []
+      const data = await res.json()
+      return (Array.isArray(data) ? data : []).filter(v => String(v.store_id) !== String(activeStoreId))
+    } catch (_) {
+      return []
+    }
+  }, [activeStoreId, token])
+
+  useEffect(() => {
+    setSelectedView('')
+    fetchViews()
+  }, [activeStoreId, fetchViews])
 
   // KPIs (defined below via useMemo)
 
@@ -1701,31 +1720,52 @@ export default function SearchTool() {
   const saveView = async () => {
     if (!viewName.trim()) return
     try {
+      const authToken = token || localStorage.getItem('trace_token') || ''
       const res = await fetch(`/api/stores/${activeStoreId}/views`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {})
+        },
         body: JSON.stringify({
-          view_name: viewName,
+          view_name: viewName.trim(),
+          view_type: 'orders',
           column_config: cols,
           is_locked: isViewLocked
         })
       })
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        addToast(`✅ View "${viewName}" saved`, 'success')
-        fetchViews()
+        addToast(`✅ View "${viewName.trim()}" saved`, 'success')
+        await fetchViews()
+        if (data.id) setSelectedView(String(data.id))
         setShowSaveDialog(false); setViewName('')
+      } else {
+        addToast(data.error || 'Failed to save view', 'error')
       }
     } catch (e) { addToast('Failed to save view', 'error') }
   }
 
   const loadView = (id) => {
+    if (!id) {
+      setSelectedView('')
+      setCols(DEFAULT_COLS)
+      localStorage.removeItem('trace_search_cols')
+      addToast('↺ Restored Default Layout', 'info')
+      return
+    }
     const v = savedViews.find(v => String(v.id) === String(id))
     if (!v) return
     try {
-      const config = JSON.parse(v.column_config)
+      const config = typeof v.column_config === 'string' ? JSON.parse(v.column_config) : v.column_config
+      if (!Array.isArray(config) || !config.every(c => c && typeof c === 'object' && c.id)) {
+        addToast('Invalid view layout config — skipped', 'warning')
+        return
+      }
       setCols(config)
       localStorage.setItem('trace_search_cols', JSON.stringify(config))
-      setSelectedView(id)
+      setSelectedView(String(id))
+      addToast(`👁️ Loaded View "${v.view_name}"`, 'info')
     } catch (e) { console.error('Failed to load view config', e) }
   }
 
@@ -1733,16 +1773,46 @@ export default function SearchTool() {
     if (!selectedView) return
     if (!window.confirm('Are you sure you want to delete this view?')) return
     try {
-      const res = await fetch(`/api/stores/${activeStoreId}/views/${selectedView}`, { method: 'DELETE' })
-      const data = await res.json()
+      const authToken = token || localStorage.getItem('trace_token') || ''
+      const res = await fetch(`/api/stores/${activeStoreId}/views/${selectedView}`, {
+        method: 'DELETE',
+        headers: { ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {}) }
+      })
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        addToast(`View deleted`, 'info')
+        addToast(`🗑️ View deleted`, 'info')
         fetchViews()
         setSelectedView('')
       } else {
         addToast(data.error || 'Failed to delete', 'error')
       }
     } catch (e) { addToast('Delete failed', 'error') }
+  }
+
+  const copyView = async (viewId, targetStoreIds) => {
+    if (!viewId || !activeStoreId) return false
+    try {
+      const authToken = token || localStorage.getItem('trace_token') || ''
+      const res = await fetch(`/api/stores/${activeStoreId}/views/${viewId}/copy`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {})
+        },
+        body: JSON.stringify({ target_store_ids: targetStoreIds })
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok) {
+        addToast(`📋 ${data.message || 'View copied successfully!'}`, 'success')
+        await fetchViews()
+        return true
+      }
+      addToast(`❌ Copy failed: ${data.error || 'Unknown error'}`, 'error')
+      return false
+    } catch (e) {
+      addToast(`Copy failed: ${e.message}`, 'error')
+      return false
+    }
   }
 
   const handleLocalOrderUpdate = useCallback((updatedOrder) => {
@@ -1842,6 +1912,8 @@ export default function SearchTool() {
             sort={sort} setSort={setSort}
             selectedView={selectedView} loadView={loadView}
             deleteView={deleteView}
+            copyView={copyView}
+            fetchOtherStoreViews={fetchOtherStoreViews}
             savedViews={savedViews}
             runSearch={runSearch}
             setColFilters={setColFilters}
