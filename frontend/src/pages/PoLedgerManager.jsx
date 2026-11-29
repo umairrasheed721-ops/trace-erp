@@ -208,7 +208,7 @@ export default function PoLedgerManager() {
   // Modals
   const [newPoOpen, setNewPoOpen] = useState(false)
   const [editingPo, setEditingPo] = useState(null) // null = creating new PO; object = editing existing PO
-  const [poForm, setPoForm] = useState({ poType: 'shipment', supplier_id: '', order_date: new Date().toISOString().slice(0, 10), landing_cost: '', notes: '', items: [], receiveImmediately: false, shopifySyncMode: 'add_delta', pushEditToShopify: true })
+  const [poForm, setPoForm] = useState({ poType: 'shipment', supplier_id: '', order_date: new Date().toISOString().slice(0, 10), landing_cost: '', include_landing_in_supplier_bill: false, notes: '', items: [], receiveImmediately: false, shopifySyncMode: 'add_delta', pushEditToShopify: true })
   const [skuPickerSearch, setSkuPickerSearch] = useState('')
   // Shopify-style Add Products picker & bulk quickie states
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -354,6 +354,7 @@ export default function PoLedgerManager() {
         supplier_id: suppliers[0]?.id ? String(suppliers[0].id) : '',
         order_date: new Date().toISOString().slice(0, 10),
         landing_cost: '',
+        include_landing_in_supplier_bill: false,
         notes: `Auto-generated from ${rows.length} Continue Selling backorder SKUs`,
         receiveImmediately: false,
         shopifySyncMode: 'add_delta',
@@ -383,6 +384,7 @@ export default function PoLedgerManager() {
       supplier_id: suppliers[0]?.id ? String(suppliers[0].id) : '',
       order_date: new Date().toISOString().slice(0, 10),
       landing_cost: '',
+      include_landing_in_supplier_bill: false,
       notes: '',
       receiveImmediately: false,
       shopifySyncMode: 'add_delta',
@@ -415,6 +417,7 @@ export default function PoLedgerManager() {
         supplier_id: po.supplier_id ? String(po.supplier_id) : '',
         order_date: po.order_date || new Date().toISOString().slice(0, 10),
         landing_cost: po.landing_cost ? String(po.landing_cost) : '',
+        include_landing_in_supplier_bill: Boolean(po.include_landing_in_supplier_bill),
         notes: po.notes || '',
         receiveImmediately: false,
         shopifySyncMode: 'add_delta',
@@ -666,6 +669,7 @@ export default function PoLedgerManager() {
             supplier_id: poForm.supplier_id ? Number(poForm.supplier_id) : null,
             order_date: poForm.order_date,
             landing_cost: parseFloat(poForm.landing_cost) || 0,
+            include_landing_in_supplier_bill: Boolean(poForm.include_landing_in_supplier_bill),
             notes: poForm.notes,
             pushToShopify: Boolean(poForm.pushEditToShopify),
             allowZeroQty: editingPo.status === 'received',
@@ -707,6 +711,7 @@ export default function PoLedgerManager() {
           supplier_id: poForm.supplier_id ? Number(poForm.supplier_id) : null,
           order_date: poForm.order_date,
           landing_cost: parseFloat(poForm.landing_cost) || 0,
+          include_landing_in_supplier_bill: Boolean(poForm.include_landing_in_supplier_bill),
           notes: poForm.notes || (isRecount ? 'Physical Stock Recount (Exact On-Hand)' : ''),
           allowZeroQty: isRecount,
           items: poForm.items,
@@ -2997,6 +3002,16 @@ export default function PoLedgerManager() {
               <div>
                 <label style={labelStyle}>Extra Landing / Freight (Rs.)</label>
                 <input type="number" min="0" value={poForm.landing_cost} onChange={e => setPoForm(p => ({ ...p, landing_cost: e.target.value }))} placeholder="0" style={inputStyle} />
+                {(parseFloat(poForm.landing_cost) || 0) > 0 && poForm.supplier_id && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4, fontSize: 10.5, color: 'var(--text-secondary)', cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(poForm.include_landing_in_supplier_bill)}
+                      onChange={e => setPoForm(p => ({ ...p, include_landing_in_supplier_bill: e.target.checked }))}
+                    />
+                    <span>Include freight in Supplier Bill (Off = paid to cargo separately)</span>
+                  </label>
+                )}
               </div>
             </div>
 

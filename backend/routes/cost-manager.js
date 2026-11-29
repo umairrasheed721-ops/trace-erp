@@ -76,12 +76,20 @@ router.post('/sync-shopify', async (req, res) => {
   }
 });
 
-// POST /api/cost-manager/bulk-update - Update costs for multiple SKUs
+// POST /api/cost-manager/bulk-update - Update costs for multiple SKUs (logs changes & heals unlocked orders)
 router.post('/bulk-update', (req, res) => {
   const { store_id, updates } = req.body;
   if (!store_id || !Array.isArray(updates)) return res.status(400).json({ error: 'Invalid payload' });
 
+  const sid = Number(store_id);
+  const changedBy = req.user?.username || 'bulk_update';
   try {
+    const existingStmt = db.prepare(`
+      SELECT unit_cost, packaging_cost, shopify_cost, shopify_variant_id
+      FROM product_master_costs
+      WHERE store_id = ? AND parent_title = ? AND variant_title = ?
+      LIMIT 1
+    `);
     const stmt = db.prepare(`
       INSERT INTO product_master_costs (store_id, parent_title, variant_title, sku, shopify_variant_id, unit_cost, packaging_cost, landed_cost, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
@@ -93,24 +101,53 @@ router.post('/bulk-update', (req, res) => {
         shopify_variant_id = COALESCE(excluded.shopify_variant_id, product_master_costs.shopify_variant_id),
         updated_at = datetime('now')
     `);
+    const logStmt = db.prepare(`
+      INSERT INTO cost_change_log (store_id, parent_title, variant_title, shopify_variant_id, old_cost, new_cost, old_shopify_cost, new_shopify_cost, changed_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
 
     const updateMany = db.transaction((items) => {
       for (const item of items) {
+        const vTitle = item.variant_title || '';
+        const prev = existingStmt.get(sid, item.parent_title, vTitle);
+        const unitCost = parseFloat(item.unit_cost) || 0;
+        const pkgCost = item.packaging_cost !== undefined && item.packaging_cost !== null
+          ? (parseFloat(item.packaging_cost) || 0)
+          : (parseFloat(prev?.packaging_cost) || 0);
+        const landedCost = item.landed_cost !== undefined && item.landed_cost !== null && parseFloat(item.landed_cost) > 0
+          ? parseFloat(item.landed_cost)
+          : Math.round((unitCost + pkgCost) * 100) / 100;
+
         stmt.run(
-          store_id,
+          sid,
           item.parent_title,
-          item.variant_title || '',
+          vTitle,
           item.sku || null,
           item.shopify_variant_id || null,
-          item.unit_cost || 0,
-          item.packaging_cost || 0,
-          item.landed_cost || 0
+          unitCost,
+          pkgCost,
+          landedCost
         );
+        if (!prev || Math.abs((parseFloat(prev.unit_cost) || 0) - unitCost) >= 0.01) {
+          try {
+            logStmt.run(
+              sid, item.parent_title, vTitle, item.shopify_variant_id || prev?.shopify_variant_id || null,
+              prev?.unit_cost ?? null, unitCost, prev?.shopify_cost || 0, prev?.shopify_cost || 0, changedBy
+            );
+          } catch (_) {}
+        }
       }
     });
 
     updateMany(updates);
-    res.json({ success: true, count: updates.length });
+
+    let healedCount = 0;
+    try {
+      const { healCostsForStore } = require('../services/costHealService');
+      healedCount = healCostsForStore(sid);
+    } catch (_) {}
+
+    res.json({ success: true, count: updates.length, healedCount });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -128,7 +128,7 @@ function extractTrackingFromOrder(order) {
 
 // STRICT COST LOOKUP: Tier 1 (SKU) -> Tier 2 (Shopify Variant ID) -> Tier 3 (Explicit Alias). Zero title guessing or shopify_cost estimation!
 const registryLookupStmt = db.prepare(`
-  SELECT landed_cost, shopify_cost FROM product_master_costs 
+  SELECT landed_cost, shopify_cost, packaging_cost FROM product_master_costs 
   WHERE store_id = ? 
   AND (
     (sku != '' AND LOWER(TRIM(sku)) = LOWER(?))
@@ -184,6 +184,7 @@ function getActiveLineItems(order) {
 
 function calculateOrderCost(storeId, lineItems, costMap) {
   let totalCost = 0;
+  let totalPackaging = 0;
   let activeCount = 0;
   let productTitles = [];
   let hasMissingCostItem = false;
@@ -202,6 +203,7 @@ function calculateOrderCost(storeId, lineItems, costMap) {
     const querySku = sku || '__NONE__';
 
     let unitCost = 0;
+    let unitPkg = 0;
     const shopifyCost = costMap[variantId] || 0;
 
     const pName = item.title ? String(item.title).trim() : (item.name ? String(item.name).split(' - ')[0].trim() : '');
@@ -233,12 +235,14 @@ function calculateOrderCost(storeId, lineItems, costMap) {
     // Strict verified ERP/PO landed_cost only — never fall back to unverified shopify_cost
     if (registry && (registry.landed_cost || 0) > 0) {
       unitCost = registry.landed_cost;
+      unitPkg = parseFloat(registry.packaging_cost || 0);
       
       if (shopifyCost > 0 && Math.abs(shopifyCost - unitCost) > (unitCost * 0.05)) {
         logAudit(storeId, 'WARN', `Cost Drift: ${item.name} registry cost is ${unitCost} but Shopify says ${shopifyCost}. Difference: ${Math.round(Math.abs(shopifyCost - unitCost))}`);
       }
     } else if (aliasMatch && (aliasMatch.landed_cost || 0) > 0) {
       unitCost = aliasMatch.landed_cost;
+      unitPkg = parseFloat(aliasMatch.packaging_cost || 0);
       if (!item.sku && aliasMatch.master_sku) {
         item.sku = aliasMatch.master_sku;
       }
@@ -248,6 +252,7 @@ function calculateOrderCost(storeId, lineItems, costMap) {
 
     if (unitCost > 0) {
       totalCost += unitCost * qty;
+      totalPackaging += unitPkg * qty;
     } else {
       hasMissingCostItem = true;
     }
@@ -257,9 +262,15 @@ function calculateOrderCost(storeId, lineItems, costMap) {
 
   if (hasMissingCostItem) {
     totalCost = 0;
+    totalPackaging = 0;
   }
 
-  return { totalCost, productTitles: productTitles.join(', '), activeCount };
+  return {
+    totalCost: Math.round(totalCost * 100) / 100,
+    totalPackaging: Math.round(totalPackaging * 100) / 100,
+    productTitles: productTitles.join(', '),
+    activeCount
+  };
 }
 
 async function fetchShopifyOrders(store, onProgress, options = {}) {
@@ -288,10 +299,21 @@ async function fetchShopifyOrders(store, onProgress, options = {}) {
   const insertOrder = db.prepare(`
     INSERT OR IGNORE INTO orders (
       store_id, shopify_order_id, ref_number, customer_name, order_date, phone,
-      address, city, price, tracking_number, items_count, notes, product_titles,
-      delivery_status, payment_status, postex_weight, courier, cost, order_source, status_date, confirmation_token, tenant_id, shipping_fee, discount_amount, tags, fulfillment_status
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),?,?,?,?,?,?)
+      address, city, price, tracking_number, items_count, notes, product_titles, line_items,
+      delivery_status, payment_status, postex_weight, courier, cost, packaging_cost, order_source, status_date, confirmation_token, tenant_id, shipping_fee, discount_amount, tags, fulfillment_status
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),?,?,?,?,?,?)
   `);
+
+  // Fast local variant -> image map so newly polled orders store line_items + image_url with zero extra API calls
+  const localImgByVariant = new Map();
+  try {
+    const pmcImgs = db.prepare("SELECT shopify_variant_id, variant_image_url FROM product_master_costs WHERE store_id = ? AND variant_image_url IS NOT NULL AND variant_image_url != ''").all(storeId);
+    for (const r of pmcImgs) {
+      if (!r.shopify_variant_id) continue;
+      const numId = String(r.shopify_variant_id).includes('/') ? String(r.shopify_variant_id).split('/').pop() : String(r.shopify_variant_id);
+      if (numId) localImgByVariant.set(numId, r.variant_image_url);
+    }
+  } catch (_) {}
 
   const insertChunk = db.transaction((orders, costMap) => {
     let count = 0;
@@ -302,7 +324,25 @@ async function fetchShopifyOrders(store, onProgress, options = {}) {
         const finalPrice = parseFloat(order.current_total_price || order.total_price || 0);
 
         const activeItems = getActiveLineItems(order);
-        const { totalCost, productTitles, activeCount } = calculateOrderCost(storeId, activeItems, costMap);
+        const { totalCost, totalPackaging, productTitles, activeCount } = calculateOrderCost(storeId, activeItems, costMap);
+
+        const lineItemsJson = JSON.stringify(activeItems.map(li => {
+          const qty = li.current_quantity !== undefined ? li.current_quantity : li.quantity;
+          const vId = li.variant_id ? String(li.variant_id) : '';
+          const numVid = vId.includes('/') ? vId.split('/').pop() : vId;
+          return {
+            id: li.id,
+            variant_id: li.variant_id,
+            product_id: li.product_id,
+            title: li.title || li.name || '',
+            variant_title: li.variant_title || '',
+            sku: li.sku || '',
+            quantity: qty,
+            fulfillable_quantity: li.fulfillable_quantity,
+            price: li.price,
+            image_url: (numVid && localImgByVariant.get(numVid)) || null
+          };
+        }).filter(it => (parseInt(it.quantity, 10) || 0) > 0));
 
         const fulfillments = (order.fulfillments || []).filter(f => f.status !== 'cancelled');
         const ful = fulfillments.length ? fulfillments[fulfillments.length - 1] : null;
@@ -337,11 +377,11 @@ async function fetchShopifyOrders(store, onProgress, options = {}) {
           addressStr || '—',
           cleanCity,
           finalPrice, tracking, activeCount, order.note || '',
-          productTitles,
+          productTitles, lineItemsJson,
           status,
           order.financial_status === 'paid' ? 'Paid' : 
           (order.financial_status === 'voided' ? 'Voided' : 'Pending'),
-          0.5, courier, totalCost, source, token,
+          0.5, courier, totalCost, totalPackaging, source, token,
           require('../../tenant-context').getStore() || 'default',
           shopifyShipping,
           shopifyDiscount,

@@ -64,7 +64,7 @@ router.post('/suppliers/return', async (req, res) => {
 // ── Purchase Orders ──────────────────────────────────────────────────────────
 router.get('/pos', (req, res) => {
   try {
-    res.json({ success: true, data: svc.listPurchaseOrders(resolveStoreId(req)) });
+    res.json({ success: true, data: svc.listPurchaseOrders(resolveStoreId(req), req.query.limit) });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

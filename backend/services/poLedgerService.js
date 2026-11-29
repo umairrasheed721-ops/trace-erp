@@ -133,6 +133,17 @@ function ensurePoLedgerTables() {
     try { db.exec('ALTER TABLE product_master_costs ADD COLUMN committed_qty INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
     try { db.exec('ALTER TABLE product_master_costs ADD COLUMN on_hand_qty INTEGER DEFAULT NULL'); } catch (_) {}
     try { db.exec('ALTER TABLE product_master_costs ADD COLUMN incoming_qty INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
+    try { db.exec('ALTER TABLE purchase_orders ADD COLUMN include_landing_in_supplier_bill INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
+    // Idempotent repair: restore packaging_cost into landed_cost if a prior FIFO sync stripped it
+    try {
+      db.exec(`
+        UPDATE product_master_costs
+        SET landed_cost = ROUND(unit_cost + packaging_cost, 2)
+        WHERE COALESCE(unit_cost, 0) > 0
+          AND COALESCE(packaging_cost, 0) > 0
+          AND ABS(COALESCE(landed_cost, 0) - unit_cost) < 0.01
+      `);
+    } catch (_) {}
     _tablesReady = true;
   } catch (e) {
     console.error('[poLedgerService] ensurePoLedgerTables error:', e.message);
@@ -140,9 +151,24 @@ function ensurePoLedgerTables() {
 }
 
 /**
+ * Lazily invokes healCostsForStore(storeId) after PO cost updates so Pending/unlocked orders
+ * immediately pick up newly received PO costs (unblocking Zero-Cost Guard without manual intervention).
+ */
+function triggerStoreCostHeal(storeId) {
+  try {
+    const { healCostsForStore } = require('./costHealService');
+    return healCostsForStore(Number(storeId) || 1);
+  } catch (e) {
+    console.warn('[poLedgerService] triggerStoreCostHeal notice:', e.message);
+  }
+  return 0;
+}
+
+/**
  * LEAN FIFO HELPERS:
- * Active FIFO Cost = landed_unit_cost of the OLDEST open PO batch (remaining_qty > 0, id ASC).
+ * Active FIFO Cost = landed_unit_cost of the OLDEST open PO batch (received_date/order_date ASC, po.id ASC, i.id ASC).
  * When that batch hits 0 remaining, active cost automatically flips to the next open PO batch.
+ * NOTE: product_master_costs.landed_cost ALWAYS preserves packaging_cost: landed_cost = unit_cost + packaging_cost.
  */
 function getActiveFifoUnitCost(storeId, productCostId) {
   const sid = Number(storeId) || 1;
@@ -155,7 +181,7 @@ function getActiveFifoUnitCost(storeId, productCostId) {
     JOIN purchase_orders po ON po.id = i.po_id
     WHERE i.store_id = ? AND i.product_cost_id = ? AND COALESCE(i.remaining_qty, 0) > 0
       AND po.status != 'cancelled'
-    ORDER BY i.id ASC
+    ORDER BY COALESCE(po.received_date, po.order_date) ASC, po.id ASC, i.id ASC
     LIMIT 1
   `).get(sid, pid);
   if (oldestOpen) return parseFloat(oldestOpen.landed_unit_cost) || parseFloat(oldestOpen.unit_cost) || 0;
@@ -166,13 +192,16 @@ function getActiveFifoUnitCost(storeId, productCostId) {
     JOIN purchase_orders po ON po.id = i.po_id
     WHERE i.store_id = ? AND i.product_cost_id = ? AND COALESCE(i.received_qty, 0) > 0
       AND po.status != 'cancelled'
-    ORDER BY i.id DESC
+    ORDER BY COALESCE(po.received_date, po.order_date) DESC, po.id DESC, i.id DESC
     LIMIT 1
   `).get(sid, pid);
   if (latestRec) return parseFloat(latestRec.landed_unit_cost) || parseFloat(latestRec.unit_cost) || 0;
 
-  const pmc = db.prepare('SELECT landed_cost, unit_cost FROM product_master_costs WHERE id = ? AND store_id = ?').get(pid, sid);
-  return parseFloat(pmc?.landed_cost) || parseFloat(pmc?.unit_cost) || 0;
+  const pmc = db.prepare('SELECT unit_cost, landed_cost, packaging_cost FROM product_master_costs WHERE id = ? AND store_id = ?').get(pid, sid);
+  if (!pmc) return 0;
+  const u = parseFloat(pmc.unit_cost) || 0;
+  if (u > 0) return u;
+  return Math.max(0, (parseFloat(pmc.landed_cost) || 0) - (parseFloat(pmc.packaging_cost) || 0));
 }
 
 function syncSkuFifoCost(storeId, productCostId, changedBy = 'po_fifo') {
@@ -183,25 +212,30 @@ function syncSkuFifoCost(storeId, productCostId, changedBy = 'po_fifo') {
   const pmc = db.prepare('SELECT * FROM product_master_costs WHERE id = ? AND store_id = ?').get(pid, sid);
   if (!pmc) return 0;
 
-  const nextCost = getActiveFifoUnitCost(sid, pid);
-  const oldCost = parseFloat(pmc.landed_cost) || parseFloat(pmc.unit_cost) || 0;
+  const nextUnitCost = getActiveFifoUnitCost(sid, pid);
+  const pkgCost = parseFloat(pmc.packaging_cost) || 0;
+  const nextLandedCost = nextUnitCost > 0 ? Math.round((nextUnitCost + pkgCost) * 100) / 100 : 0;
+  const oldUnitCost = parseFloat(pmc.unit_cost) || 0;
+  const oldLandedCost = parseFloat(pmc.landed_cost) || 0;
 
-  if (nextCost > 0 && Math.abs(nextCost - oldCost) >= 0.01) {
+  if (nextUnitCost > 0 && (Math.abs(nextUnitCost - oldUnitCost) >= 0.01 || Math.abs(nextLandedCost - oldLandedCost) >= 0.01)) {
     db.prepare("UPDATE product_master_costs SET unit_cost = ?, landed_cost = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(nextCost, nextCost, pid);
-    try {
-      db.prepare(`
-        INSERT INTO cost_change_log (store_id, parent_title, variant_title, shopify_variant_id, old_cost, new_cost, old_shopify_cost, new_shopify_cost, changed_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(sid, pmc.parent_title, pmc.variant_title || '', pmc.shopify_variant_id || null, oldCost, nextCost, pmc.shopify_cost || 0, pmc.shopify_cost || 0, changedBy);
-    } catch (_) {}
+      .run(nextUnitCost, nextLandedCost, pid);
+    if (Math.abs(nextUnitCost - oldUnitCost) >= 0.01) {
+      try {
+        db.prepare(`
+          INSERT INTO cost_change_log (store_id, parent_title, variant_title, shopify_variant_id, old_cost, new_cost, old_shopify_cost, new_shopify_cost, changed_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(sid, pmc.parent_title, pmc.variant_title || '', pmc.shopify_variant_id || null, oldUnitCost, nextUnitCost, pmc.shopify_cost || 0, pmc.shopify_cost || 0, changedBy);
+      } catch (_) {}
+    }
   }
-  return nextCost || oldCost;
+  return nextLandedCost || oldLandedCost || oldUnitCost;
 }
 
 /**
- * Consumes qty from oldest open FIFO PO batches (id ASC), updates remaining_qty,
- * rolls SKU's active FIFO cost forward if a batch closes, and returns exact split cost.
+ * Consumes qty from oldest open FIFO PO batches (received_date/order_date ASC, po.id ASC, i.id ASC),
+ * updates remaining_qty, rolls SKU's active FIFO cost forward if a batch closes, and returns exact split cost.
  */
 function consumeFifoBatches(storeId, productCostId, qtyToConsume) {
   const sid = Number(storeId) || 1;
@@ -215,7 +249,7 @@ function consumeFifoBatches(storeId, productCostId, qtyToConsume) {
     JOIN purchase_orders po ON po.id = i.po_id
     WHERE i.store_id = ? AND i.product_cost_id = ? AND COALESCE(i.remaining_qty, 0) > 0
       AND po.status != 'cancelled'
-    ORDER BY i.id ASC
+    ORDER BY COALESCE(po.received_date, po.order_date) ASC, po.id ASC, i.id ASC
   `).all(sid, pid);
 
   let totalCost = 0;
@@ -252,28 +286,41 @@ function consumeFifoBatches(storeId, productCostId, qtyToConsume) {
 }
 
 /**
- * Restores returned/added qty cleanly into the latest received PO batch for this SKU.
+ * Restores returned/cancelled qty cleanly into received PO batches (newest-first, capped at received_qty
+ * so remaining_qty never overflows received_qty; any overflow beyond all batch capacities goes to newest batch).
  */
 function restoreFifoBatch(storeId, productCostId, qtyToRestore) {
   const sid = Number(storeId) || 1;
   const pid = Number(productCostId);
-  const addQty = Math.abs(parseInt(qtyToRestore, 10) || 0);
-  if (!pid || addQty <= 0) return;
+  let leftToRestore = Math.abs(parseInt(qtyToRestore, 10) || 0);
+  if (!pid || leftToRestore <= 0) return;
 
-  const latestBatch = db.prepare(`
-    SELECT i.id
+  const batches = db.prepare(`
+    SELECT i.id, COALESCE(i.received_qty, 0) AS received_qty, COALESCE(i.remaining_qty, 0) AS remaining_qty
     FROM purchase_order_items i
     JOIN purchase_orders po ON po.id = i.po_id
     WHERE i.store_id = ? AND i.product_cost_id = ? AND COALESCE(i.received_qty, 0) > 0
       AND po.status != 'cancelled'
-    ORDER BY i.id DESC
-    LIMIT 1
-  `).get(sid, pid);
+    ORDER BY COALESCE(po.received_date, po.order_date) DESC, po.id DESC, i.id DESC
+    LIMIT 25
+  `).all(sid, pid);
 
-  if (latestBatch) {
-    db.prepare('UPDATE purchase_order_items SET remaining_qty = COALESCE(remaining_qty, 0) + ? WHERE id = ?').run(addQty, latestBatch.id);
-    syncSkuFifoCost(sid, pid, 'fifo_restore');
+  if (batches.length === 0) return;
+
+  const addStmt = db.prepare('UPDATE purchase_order_items SET remaining_qty = COALESCE(remaining_qty, 0) + ? WHERE id = ?');
+  for (const b of batches) {
+    if (leftToRestore <= 0) break;
+    const headroom = Math.max(0, (Number(b.received_qty) || 0) - (Number(b.remaining_qty) || 0));
+    if (headroom <= 0) continue;
+    const addHere = Math.min(leftToRestore, headroom);
+    addStmt.run(addHere, b.id);
+    leftToRestore -= addHere;
   }
+  // Last resort: if all batches were already full (e.g., manual recount/surplus), park remainder on newest batch
+  if (leftToRestore > 0) {
+    addStmt.run(leftToRestore, batches[0].id);
+  }
+  syncSkuFifoCost(sid, pid, 'fifo_restore');
 }
 
 /**
@@ -522,22 +569,62 @@ function getExecutiveSummary(storeId) {
   const accounts = listAccounts(sid);
   const cashBalance = Math.round(accounts.reduce((s, a) => s + a.current_balance, 0));
 
-  // 2. Shelf Stock Valuation (STRICT FIFO batch valuation when open PO batches exist, else verified landed_cost)
-  const stockRow = db.prepare(`
-    SELECT
-      COALESCE(SUM(CASE WHEN COALESCE(p.inventory_qty, 0) > 0 THEN p.inventory_qty ELSE 0 END), 0) AS shelf_units,
-      COALESCE(SUM(CASE
-        WHEN COALESCE(p.inventory_qty, 0) <= 0 THEN 0
-        WHEN COALESCE((SELECT SUM(i.remaining_qty) FROM purchase_order_items i JOIN purchase_orders po ON po.id = i.po_id WHERE i.store_id = p.store_id AND i.product_cost_id = p.id AND po.status != 'cancelled' AND i.remaining_qty > 0), 0) > 0
-          THEN COALESCE((SELECT SUM(i.remaining_qty * COALESCE(NULLIF(i.landed_unit_cost, 0), i.unit_cost, 0)) FROM purchase_order_items i JOIN purchase_orders po ON po.id = i.po_id WHERE i.store_id = p.store_id AND i.product_cost_id = p.id AND po.status != 'cancelled' AND i.remaining_qty > 0), 0)
-        ELSE p.inventory_qty * COALESCE(NULLIF(p.landed_cost, 0), p.unit_cost, 0)
-      END), 0) AS shelf_value,
-      COALESCE(SUM(CASE WHEN COALESCE(p.inventory_qty, 0) < 0 THEN 1 ELSE 0 END), 0) AS backorder_skus,
-      COALESCE(SUM(CASE WHEN COALESCE(p.inventory_qty, 0) < 0 THEN ABS(p.inventory_qty) ELSE 0 END), 0) AS backorder_units
+  // 2. Shelf Stock Valuation (Physical On-Hand units — includes Committed orders still on shelf, capped against FIFO batches)
+  const activeSkus = db.prepare(`
+    SELECT p.id,
+           COALESCE(p.inventory_qty, 0) AS inventory_qty,
+           COALESCE(p.committed_qty, 0) AS committed_qty,
+           COALESCE(p.on_hand_qty, COALESCE(p.inventory_qty, 0) + COALESCE(p.committed_qty, 0)) AS on_hand_qty,
+           COALESCE(NULLIF(p.unit_cost, 0), p.landed_cost, 0) AS fallback_unit_cost
     FROM product_master_costs p
     WHERE p.store_id = ? AND LOWER(COALESCE(p.status, 'active')) != 'archived'
       AND (TRIM(COALESCE(p.sku, '')) != '' OR TRIM(COALESCE(p.shopify_variant_id, '')) != '')
-  `).get(sid);
+  `).all(sid);
+
+  const openBatchesAll = db.prepare(`
+    SELECT i.product_cost_id, i.remaining_qty, COALESCE(NULLIF(i.landed_unit_cost, 0), i.unit_cost, 0) AS rate
+    FROM purchase_order_items i
+    JOIN purchase_orders po ON po.id = i.po_id
+    WHERE i.store_id = ? AND po.status != 'cancelled' AND COALESCE(i.remaining_qty, 0) > 0
+    ORDER BY COALESCE(po.received_date, po.order_date) ASC, po.id ASC, i.id ASC
+  `).all(sid);
+
+  const batchesBySku = new Map();
+  for (const b of openBatchesAll) {
+    if (!b.product_cost_id) continue;
+    let list = batchesBySku.get(b.product_cost_id);
+    if (!list) { list = []; batchesBySku.set(b.product_cost_id, list); }
+    list.push(b);
+  }
+
+  let shelfUnits = 0;
+  let shelfValueRaw = 0;
+  let backorderSkus = 0;
+  let backorderUnits = 0;
+
+  for (const p of activeSkus) {
+    const avail = parseInt(p.inventory_qty, 10) || 0;
+    const onHand = parseInt(p.on_hand_qty, 10) || 0;
+    if (avail < 0) {
+      backorderSkus++;
+      backorderUnits += Math.abs(avail);
+    }
+    if (onHand <= 0) continue;
+
+    shelfUnits += onHand;
+    let unitsLeft = onHand;
+    const batches = batchesBySku.get(p.id) || [];
+    for (const b of batches) {
+      if (unitsLeft <= 0) break;
+      const take = Math.min(unitsLeft, Number(b.remaining_qty) || 0);
+      shelfValueRaw += take * (parseFloat(b.rate) || 0);
+      unitsLeft -= take;
+    }
+    if (unitsLeft > 0) {
+      shelfValueRaw += unitsLeft * (parseFloat(p.fallback_unit_cost) || 0);
+    }
+  }
+  const stockRow = { shelf_units: shelfUnits, shelf_value: shelfValueRaw, backorder_skus: backorderSkus, backorder_units: backorderUnits };
 
   // 3. Stock In-Transit with Couriers (Booked / In Transit / Returned — not yet Delivered or Return Received)
   const transitRow = db.prepare(`
@@ -713,9 +800,10 @@ function generateNextPoNumber(storeId) {
   }
 }
 
-function listPurchaseOrders(storeId) {
+function listPurchaseOrders(storeId, limit = 500) {
   ensurePoLedgerTables();
   const sid = Number(storeId) || 1;
+  const safeLimit = Math.min(2000, Math.max(50, parseInt(limit, 10) || 500));
   const pos = db.prepare(`
     SELECT
       po.*,
@@ -746,8 +834,8 @@ function listPurchaseOrders(storeId) {
     LEFT JOIN suppliers s ON s.id = po.supplier_id
     WHERE po.store_id = ?
     ORDER BY po.is_baseline ASC, po.id DESC
-    LIMIT 100
-  `).all(sid);
+    LIMIT ?
+  `).all(sid, safeLimit);
 
   return pos.map(p => {
     let shopifySyncStatus = 'none';
@@ -894,6 +982,7 @@ function createPurchaseOrder(storeId, payload = {}, createdBy = 'Admin') {
   const poNumber = (payload.po_number || '').trim() || generateNextPoNumber(sid);
   const orderDate = (payload.order_date || '').trim() || todayPktDate();
   const landingCost = Math.max(0, parseFloat(payload.landing_cost) || 0);
+  const includeLandingInBill = payload.include_landing_in_supplier_bill ? 1 : 0;
   const notes = (payload.notes || '').trim();
 
   const totalUnits = items.reduce((s, i) => s + (parseInt(i.ordered_qty, 10) || 0), 0);
@@ -938,9 +1027,9 @@ function createPurchaseOrder(storeId, payload = {}, createdBy = 'Admin') {
   try {
     const info = db.prepare(`
       INSERT INTO purchase_orders
-        (store_id, po_number, supplier_id, status, is_baseline, order_date, subtotal_cost, landing_cost, total_cost, billed_cost, paid_amount, notes, created_by)
-      VALUES (?, ?, ?, 'ordered', 0, ?, ?, ?, ?, 0, 0, ?, ?)
-    `).run(sid, poNumber, supplierId, orderDate, subtotal, landingCost, totalCost, notes, createdBy);
+        (store_id, po_number, supplier_id, status, is_baseline, order_date, subtotal_cost, landing_cost, include_landing_in_supplier_bill, total_cost, billed_cost, paid_amount, notes, created_by)
+      VALUES (?, ?, ?, 'ordered', 0, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+    `).run(sid, poNumber, supplierId, orderDate, subtotal, landingCost, includeLandingInBill, totalCost, notes, createdBy);
     poId = Number(info.lastInsertRowid);
 
     const insItem = db.prepare(`
@@ -1089,10 +1178,30 @@ async function receivePurchaseOrder(storeId, poId, payload = {}, createdBy = 'Ad
     }
 
     // Recalculate PO status & actual billed_cost based on received_qty (never over-bills short shipments!)
-    const updatedItems = db.prepare('SELECT ordered_qty, received_qty, landed_unit_cost FROM purchase_order_items WHERE po_id = ?').all(po.id);
+    const updatedItems = db.prepare('SELECT id, product_cost_id, ordered_qty, received_qty, unit_cost, landed_unit_cost FROM purchase_order_items WHERE po_id = ?').all(po.id);
     const totalOrdered = updatedItems.reduce((s, r) => s + (r.ordered_qty || 0), 0);
     const totalReceived = updatedItems.reduce((s, r) => s + (r.received_qty || 0), 0);
-    const billedCost = Math.round(updatedItems.reduce((s, r) => s + (r.received_qty || 0) * (r.landed_unit_cost || 0), 0) * 100) / 100;
+
+    // Bug #9 Fix: When closing short with landing/freight cost, re-spread total landing_cost over actual received units
+    const poLanding = Math.max(0, parseFloat(po.landing_cost) || 0);
+    if (closeShort && poLanding > 0 && totalReceived > 0 && totalReceived < totalOrdered) {
+      const actualLandingPerUnit = poLanding / totalReceived;
+      const updLanded = db.prepare('UPDATE purchase_order_items SET landed_unit_cost = ? WHERE id = ?');
+      for (const r of updatedItems) {
+        if ((r.received_qty || 0) <= 0) continue;
+        const nextLanded = Math.round(((parseFloat(r.unit_cost) || 0) + actualLandingPerUnit) * 100) / 100;
+        r.landed_unit_cost = nextLanded;
+        updLanded.run(nextLanded, r.id);
+        if (r.product_cost_id) syncSkuFifoCost(sid, r.product_cost_id, 'po_short_close_fifo');
+      }
+    }
+
+    // Bug #4 Fix: Only include freight/landing in Supplier Khata billed_cost when explicitly flagged on PO
+    const includeLandingInBill = Boolean(po.include_landing_in_supplier_bill);
+    const billedCost = Math.round(updatedItems.reduce((s, r) => {
+      const rate = includeLandingInBill ? (r.landed_unit_cost || r.unit_cost || 0) : (r.unit_cost || 0);
+      return s + (r.received_qty || 0) * rate;
+    }, 0) * 100) / 100;
 
     let nextStatus = po.status;
     if (closeShort || (totalReceived >= totalOrdered && (totalOrdered > 0 || isRecountSetExact))) {
@@ -1111,6 +1220,11 @@ async function receivePurchaseOrder(storeId, poId, payload = {}, createdBy = 'Ad
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
+  }
+
+  // Bug #3 Fix: Immediately heal Pending/unlocked orders so new PO costs take effect & unblock Zero-Cost Guard
+  if (receivedWork.length > 0) {
+    triggerStoreCostHeal(sid);
   }
 
   // Post-commit: Optional Shopify Push ('add_delta' OR 'set_exact_on_hand')
@@ -1182,6 +1296,9 @@ async function updatePurchaseOrder(storeId, poId, payload = {}, updatedBy = 'Adm
   const landingCost = payload.landing_cost !== undefined
     ? Math.max(0, parseFloat(payload.landing_cost) || 0)
     : (Number(po.landing_cost) || 0);
+  const includeLandingInBill = payload.include_landing_in_supplier_bill !== undefined
+    ? (payload.include_landing_in_supplier_bill ? 1 : 0)
+    : (po.include_landing_in_supplier_bill ? 1 : 0);
   const notes = payload.notes !== undefined ? String(payload.notes || '').trim() : (po.notes || '');
   const pushToShopify = Boolean(payload.pushToShopify);
 
@@ -1252,9 +1369,9 @@ async function updatePurchaseOrder(storeId, poId, payload = {}, updatedBy = 'Adm
       }
       db.prepare(`
         UPDATE purchase_orders
-        SET supplier_id = ?, order_date = ?, subtotal_cost = ?, landing_cost = ?, total_cost = ?, notes = ?, updated_at = datetime('now', '+5 hours')
+        SET supplier_id = ?, order_date = ?, subtotal_cost = ?, landing_cost = ?, include_landing_in_supplier_bill = ?, total_cost = ?, notes = ?, updated_at = datetime('now', '+5 hours')
         WHERE id = ? AND store_id = ?
-      `).run(supplierId, orderDate, subtotal, landingCost, totalCost, notes, po.id, sid);
+      `).run(supplierId, orderDate, subtotal, landingCost, includeLandingInBill, totalCost, notes, po.id, sid);
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1390,7 +1507,7 @@ async function updatePurchaseOrder(storeId, poId, payload = {}, updatedBy = 'Adm
     p.landed_unit_cost = Math.round((p.unit_cost + landingPerUnit) * 100) / 100;
     p.line_total = Math.round(p.ordered_qty * p.unit_cost * 100) / 100;
     subtotal += p.line_total;
-    billedCost += p.received_qty * p.landed_unit_cost;
+    billedCost += p.received_qty * (includeLandingInBill ? p.landed_unit_cost : p.unit_cost);
     totalReceivedUnits += p.received_qty;
   }
   subtotal = Math.round(subtotal * 100) / 100;
@@ -1487,9 +1604,9 @@ async function updatePurchaseOrder(storeId, poId, payload = {}, updatedBy = 'Adm
     // 3. Update PO header & migrate active PO payment ledger supplier if supplier changed
     db.prepare(`
       UPDATE purchase_orders
-      SET supplier_id = ?, status = ?, order_date = ?, subtotal_cost = ?, landing_cost = ?, total_cost = ?, billed_cost = ?, notes = ?, updated_at = datetime('now', '+5 hours')
+      SET supplier_id = ?, status = ?, order_date = ?, subtotal_cost = ?, landing_cost = ?, include_landing_in_supplier_bill = ?, total_cost = ?, billed_cost = ?, notes = ?, updated_at = datetime('now', '+5 hours')
       WHERE id = ? AND store_id = ?
-    `).run(supplierId, nextStatus, orderDate, subtotal, landingCost, totalCost, billedCost, notes, po.id, sid);
+    `).run(supplierId, nextStatus, orderDate, subtotal, landingCost, includeLandingInBill, totalCost, billedCost, notes, po.id, sid);
 
     if (supplierId !== po.supplier_id) {
       db.prepare(`
@@ -1508,6 +1625,11 @@ async function updatePurchaseOrder(storeId, poId, payload = {}, updatedBy = 'Adm
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
+  }
+
+  // Propagate updated PO costs to Pending/unlocked orders automatically
+  if (touchedPmcIds.size > 0) {
+    triggerStoreCostHeal(sid);
   }
 
   // Post-commit: Optional Shopify Delta Push for changed lines
@@ -1618,6 +1740,10 @@ async function reversePurchaseOrder(storeId, poId, payload = {}, actor = 'Admin'
     throw err;
   }
 
+  if (reverseWork.length > 0) {
+    triggerStoreCostHeal(sid);
+  }
+
   const shopifyResults = { pushed: 0, failed: 0, errors: [] };
   if (pushToShopify && reverseWork.length > 0) {
     for (const work of reverseWork) {
@@ -1711,16 +1837,44 @@ function getWarehouseStock(storeId, search = '') {
   sql += ' ORDER BY (CASE WHEN p.inventory_qty < 0 THEN 0 ELSE 1 END) ASC, p.parent_title ASC, p.variant_title ASC LIMIT 2500';
 
   const rows = db.prepare(sql).all(...params);
+  // Batched open FIFO batches lookup so stock_value matches getExecutiveSummary() (physical on_hand capped against FIFO)
+  const openBatches = db.prepare(`
+    SELECT i.product_cost_id, i.remaining_qty, COALESCE(NULLIF(i.landed_unit_cost, 0), i.unit_cost, 0) AS rate
+    FROM purchase_order_items i
+    JOIN purchase_orders po ON po.id = i.po_id
+    WHERE i.store_id = ? AND po.status != 'cancelled' AND COALESCE(i.remaining_qty, 0) > 0
+    ORDER BY COALESCE(po.received_date, po.order_date) ASC, po.id ASC, i.id ASC
+  `).all(sid);
+  const batchesBySku = new Map();
+  for (const b of openBatches) {
+    if (!b.product_cost_id) continue;
+    let list = batchesBySku.get(b.product_cost_id);
+    if (!list) { list = []; batchesBySku.set(b.product_cost_id, list); }
+    list.push(b);
+  }
+
   return rows.map(r => {
     const incoming = Math.max(Number(r.po_incoming_qty) || 0, Number(r.shopify_incoming_qty) || 0);
+    const onHand = Number(r.on_hand_qty) || 0;
+    const unitRate = Number(r.unit_cost) || Number(r.avg_cost) || 0;
+    let stockValue = 0;
+    if (onHand > 0) {
+      let left = onHand;
+      const batches = batchesBySku.get(r.id) || [];
+      for (const b of batches) {
+        if (left <= 0) break;
+        const take = Math.min(left, Number(b.remaining_qty) || 0);
+        stockValue += take * (parseFloat(b.rate) || 0);
+        left -= take;
+      }
+      if (left > 0) stockValue += left * unitRate;
+    }
     return {
       ...r,
       committed_qty: Number(r.committed_qty) || 0,
-      on_hand_qty: Number(r.on_hand_qty) || 0,
+      on_hand_qty: onHand,
       incoming_qty: incoming,
-      stock_value: r.inventory_qty > 0
-        ? (r.open_batches > 0 ? Math.round(r.fifo_batch_value) : Math.round(r.inventory_qty * r.avg_cost))
-        : 0,
+      stock_value: Math.round(stockValue),
     };
   });
 }
@@ -2457,9 +2611,41 @@ function resolveOrderLineItemMasterCost(storeId, item) {
 }
 
 /**
+ * Safely parses order line_items JSON, with fallback parsing of legacy product_titles ("Title - Variant (xQty)")
+ * so freshly polled or legacy orders with line_items=NULL still get FIFO deduction & return restoration.
+ */
+function parseOrderItemsWithFallback(order) {
+  let items = [];
+  if (order?.line_items) {
+    try {
+      const parsed = typeof order.line_items === 'string' ? JSON.parse(order.line_items) : order.line_items;
+      if (Array.isArray(parsed) && parsed.length > 0) items = parsed;
+    } catch (_) {}
+  }
+  if (items.length === 0 && order?.product_titles) {
+    const regex = /(.*?)\s\(x(\d+)\)(?:,\s|$)/g;
+    let match;
+    while ((match = regex.exec(String(order.product_titles))) !== null) {
+      const fullName = match[1].trim();
+      const qty = parseInt(match[2], 10) || 1;
+      const parts = fullName.split(' - ');
+      items.push({
+        title: parts[0].trim(),
+        variant_title: parts.length > 1 ? parts.slice(1).join(' - ').trim() : '',
+        quantity: qty,
+        sku: '',
+        variant_id: '',
+      });
+    }
+  }
+  return items;
+}
+
+/**
  * Automates FIFO batch consumption when an order is booked / dispatched:
  * - Strictly idempotent (never double-consumes the same order)
  * - Consumes remaining_qty from oldest open PO batch(es) if open batches exist
+ * - Includes packaging_cost in locked CGS (matching product_master_costs.landed_cost = unit_cost + packaging_cost)
  * - Locks exact FIFO CGS onto orders.cost & rolls product_master_costs.landed_cost forward when a batch empties
  */
 function allocateOrderFifoOnDispatch(orderId, actor = 'System') {
@@ -2467,14 +2653,11 @@ function allocateOrderFifoOnDispatch(orderId, actor = 'System') {
   const oid = Number(orderId);
   if (!oid) return { skipped: true };
 
-  const order = db.prepare('SELECT id, store_id, ref_number, tracking_number, line_items, delivery_status, cost, cost_locked FROM orders WHERE id = ?').get(oid);
+  const order = db.prepare('SELECT id, store_id, ref_number, tracking_number, line_items, product_titles, delivery_status, cost, cost_locked FROM orders WHERE id = ?').get(oid);
   if (!order) return { skipped: true };
 
   const sid = Number(order.store_id) || 1;
-  let items = [];
-  try {
-    if (order.line_items) items = JSON.parse(order.line_items);
-  } catch (_) {}
+  const items = parseOrderItemsWithFallback(order);
   if (!Array.isArray(items) || items.length === 0) return { skipped: true };
 
   // Idempotency check: count net active ORDER_DISPATCH entries for this order
@@ -2520,21 +2703,25 @@ function allocateOrderFifoOnDispatch(orderId, actor = 'System') {
         WHERE i.store_id = ? AND i.product_cost_id = ? AND COALESCE(i.remaining_qty, 0) > 0 AND po.status != 'cancelled'
       `).get(sid, pmc.id);
 
+      const unitPkg = parseFloat(pmc.packaging_cost) || 0;
+      const linePkg = unitPkg * qty;
       let lineLanded = 0;
-      let lineAvgUnit = parseFloat(pmc.landed_cost) || 0;
+      let lineAvgUnit = parseFloat(pmc.unit_cost) || Math.max(0, (parseFloat(pmc.landed_cost) || 0) - unitPkg);
       if ((openRemRow?.rem || 0) > 0) {
         const consumed = consumeFifoBatches(sid, pmc.id, qty);
-        lineLanded = consumed.totalCost;
         lineAvgUnit = consumed.avgUnitCost || lineAvgUnit;
+        // Bug #1 Fix: Always include packaging_cost in locked CGS alongside FIFO unit landed cost
+        lineLanded = consumed.totalCost + linePkg;
       } else {
-        lineLanded = lineAvgUnit * qty;
+        const effectiveLandedUnit = Math.max(parseFloat(pmc.landed_cost) || 0, lineAvgUnit + unitPkg);
+        lineLanded = effectiveLandedUnit * qty;
       }
 
-      if (lineAvgUnit <= 0) {
+      if (lineLanded <= 0) {
         allVerified = false;
       } else {
         totalFifoCost += lineLanded;
-        totalPkg += (parseFloat(pmc.packaging_cost) || 0) * qty;
+        totalPkg += linePkg;
       }
 
       // Keep On-Hand & Committed in lockstep when an order leaves shelf on courier dispatch
@@ -2569,14 +2756,18 @@ function allocateOrderFifoOnDispatch(orderId, actor = 'System') {
 }
 
 /**
- * Reverses FIFO batch allocation when an already-booked order's booking is cancelled before dispatch.
+ * Reverses FIFO batch allocation when an already-booked order's booking is cancelled before dispatch,
+ * or when the order itself is cancelled in Shopify.
+ * Bug #5 Fix: Preserves `on_hand_qty = inventory_qty + committed_qty` invariant:
+ * - Order Cancelled -> restores Available (`inventory_qty`) + `on_hand_qty`
+ * - Courier Booking Reverted to Pending (order still open) -> restores `committed_qty` + `on_hand_qty`
  */
 function reverseOrderFifoOnCancel(orderId, actor = 'System') {
   ensurePoLedgerTables();
   const oid = Number(orderId);
   if (!oid) return { skipped: true };
 
-  const order = db.prepare('SELECT id, store_id, ref_number FROM orders WHERE id = ?').get(oid);
+  const order = db.prepare('SELECT id, store_id, ref_number, delivery_status FROM orders WHERE id = ?').get(oid);
   if (!order) return { skipped: true };
 
   const sid = Number(order.store_id) || 1;
@@ -2593,6 +2784,8 @@ function reverseOrderFifoOnCancel(orderId, actor = 'System') {
 
   if (rows.length === 0) return { skipped: true };
 
+  const isOrderCancelled = String(order.delivery_status || '').trim().toLowerCase() === 'cancelled';
+
   db.exec('BEGIN');
   try {
     const insLog = db.prepare(`
@@ -2602,16 +2795,27 @@ function reverseOrderFifoOnCancel(orderId, actor = 'System') {
     `);
     for (const r of rows) {
       restoreFifoBatch(sid, r.product_cost_id, r.net_qty);
-      db.prepare(`
-        UPDATE product_master_costs
-        SET on_hand_qty = COALESCE(on_hand_qty, COALESCE(inventory_qty, 0) + COALESCE(committed_qty, 0)) + ?,
-            updated_at = datetime('now')
-        WHERE id = ? AND store_id = ?
-      `).run(r.net_qty, r.product_cost_id, sid);
+      if (isOrderCancelled) {
+        db.prepare(`
+          UPDATE product_master_costs
+          SET inventory_qty = COALESCE(inventory_qty, 0) + ?,
+              on_hand_qty = COALESCE(on_hand_qty, COALESCE(inventory_qty, 0) + COALESCE(committed_qty, 0)) + ?,
+              updated_at = datetime('now')
+          WHERE id = ? AND store_id = ?
+        `).run(r.net_qty, r.net_qty, r.product_cost_id, sid);
+      } else {
+        db.prepare(`
+          UPDATE product_master_costs
+          SET committed_qty = COALESCE(committed_qty, 0) + ?,
+              on_hand_qty = COALESCE(on_hand_qty, COALESCE(inventory_qty, 0) + COALESCE(committed_qty, 0)) + ?,
+              updated_at = datetime('now')
+          WHERE id = ? AND store_id = ?
+        `).run(r.net_qty, r.net_qty, r.product_cost_id, sid);
+      }
       insLog.run(
         sid, r.product_cost_id, r.sku || '', r.parent_title, r.variant_title || '',
         r.net_qty, r.unit_cost || 0, String(oid), order.ref_number || `#${oid}`,
-        `Booking cancelled on ${order.ref_number || `#${oid}`}`, actor
+        `${isOrderCancelled ? 'Order cancelled' : 'Booking cancelled'} on ${order.ref_number || `#${oid}`}`, actor
       );
     }
     db.prepare('UPDATE orders SET cost_locked = 0 WHERE id = ?').run(oid);
@@ -2641,14 +2845,7 @@ function restoreOrderFifoOnReturn(storeId, order, specificItems = null, actor = 
   `).get(sid, refType, refId);
   if (already) return { skipped: true, reason: 'Already restocked in FIFO ledger' };
 
-  let items = specificItems;
-  if (!Array.isArray(items)) {
-    try {
-      items = order.line_items ? JSON.parse(order.line_items) : [];
-    } catch (_) {
-      items = [];
-    }
-  }
+  const items = Array.isArray(specificItems) ? specificItems : parseOrderItemsWithFallback(order);
   if (!Array.isArray(items) || items.length === 0) return { skipped: true };
 
   let restoredLines = 0;
