@@ -14,6 +14,7 @@ import ReadyTagCleanupModal from '../components/ReadyTagCleanupModal'
 import BookingDispatchModal from '../components/BookingDispatchModal'
 import PickListModal from '../components/PickListModal'
 import AdvanceVerifyModal from '../components/AdvanceVerifyModal'
+import PowerDialerModal, { MobileDialerCompanionModal } from '../components/CommandCenter/PowerDialerModal'
 import ApiStatusBanner from '../components/ApiStatusBanner'
 import ErrorBoundary from '../components/ErrorBoundary'
 import CommandCenterHeader from '../components/CommandCenter/Layout/CommandCenterHeader'
@@ -43,6 +44,14 @@ export default function SearchTool() {
   const [bookingModalState, setBookingModalState] = useState({ show: false, courier: 'PostEx', orders: [] })
   const [pickListState, setPickListState] = useState({ show: false, ids: [] })
   const [advanceVerifyOrder, setAdvanceVerifyOrder] = useState(null)
+  const [callQueueState, setCallQueueState] = useState({ show: false, orders: [] })
+  const [activeCallLocks, setActiveCallLocks] = useState({})
+  const [showMobileCompanion, setShowMobileCompanion] = useState(false)
+  const [pushedDialOrder, setPushedDialOrder] = useState(null)
+  const userRef = useRef(user)
+  userRef.current = user
+  const addToastRef = useRef(addToast)
+  addToastRef.current = addToast
   const canSeeFinancials = user?.role === 'admin'
   const location = useLocation()
   const navigate = useNavigate()
@@ -1659,6 +1668,59 @@ export default function SearchTool() {
       } catch (err) { console.error('Sync progress parse failed', err) }
     });
 
+    // Fetch currently active CS agent call locks once on store mount (zero polling)
+    fetch(`/api/orders/call-locks?store_id=${encodeURIComponent(activeStoreId)}`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data?.success && data.locks && typeof data.locks === 'object') {
+          setActiveCallLocks(data.locks);
+        }
+      })
+      .catch(() => {});
+
+    source.addEventListener('cs_call_lock', (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (String(data.storeId) !== String(activeStoreId)) return;
+        const oid = String(data.orderId || '');
+        if (!oid) return;
+        setActiveCallLocks(prev => {
+          const next = { ...prev };
+          if (data.active) {
+            next[oid] = {
+              agent: data.agent || 'Agent',
+              userId: data.userId || '',
+              storeId: data.storeId,
+              lockedAt: Date.now(),
+            };
+          } else {
+            delete next[oid];
+          }
+          return next;
+        });
+      } catch (_) {}
+    });
+
+    source.addEventListener('cs_dial_push', (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        const me = userRef.current;
+        const matchUser =
+          (data.targetUserId && me?.id && String(data.targetUserId) === String(me.id)) ||
+          (data.agent && me?.username && String(data.agent).toLowerCase() === String(me.username).toLowerCase());
+        if (matchUser && data.order) {
+          setPushedDialOrder(data.order);
+          if (typeof window !== 'undefined' && window.innerWidth <= 820) {
+            setShowMobileCompanion(true);
+            try { navigator.vibrate?.([120, 60, 120]); } catch (_) {}
+          }
+          addToastRef.current?.(`📱 Call pushed: ${data.order.ref_number || ''} (${data.order.phone || ''})`, 'info', 3500);
+        }
+      } catch (_) {}
+    });
+
     return () => {
       source.close();
       if (flushTimeout) clearTimeout(flushTimeout);
@@ -1821,6 +1883,26 @@ export default function SearchTool() {
     setAllOrders(prev => prev.map(o => o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o));
   }, [markOrderSelfSaved]);
 
+  const handleBulkCallQueue = useCallback(() => {
+    if (!selectedIds || selectedIds.length === 0) return;
+    const byId = new Map(allOrders.map(o => [o.id, o]));
+    // Preserve visual table order from filteredOrders first, fallback to selectedIds
+    const visualOrder = filteredOrders.filter(o => selectedIds.includes(o.id));
+    const seen = new Set(visualOrder.map(o => o.id));
+    const extras = selectedIds.filter(id => !seen.has(id)).map(id => byId.get(id)).filter(Boolean);
+    const queue = [...visualOrder, ...extras];
+    if (queue.length === 0) {
+      addToast('No selected orders available for Call Queue.', 'warning');
+      return;
+    }
+    setCallQueueState({ show: true, orders: queue });
+  }, [selectedIds, filteredOrders, allOrders, addToast]);
+
+  const handleQuickCallOrder = useCallback((orderObj) => {
+    if (!orderObj?.id) return;
+    setCallQueueState({ show: true, orders: [orderObj] });
+  }, []);
+
   const updateOrderField = useCallback(async (orderId, field, value) => {
     markOrderSelfSaved(orderId);
     const previousOrders = [...allOrders];
@@ -1938,6 +2020,7 @@ export default function SearchTool() {
             setShowColPicker={setShowColPicker}
             setShowNameDialog={setShowNameDialog}
             onOpenReadyTagCleanup={() => setShowReadyTagCleanup(true)}
+            onOpenMobileCompanion={() => setShowMobileCompanion(true)}
             isAdmin={user?.role === 'admin'}
             sortMode={sortMode}
             setSortMode={setSortMode}
@@ -1964,6 +2047,7 @@ export default function SearchTool() {
         handleOpenPickList={() => setPickListState({ show: true, ids: selectedIds })}
         handleBulkRetryFulfillment={handleBulkRetryFulfillment}
         handleBulkWhatsApp={handleStartWAQueue}
+        handleBulkCallQueue={handleBulkCallQueue}
         handleExportTracking={handleExportTracking}
         totalMatching={totalCount}
         handleSelectAllMatching={handleSelectAllMatching}
@@ -2116,6 +2200,8 @@ export default function SearchTool() {
         activeRowId={activeRowId}
         setActiveRowId={setActiveRowId}
         onOpenVerifyAdvance={setAdvanceVerifyOrder}
+        activeCallLocks={activeCallLocks}
+        onQuickCallOrder={handleQuickCallOrder}
       />
 
       {/* MODALS */}
@@ -2260,6 +2346,34 @@ export default function SearchTool() {
           }
         }}
         addToast={addToast}
+      />
+
+      <PowerDialerModal
+        show={callQueueState.show}
+        onClose={() => setCallQueueState(prev => ({ ...prev, show: false }))}
+        orders={callQueueState.orders}
+        activeStoreId={activeStoreId}
+        activeStore={activeStore}
+        activeCallLocks={activeCallLocks}
+        onOrderUpdated={(updatedOrder) => {
+          if (updatedOrder?.id) {
+            handleLocalOrderUpdate(updatedOrder)
+            fetchBacklogDates()
+          }
+        }}
+        onOpenMobileCompanion={() => setShowMobileCompanion(true)}
+      />
+
+      <MobileDialerCompanionModal
+        show={showMobileCompanion}
+        onClose={() => setShowMobileCompanion(false)}
+        pushedOrder={pushedDialOrder}
+        onOrderUpdated={(updatedOrder) => {
+          if (updatedOrder?.id) {
+            handleLocalOrderUpdate(updatedOrder)
+            fetchBacklogDates()
+          }
+        }}
       />
 
       {historyOrder && (

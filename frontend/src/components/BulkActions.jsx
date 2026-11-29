@@ -12,6 +12,7 @@ export default function BulkActions({
   handleBulkRevert,
   handleBulkUpdateStatus,
   handleBulkWhatsApp,
+  handleBulkCallQueue,
   handleExportTracking,
   handleBulkBookPostEx,
   handleBulkBookInstaworld,
@@ -376,6 +377,22 @@ export default function BulkActions({
       >
         💬 WhatsApp
       </button>
+
+      {typeof handleBulkCallQueue === 'function' && (
+        <button
+          onClick={handleBulkCallQueue}
+          title="Open CS Power Dialer Queue (SIM + WhatsApp + QR + 1-Click Outcomes)"
+          style={{
+            ...styles.btnSecondary,
+            color: '#2563eb',
+            border: '1px solid rgba(37, 99, 235, 0.38)',
+            background: 'rgba(37, 99, 235, 0.11)',
+            fontWeight: '800',
+          }}
+        >
+          📞 Call Queue ({selectedIds.length})
+        </button>
+      )}
 
       <button 
         onClick={() => setSelectedIds([])}

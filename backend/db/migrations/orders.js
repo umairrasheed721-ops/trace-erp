@@ -1664,6 +1664,37 @@ module.exports = [
     } catch (e) {
       console.error('Migration #60 failed:', e.message);
     }
+  },
+
+  // 61. CS Power Dialer & Call Queue tracking columns + cs_call_logs audit table (idempotent)
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
+      if (!cols.includes('call_attempts')) db.prepare('ALTER TABLE orders ADD COLUMN call_attempts INTEGER DEFAULT 0').run();
+      if (!cols.includes('last_call_outcome')) db.prepare("ALTER TABLE orders ADD COLUMN last_call_outcome TEXT DEFAULT ''").run();
+      if (!cols.includes('last_call_at')) db.prepare("ALTER TABLE orders ADD COLUMN last_call_at TEXT DEFAULT ''").run();
+      if (!cols.includes('last_call_by')) db.prepare("ALTER TABLE orders ADD COLUMN last_call_by TEXT DEFAULT ''").run();
+      if (!cols.includes('callback_at')) db.prepare("ALTER TABLE orders ADD COLUMN callback_at TEXT DEFAULT ''").run();
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS cs_call_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          store_id INTEGER NOT NULL,
+          order_id INTEGER NOT NULL,
+          agent_name TEXT DEFAULT 'CS',
+          channel TEXT DEFAULT 'sim',
+          outcome TEXT NOT NULL,
+          note TEXT DEFAULT '',
+          duration_sec INTEGER DEFAULT 0,
+          created_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_cs_call_logs_store_date ON cs_call_logs(store_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_cs_call_logs_order ON cs_call_logs(order_id);
+      `);
+      console.log('✅ [Migration #61] CS Power Dialer columns & cs_call_logs table verified.');
+    } catch (e) {
+      console.error('Migration #61 failed:', e.message);
+    }
   }
 ];
 

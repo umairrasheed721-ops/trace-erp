@@ -824,4 +824,347 @@ router.post('/ready-tag/cleanup', async (req, res) => {
   }
 });
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// CS POWER DIALER & BULK CALL QUEUE (QR-to-SIM, Call Locks, Outcomes, Mobile Push)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// Strictly bounded in-memory call lock registry (Rule 9: max 200 entries, 5-min TTL)
+const ACTIVE_CALL_LOCKS = new Map();
+const MAX_CALL_LOCKS = 200;
+const CALL_LOCK_TTL_MS = 5 * 60 * 1000;
+
+function pruneCallLocks() {
+  const now = Date.now();
+  for (const [key, val] of ACTIVE_CALL_LOCKS.entries()) {
+    if (!val || (now - val.ts) > CALL_LOCK_TTL_MS) {
+      ACTIVE_CALL_LOCKS.delete(key);
+    }
+  }
+  while (ACTIVE_CALL_LOCKS.size > MAX_CALL_LOCKS) {
+    const oldestKey = ACTIVE_CALL_LOCKS.keys().next().value;
+    ACTIVE_CALL_LOCKS.delete(oldestKey);
+  }
+}
+
+function nowPktTimestamp() {
+  const d = new Date(Date.now() + 5 * 60 * 60 * 1000);
+  return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)}`;
+}
+
+// GET /api/orders/dial-qr?text=tel:03001234567 — Instant offline ISO SVG QR code for Laptop -> Mobile SIM/WA dial
+router.get('/dial-qr', async (req, res) => {
+  try {
+    const raw = String(req.query.text || '').trim();
+    if (!raw || raw.length > 140 || (!raw.startsWith('tel:') && !raw.startsWith('https://wa.me/'))) {
+      return res.status(400).json({ error: 'Valid tel: or https://wa.me/ URI required' });
+    }
+    const QRCode = require('qrcode');
+    const svg = await QRCode.toString(raw, {
+      type: 'svg',
+      margin: 1,
+      width: 136,
+      color: { dark: '#0f172a', light: '#ffffff' }
+    });
+    res.json({ success: true, svg });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/orders/call-locks?store_id=1 — Active CS agent call locks
+router.get('/call-locks', (req, res) => {
+  pruneCallLocks();
+  const storeId = String(req.query.store_id || '');
+  const locks = {};
+  for (const [, val] of ACTIVE_CALL_LOCKS.entries()) {
+    if (!storeId || String(val.storeId) === storeId) {
+      locks[String(val.orderId)] = {
+        agent: val.agent,
+        userId: val.userId,
+        since: val.ts,
+      };
+    }
+  }
+  res.json({ success: true, locks });
+});
+
+// POST /api/orders/call-lock — Acquire or release live CS agent call lock (broadcast via SSE)
+router.post('/call-lock', (req, res) => {
+  pruneCallLocks();
+  const { store_id, order_id, active = true } = req.body || {};
+  const oid = Number(order_id);
+  const sid = Number(store_id) || 1;
+  if (!oid) return res.status(400).json({ error: 'order_id required' });
+
+  const agent = req.user?.username || req.user?.name || req.user?.email || 'CS';
+  const userId = req.user?.id || 0;
+  const key = `${sid}:${oid}`;
+
+  if (active) {
+    const existing = ACTIVE_CALL_LOCKS.get(key);
+    if (existing && String(existing.userId) !== String(userId) && existing.agent !== agent) {
+      return res.json({ success: true, lockedByOther: true, lock: existing });
+    }
+    const lockObj = { storeId: sid, orderId: oid, agent, userId, ts: Date.now() };
+    ACTIVE_CALL_LOCKS.set(key, lockObj);
+    broadcast('cs_call_lock', { storeId: sid, orderId: oid, agent, userId, active: true });
+    return res.json({ success: true, lockedByOther: false, lock: lockObj });
+  } else {
+    const existing = ACTIVE_CALL_LOCKS.get(key);
+    if (!existing || String(existing.userId) === String(userId) || req.user?.role === 'admin') {
+      ACTIVE_CALL_LOCKS.delete(key);
+      broadcast('cs_call_lock', { storeId: sid, orderId: oid, agent, userId, active: false });
+    }
+    return res.json({ success: true });
+  }
+});
+
+// POST /api/orders/call-push-phone — Push active Power Dialer order to same agent's open Mobile Companion screen via SSE
+router.post('/call-push-phone', (req, res) => {
+  const { store_id, order_id } = req.body || {};
+  const oid = Number(order_id);
+  if (!oid) return res.status(400).json({ error: 'order_id required' });
+
+  try {
+    const order = db.prepare(`
+      SELECT o.*, s.store_name, s.shop_domain
+      FROM orders o LEFT JOIN stores s ON s.id = o.store_id
+      WHERE o.id = ?
+    `).get(oid);
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+
+    const payload = {
+      storeId: Number(store_id) || Number(order.store_id) || 1,
+      targetUserId: req.user?.id || 0,
+      agent: req.user?.username || req.user?.name || 'CS',
+      pushedAt: Date.now(),
+      order: {
+        id: order.id,
+        store_id: order.store_id,
+        store_name: order.store_name || '',
+        ref_number: order.ref_number || order.shopify_order_id || `#${order.id}`,
+        customer_name: order.customer_name || 'Customer',
+        phone: order.phone || '',
+        city: order.city || '',
+        address: order.address || '',
+        price: Number(order.price) || 0,
+        product_titles: order.product_titles || '',
+        notes: order.notes || '',
+        delivery_status: order.delivery_status || 'Pending',
+        call_attempts: Number(order.call_attempts) || 0,
+        last_call_outcome: order.last_call_outcome || '',
+      }
+    };
+    broadcast('cs_dial_push', payload);
+    res.json({ success: true, message: `Pushed ${payload.order.ref_number} to Mobile Companion` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/orders/:id/call-outcome — Atomic 1-click Power Dialer disposition (Confirm/No Answer/Phone Off/Callback/Cancel + inline edit + audit log)
+router.post('/:id/call-outcome', async (req, res) => {
+  const oid = Number(req.params.id);
+  const {
+    outcome,
+    channel = 'sim',
+    note = '',
+    cancel_reason = '',
+    callback_label = '',
+    duration_sec = 0,
+    address,
+    city,
+    replace_notes,
+  } = req.body || {};
+
+  const validOutcomes = ['confirmed', 'no_answer', 'phone_off', 'callback', 'cancelled', 'note_only'];
+  if (!oid || !validOutcomes.includes(outcome)) {
+    return res.status(400).json({ error: `Valid outcome required (${validOutcomes.join(', ')})` });
+  }
+
+  try {
+    const order = db.prepare(`
+      SELECT o.*, s.shop_domain, s.access_token, s.store_name
+      FROM orders o LEFT JOIN stores s ON s.id = o.store_id
+      WHERE o.id = ?
+    `).get(oid);
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+
+    const agent = req.user?.username || req.user?.name || req.user?.email || 'CS';
+    const pktNow = nowPktTimestamp();
+    const nextAttempts = (Number(order.call_attempts) || 0) + (outcome === 'note_only' ? 0 : 1);
+
+    // Zero-Cost Hard Guard on Confirm (Rule 13)
+    if (outcome === 'confirmed' && (!order.cost || Number(order.cost) <= 0)) {
+      return res.status(400).json({ error: '🛑 Zero Cost Block: Heal product cost in Cost Manager before confirming.' });
+    }
+
+    const OUTCOME_LABELS = {
+      confirmed: 'Confirmed on call',
+      no_answer: 'No Answer / Busy',
+      phone_off: 'Phone Off / No WA',
+      callback: callback_label ? `Callback (${callback_label})` : 'Callback Requested',
+      cancelled: cancel_reason ? `Cancelled (${cancel_reason})` : 'Cancelled on call',
+      note_only: 'CS Call Note',
+    };
+    const stampText = `[${pktNow} · ${agent} · Call #${Math.max(1, nextAttempts)}] ${OUTCOME_LABELS[outcome]}${note.trim() ? ` — ${note.trim()}` : ''}`;
+
+    const baseNotes = replace_notes !== undefined ? String(replace_notes || '').trim() : String(order.notes || '').trim();
+    const finalNotes = baseNotes ? `${baseNotes}\n${stampText}` : stampText;
+
+    let nextStatus = order.delivery_status || 'Pending';
+    let nextTags = order.tags || '';
+    let shopifyTagSynced = false;
+    let shopifyTagError = '';
+
+    const { READY_TO_BOOK_TAG, mergeOrderTagString, updateShopifyOrderTag } = require('../../engines/shopify');
+
+    if (outcome === 'confirmed') {
+      nextStatus = 'Confirmed';
+      const merged = mergeOrderTagString(nextTags, READY_TO_BOOK_TAG, 'add');
+      nextTags = merged.tags;
+    } else if (outcome === 'cancelled') {
+      nextStatus = 'Cancelled';
+      const merged = mergeOrderTagString(nextTags, READY_TO_BOOK_TAG, 'remove');
+      nextTags = merged.tags;
+    }
+
+    const nextAddress = address !== undefined ? String(address).trim() : (order.address || '');
+    const nextCity = city !== undefined ? String(city).trim() : (order.city || '');
+    const nextCallback = outcome === 'callback' ? (callback_label || 'Later today') : '';
+
+    db.prepare(`
+      UPDATE orders
+      SET delivery_status = ?,
+          tags = ?,
+          notes = ?,
+          address = ?,
+          city = ?,
+          call_attempts = ?,
+          last_call_outcome = ?,
+          last_call_at = ?,
+          last_call_by = ?,
+          callback_at = ?,
+          status_date = CASE WHEN ? IN ('confirmed', 'cancelled') THEN datetime('now', '+5 hours') ELSE status_date END
+      WHERE id = ?
+    `).run(
+      nextStatus, nextTags, finalNotes, nextAddress, nextCity,
+      nextAttempts, outcome, pktNow, agent, nextCallback,
+      outcome, oid
+    );
+
+    db.prepare(`
+      INSERT INTO cs_call_logs (store_id, order_id, agent_name, channel, outcome, note, duration_sec, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(order.store_id, oid, agent, String(channel || 'sim'), outcome, stampText, Math.max(0, parseInt(duration_sec, 10) || 0), pktNow);
+
+    // Non-blocking background Shopify Ready-to-Book tag sync so CS dialer advances in <15ms
+    // Strictly exclude frozen store 1i7tnb-bb.myshopify.com and synthetic .local test domains
+    const domainLower = String(order.shop_domain || '').toLowerCase();
+    const shouldSyncShopify =
+      (outcome === 'confirmed' || outcome === 'cancelled') &&
+      order.shopify_order_id &&
+      domainLower &&
+      domainLower !== '1i7tnb-bb.myshopify.com' &&
+      !domainLower.endsWith('.local') &&
+      order.access_token;
+
+    if (shouldSyncShopify) {
+      shopifyTagSynced = true; // queued in background
+      setImmediate(async () => {
+        try {
+          const tagRes = await updateShopifyOrderTag(
+            order,
+            order.shopify_order_id,
+            READY_TO_BOOK_TAG,
+            outcome === 'confirmed' ? 'add' : 'remove'
+          );
+          if (tagRes?.ok && tagRes.tags !== undefined) {
+            db.prepare('UPDATE orders SET tags = ? WHERE id = ?').run(tagRes.tags, oid);
+          }
+        } catch (tagErr) {
+          console.warn(`[PowerDialer] Background Shopify tag sync warning (${order.ref_number}):`, tagErr.message);
+        }
+      });
+    }
+
+    // Release active call lock & notify connected tabs via SSE
+    const lockKey = `${order.store_id}:${oid}`;
+    if (ACTIVE_CALL_LOCKS.has(lockKey)) {
+      ACTIVE_CALL_LOCKS.delete(lockKey);
+      broadcast('cs_call_lock', { storeId: order.store_id, orderId: oid, agent, userId: req.user?.id || 0, active: false });
+    }
+    broadcast('order_updated', { storeId: order.store_id, orderId: oid, shopifyOrderId: order.shopify_order_id });
+
+    const updatedOrder = db.prepare(`
+      SELECT o.*, s.shop_domain, s.store_name
+      FROM orders o LEFT JOIN stores s ON s.id = o.store_id
+      WHERE o.id = ?
+    `).get(oid);
+
+    res.json({
+      success: true,
+      order: updatedOrder,
+      shopifyTagSynced,
+      shopifyTagError,
+    });
+  } catch (err) {
+    console.error('[PowerDialer] call-outcome error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/orders/call-stats?store_id=1 — Today's PKT CS Power Dialer scorecard
+router.get('/call-stats', (req, res) => {
+  const sid = Number(req.query.store_id) || 1;
+  try {
+    const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const summary = db.prepare(`
+      SELECT
+        COUNT(*) AS total_calls,
+        SUM(CASE WHEN outcome = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
+        SUM(CASE WHEN outcome = 'no_answer' THEN 1 ELSE 0 END) AS no_answer,
+        SUM(CASE WHEN outcome = 'phone_off' THEN 1 ELSE 0 END) AS phone_off,
+        SUM(CASE WHEN outcome = 'callback' THEN 1 ELSE 0 END) AS callback,
+        SUM(CASE WHEN outcome = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+        ROUND(AVG(CASE WHEN duration_sec > 0 THEN duration_sec ELSE NULL END), 0) AS avg_duration_sec
+      FROM cs_call_logs
+      WHERE store_id = ? AND substr(created_at, 1, 10) = ?
+    `).get(sid, todayPkt) || {};
+
+    const byAgent = db.prepare(`
+      SELECT
+        agent_name,
+        COUNT(*) AS total_calls,
+        SUM(CASE WHEN outcome = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
+        SUM(CASE WHEN outcome = 'no_answer' THEN 1 ELSE 0 END) AS no_answer,
+        SUM(CASE WHEN outcome = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+        ROUND(AVG(CASE WHEN duration_sec > 0 THEN duration_sec ELSE NULL END), 0) AS avg_duration_sec
+      FROM cs_call_logs
+      WHERE store_id = ? AND substr(created_at, 1, 10) = ?
+      GROUP BY agent_name
+      ORDER BY total_calls DESC
+      LIMIT 20
+    `).all(sid, todayPkt);
+
+    const total = Number(summary.total_calls) || 0;
+    const conf = Number(summary.confirmed) || 0;
+    res.json({
+      success: true,
+      date: todayPkt,
+      totalCalls: total,
+      confirmed: conf,
+      noAnswer: Number(summary.no_answer) || 0,
+      phoneOff: Number(summary.phone_off) || 0,
+      callback: Number(summary.callback) || 0,
+      cancelled: Number(summary.cancelled) || 0,
+      confirmRate: total > 0 ? Math.round((conf / total) * 100) : 0,
+      avgDurationSec: Number(summary.avg_duration_sec) || 0,
+      byAgent,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 module.exports = router;

@@ -18,7 +18,7 @@ const COLUMN_WIDTHS = {
   customer_name: 145,
   customer_history: 100,
   tags: 145,
-  phone: 185,
+  phone: 218,
   address: 245,
   city: 132,
   items: 270,
@@ -353,7 +353,9 @@ export default function CommandTable({
   onForceResync,
   activeRowId,
   setActiveRowId,
-  onOpenVerifyAdvance
+  onOpenVerifyAdvance,
+  activeCallLocks = {},
+  onQuickCallOrder
 }) {
   const { user, activeStoreId, addToast } = useApp()
   const canSeeFinancials = user?.role === 'admin'
@@ -594,6 +596,8 @@ export default function CommandTable({
                   activeRowId={activeRowId}
                   setActiveRowId={setActiveRowId}
                   onOpenVerifyAdvance={onOpenVerifyAdvance}
+                  rowCallLock={activeCallLocks?.[String(o.id)] || null}
+                  onQuickCallOrder={onQuickCallOrder}
                 />
               )
             })}

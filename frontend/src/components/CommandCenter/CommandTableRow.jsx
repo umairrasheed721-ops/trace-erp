@@ -19,7 +19,8 @@ const CommandTableRow = React.memo(({
   handleCancelBooking, handleBookInstaworld, formatCustomerName, waTemplates, allOrdersCount, orderCountsMap,
   setCustomerHistoryPhone, updateOrderField, canSeeFinancials, activeTooltipOrderId, setActiveTooltipOrderId,
   fetchBreakdown, user, statusUpdatingId, handleManualStatusChange, ERP_STATUSES, getStatusColor,
-  activeShopDomain, setTooltipTriggerEl, onForceResync, activeRowId, setActiveRowId, onOpenVerifyAdvance
+  activeShopDomain, setTooltipTriggerEl, onForceResync, activeRowId, setActiveRowId, onOpenVerifyAdvance,
+  rowCallLock, onQuickCallOrder
 }) => {
   const diff = (parseFloat(o.price)||0) - (parseFloat(o.paid_amount)||0);
   const navigate = useNavigate();
@@ -740,6 +741,81 @@ const CommandTableRow = React.memo(({
                   >
                     <svg style={{ width: '11px', height: '11px' }} fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 00-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg>
                   </a>
+                  {typeof onQuickCallOrder === 'function' && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveRowId(o.id);
+                        onQuickCallOrder(o);
+                      }}
+                      title="Open CS Power Dialer (SIM / WhatsApp / QR / 1-Click Outcome)"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: '20px',
+                        height: '20px',
+                        minWidth: '20px',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: '#2563eb',
+                        background: 'rgba(37, 99, 235, 0.1)',
+                        border: '1px solid rgba(37, 99, 235, 0.28)',
+                        borderRadius: '5px',
+                        fontSize: '10px',
+                        flexShrink: 0,
+                      }}
+                    >
+                      📞
+                    </button>
+                  )}
+                  {rowCallLock && String(rowCallLock.userId || '') !== String(user?.id || '') ? (
+                    <span
+                      title={`Currently being called by ${rowCallLock.agent}`}
+                      style={{
+                        fontSize: '0.62rem',
+                        fontWeight: 800,
+                        padding: '1px 5px',
+                        borderRadius: 99,
+                        background: 'rgba(239, 68, 68, 0.14)',
+                        color: '#dc2626',
+                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                      }}
+                    >
+                      🔴 {rowCallLock.agent}
+                    </span>
+                  ) : (Number(o.call_attempts) || 0) > 0 ? (
+                    <span
+                      title={`${o.call_attempts} call attempt(s) · Last: ${o.last_call_outcome || 'logged'}${o.last_call_by ? ` by ${o.last_call_by}` : ''}${o.last_call_at ? ` at ${o.last_call_at}` : ''}`}
+                      style={{
+                        fontSize: '0.62rem',
+                        fontWeight: 800,
+                        padding: '1px 5px',
+                        borderRadius: 99,
+                        background: o.last_call_outcome === 'confirmed'
+                          ? 'rgba(16, 185, 129, 0.13)'
+                          : o.last_call_outcome === 'callback'
+                            ? 'rgba(37, 99, 235, 0.12)'
+                            : o.last_call_outcome === 'cancelled'
+                              ? 'rgba(239, 68, 68, 0.12)'
+                              : 'rgba(245, 158, 11, 0.14)',
+                        color: o.last_call_outcome === 'confirmed'
+                          ? '#059669'
+                          : o.last_call_outcome === 'callback'
+                            ? '#2563eb'
+                            : o.last_call_outcome === 'cancelled'
+                              ? '#dc2626'
+                              : '#d97706',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                      }}
+                    >
+                      ×{o.call_attempts}
+                    </span>
+                  ) : null}
                 </div>
               ) : '—'}
             </td>
@@ -1056,6 +1132,9 @@ const CommandTableRow = React.memo(({
          prev.activeTooltipOrderId === next.activeTooltipOrderId &&
          prev.cols === next.cols &&
          prev.onForceResync === next.onForceResync &&
+         prev.onQuickCallOrder === next.onQuickCallOrder &&
+         (prev.rowCallLock?.agent || null) === (next.rowCallLock?.agent || null) &&
+         (prev.rowCallLock?.userId || null) === (next.rowCallLock?.userId || null) &&
          prev.orderCountsMap[prev.o.id] === next.orderCountsMap[next.o.id] &&
          ((prev.activeRowId === prev.o.id) === (next.activeRowId === next.o.id));
 });

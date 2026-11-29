@@ -33,7 +33,7 @@ export default function CommandCenterFilters({
   sortMode, setSortMode,
   // ── Dialog triggers ───────────────────────────────────────────────────
   setShowSaveDialog, setShowColPicker, setShowNameDialog,
-  onOpenReadyTagCleanup, isAdmin,
+  onOpenReadyTagCleanup, onOpenMobileCompanion, isAdmin,
   // ── KPI / Aging data (forwarded to CommandCenterStats) ────────────────
   syncProgress,
   kpi, deliveryRate, missingCostCount,
@@ -366,6 +366,21 @@ export default function CommandCenterFilters({
         <button className="btn btn-secondary btn-sm" onClick={() => setShowColPicker(true)}>
           ⚙️ Columns
         </button>
+        {typeof onOpenMobileCompanion === 'function' && (
+          <button
+            className="btn btn-sm"
+            onClick={onOpenMobileCompanion}
+            title="Open Mobile SIM Companion mode — receive 1-tap call pushes from laptop Power Dialer"
+            style={{
+              background: 'rgba(37, 99, 235, 0.1)',
+              color: '#2563eb',
+              border: '1px solid rgba(37, 99, 235, 0.32)',
+              fontWeight: 700,
+            }}
+          >
+            📱 Phone Mode
+          </button>
+        )}
         {isAdmin && onOpenReadyTagCleanup && (
           <button
             className="btn btn-secondary btn-sm"
