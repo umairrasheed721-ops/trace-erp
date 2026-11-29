@@ -18,6 +18,16 @@ const {
 } = require('../engines/shopify_finance');
 
 const PAYMENT_VARIANCE_TOLERANCE = 0.9; // Rule 22 standard tolerance (PKR)
+const FROZEN_STORE_DOMAINS = ['1i7tnb-bb.myshopify.com']; // Rule 6 & 30: permanently frozen store
+
+function isFrozenStore(store) {
+  const dom = String(store?.shop_domain || store?.domain || '').trim().toLowerCase();
+  return Boolean(dom && FROZEN_STORE_DOMAINS.includes(dom));
+}
+
+function isPoPaymentEntry(entryType, direction = 'out') {
+  return direction === 'out' && (entryType === 'po_payment' || entryType === 'supplier_advance');
+}
 
 function todayPktDate() {
   const now = new Date(Date.now() + 5 * 60 * 60 * 1000);
@@ -388,13 +398,22 @@ async function pushDeltaToShopifyAndLinkedPools(storeId, productCostRow, deltaQt
   for (const t of targets) {
     const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(t.storeId);
     if (!store) continue;
+    if (isFrozenStore(store)) {
+      if (t.isPrimary) errors.push(`Store ${store.shop_domain} is permanently FROZEN — Shopify push blocked`);
+      continue;
+    }
     const res = await adjustShopifyVariantInventoryDelta(store, t.variantId, delta);
     if (res.ok) {
       syncedStores++;
       if (!t.isPrimary) {
-        // Keep linked store's local inventory_qty mirrored too
-        db.prepare("UPDATE product_master_costs SET inventory_qty = COALESCE(inventory_qty, 0) + ?, updated_at = datetime('now') WHERE id = ?")
-          .run(delta, t.productCostId);
+        // Keep linked shared-pool store's BOTH available & on_hand_qty mirrored so on_hand = avail + committed holds
+        db.prepare(`
+          UPDATE product_master_costs
+          SET inventory_qty = COALESCE(inventory_qty, 0) + ?,
+              on_hand_qty = COALESCE(on_hand_qty, COALESCE(inventory_qty, 0) + COALESCE(committed_qty, 0)) + ?,
+              updated_at = datetime('now')
+          WHERE id = ?
+        `).run(delta, delta, t.productCostId);
       }
     } else {
       errors.push(`Store #${t.storeId}: ${res.error}`);
@@ -419,18 +438,30 @@ async function pushExactOnHandToShopifyAndLinkedPools(storeId, productCostRow, e
 
   const targets = [];
   if (productCostRow.shopify_variant_id) {
-    targets.push({ storeId: sid, variantId: productCostRow.shopify_variant_id, productCostId: productCostRow.id, isPrimary: true });
+    targets.push({
+      storeId: sid,
+      variantId: productCostRow.shopify_variant_id,
+      productCostId: productCostRow.id,
+      committedQty: Math.max(0, Number(productCostRow.committed_qty) || 0),
+      isPrimary: true,
+    });
   }
 
   const poolKey = (productCostRow.shared_pool_key || '').trim();
   if (poolKey) {
     const linked = db.prepare(`
-      SELECT id, store_id, shopify_variant_id
+      SELECT id, store_id, shopify_variant_id, COALESCE(committed_qty, 0) AS committed_qty
       FROM product_master_costs
       WHERE shared_pool_key = ? AND store_id != ? AND shopify_variant_id IS NOT NULL AND shopify_variant_id != ''
     `).all(poolKey, sid);
     for (const l of linked) {
-      targets.push({ storeId: Number(l.store_id), variantId: l.shopify_variant_id, productCostId: l.id, isPrimary: false });
+      targets.push({
+        storeId: Number(l.store_id),
+        variantId: l.shopify_variant_id,
+        productCostId: l.id,
+        committedQty: Math.max(0, Number(l.committed_qty) || 0),
+        isPrimary: false,
+      });
     }
   }
 
@@ -444,8 +475,12 @@ async function pushExactOnHandToShopifyAndLinkedPools(storeId, productCostRow, e
   for (const t of targets) {
     const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(t.storeId);
     if (!store) continue;
+    if (isFrozenStore(store)) {
+      if (t.isPrimary) errors.push(`Store ${store.shop_domain} is permanently FROZEN — Shopify push blocked`);
+      continue;
+    }
     const cachedLoc = locationCache ? locationCache.get(t.storeId) : null;
-    const res = await setShopifyVariantOnHandQuantity(store, t.variantId, targetQty, cachedLoc);
+    const res = await setShopifyVariantOnHandQuantity(store, t.variantId, targetQty, cachedLoc, t.committedQty);
     if (res.ok) {
       if (locationCache && res.locationId) locationCache.set(t.storeId, res.locationId);
       syncedStores++;
@@ -1612,7 +1647,7 @@ async function updatePurchaseOrder(storeId, poId, payload = {}, updatedBy = 'Adm
       db.prepare(`
         UPDATE ledger_entries
         SET supplier_id = ?
-        WHERE store_id = ? AND po_id = ? AND entry_type = 'po_payment' AND is_void = 0
+        WHERE store_id = ? AND po_id = ? AND entry_type IN ('po_payment', 'supplier_advance') AND is_void = 0
       `).run(supplierId, sid, po.id);
     }
 
@@ -1774,8 +1809,12 @@ function getBackorderDemands(storeId) {
   const sid = Number(storeId) || 1;
   return db.prepare(`
     SELECT id, shopify_variant_id, sku, parent_title, variant_title,
-           inventory_qty, ABS(inventory_qty) AS needed_qty,
-           COALESCE(NULLIF(landed_cost, 0), unit_cost, 0) AS suggested_cost,
+           COALESCE(variant_image_url, '') AS variant_image_url,
+           COALESCE(inventory_qty, 0) AS inventory_qty,
+           COALESCE(committed_qty, 0) AS committed_qty,
+           COALESCE(on_hand_qty, COALESCE(inventory_qty, 0) + COALESCE(committed_qty, 0)) AS on_hand_qty,
+           ABS(inventory_qty) AS needed_qty,
+           COALESCE(NULLIF(unit_cost, 0), landed_cost, 0) AS suggested_cost,
            inventory_policy
     FROM product_master_costs
     WHERE store_id = ? AND COALESCE(inventory_qty, 0) < 0
@@ -2205,7 +2244,8 @@ async function recordSupplierReturn(storeId, payload = {}, createdBy = 'Admin') 
   if (productCostId) {
     pmc = db.prepare('SELECT * FROM product_master_costs WHERE id = ? AND store_id = ?').get(productCostId, sid);
   }
-  const effectiveUnitCost = unitCost > 0 ? unitCost : (parseFloat(pmc?.landed_cost) || parseFloat(pmc?.unit_cost) || 0);
+  // Default to factory unit_cost (exclude internal packaging_cost so supplier is never over-credited)
+  const effectiveUnitCost = unitCost > 0 ? unitCost : (parseFloat(pmc?.unit_cost) || parseFloat(pmc?.landed_cost) || 0);
   const creditAmount = Math.round(qty * effectiveUnitCost * 100) / 100;
   if (creditAmount <= 0) throw new Error('Enter a valid unit cost (> 0) for supplier return credit');
 
@@ -2428,8 +2468,11 @@ function recordLedgerEntry(storeId, payload = {}, createdBy = 'Admin') {
       if (!po) throw new Error('Purchase order not found for this store');
       if (!resolvedSupplierId && po.supplier_id) resolvedSupplierId = po.supplier_id;
       if (!resolvedRefLabel) resolvedRefLabel = po.po_number;
-      db.prepare("UPDATE purchase_orders SET paid_amount = COALESCE(paid_amount, 0) + ?, updated_at = datetime('now', '+5 hours') WHERE id = ?")
-        .run(amount, po.id);
+      // Strict symmetry with voidLedgerEntry: only outbound po_payment / supplier_advance updates po.paid_amount
+      if (isPoPaymentEntry(entryType, direction)) {
+        db.prepare("UPDATE purchase_orders SET paid_amount = COALESCE(paid_amount, 0) + ?, updated_at = datetime('now', '+5 hours') WHERE id = ?")
+          .run(amount, po.id);
+      }
     }
 
     const info = db.prepare(`
@@ -2467,6 +2510,7 @@ function voidLedgerEntry(storeId, entryId, reason = '', createdBy = 'Admin') {
   if (entry.is_void) return { success: true, alreadyVoid: true };
 
   const voidReason = `${(reason || 'Voided by admin').trim()} (by ${createdBy})`;
+  let restoredStock = false;
 
   db.exec('BEGIN');
   try {
@@ -2477,16 +2521,48 @@ function voidLedgerEntry(storeId, entryId, reason = '', createdBy = 'Admin') {
       db.prepare('UPDATE ledger_entries SET is_void = 1, void_reason = ? WHERE id = ?').run(voidReason, entry.id);
     }
 
-    if (entry.po_id && entry.entry_type === 'po_payment') {
+    if (entry.po_id && isPoPaymentEntry(entry.entry_type, entry.direction)) {
       db.prepare("UPDATE purchase_orders SET paid_amount = MAX(0, COALESCE(paid_amount, 0) - ?), updated_at = datetime('now', '+5 hours') WHERE id = ? AND store_id = ?")
         .run(entry.amount, entry.po_id, sid);
+    }
+
+    // Reverse deducted warehouse stock & FIFO batch when a supplier_return ledger credit is voided
+    if (entry.entry_type === 'supplier_return' && entry.ref_type === 'supplier_return' && entry.ref_id) {
+      const invLog = db.prepare(
+        "SELECT * FROM inventory_ledger WHERE id = ? AND store_id = ? AND movement_type = 'SUPPLIER_RETURN'"
+      ).get(Number(entry.ref_id), sid);
+      if (invLog && invLog.product_cost_id && (Number(invLog.qty_delta) || 0) < 0) {
+        const restoreQty = Math.abs(Number(invLog.qty_delta));
+        db.prepare(`
+          UPDATE product_master_costs
+          SET inventory_qty = COALESCE(inventory_qty, 0) + ?,
+              on_hand_qty = COALESCE(on_hand_qty, COALESCE(inventory_qty, 0) + COALESCE(committed_qty, 0)) + ?,
+              updated_at = datetime('now')
+          WHERE id = ? AND store_id = ?
+        `).run(restoreQty, restoreQty, invLog.product_cost_id, sid);
+        restoreFifoBatch(sid, invLog.product_cost_id, restoreQty);
+        db.prepare(`
+          INSERT INTO inventory_ledger
+            (store_id, product_cost_id, sku, parent_title, variant_title, movement_type, qty_delta, unit_cost, ref_type, ref_id, ref_label, shopify_pushed, notes, created_by)
+          VALUES (?, ?, ?, ?, ?, 'SUPPLIER_RETURN_VOID', ?, ?, 'ledger', ?, ?, 0, ?, ?)
+        `).run(
+          sid, invLog.product_cost_id, invLog.sku || '', invLog.parent_title || '', invLog.variant_title || '',
+          restoreQty, Number(invLog.unit_cost) || 0, String(entry.id), invLog.ref_label || 'Supplier Return Void',
+          `Stock restored on void: ${voidReason}`, createdBy
+        );
+        restoredStock = true;
+      }
     }
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
   }
-  return { success: true };
+
+  if (restoredStock) {
+    triggerStoreCostHeal(sid);
+  }
+  return { success: true, restoredStock };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2529,30 +2605,58 @@ function voidExpenseInLedger(expenseId, createdBy = 'Admin') {
 }
 
 function autoPostCprToLedger(storeId, { courier, cpr, amount, settlementDate }, createdBy = 'Admin') {
+  const cleanCpr = String(cpr || '').trim();
   const amt = Math.round((parseFloat(amount) || 0) * 100) / 100;
-  if (!cpr || amt <= 0) return;
+  if (!cleanCpr) return;
   try {
     ensureDefaultAccounts(storeId);
     const sid = Number(storeId) || 1;
     const accountId = getDefaultAccountId(sid, 'bank');
-    const refId = `${courier || 'Courier'}:${cpr}`;
-    const desc = `${courier || 'Courier'} COD Settlement (${cpr})`;
+    const refId = `${courier || 'Courier'}:${cleanCpr}`;
+    const desc = `${courier || 'Courier'} COD Settlement (${cleanCpr})`;
     const dateStr = (settlementDate || '').slice(0, 10) || todayPktDate();
 
-    const existing = db.prepare("SELECT id FROM ledger_entries WHERE store_id = ? AND ref_type = 'cpr_settlement' AND ref_id = ? AND is_void = 0")
-      .get(sid, refId);
+    const existing = db.prepare(
+      "SELECT id FROM ledger_entries WHERE store_id = ? AND ref_type = 'cpr_settlement' AND (ref_id = ? OR ref_label = ?) AND is_void = 0 ORDER BY id DESC LIMIT 1"
+    ).get(sid, refId, cleanCpr);
+
+    if (amt <= 0) {
+      if (existing) {
+        db.prepare("UPDATE ledger_entries SET is_void = 1, void_reason = ? WHERE id = ?")
+          .run(`Net settlement <= 0 (by ${createdBy})`, existing.id);
+      }
+      return;
+    }
+
     if (existing) {
-      db.prepare('UPDATE ledger_entries SET entry_date = ?, amount = ?, description = ? WHERE id = ?')
-        .run(dateStr, amt, desc, existing.id);
+      db.prepare('UPDATE ledger_entries SET entry_date = ?, amount = ?, ref_id = ?, description = ? WHERE id = ?')
+        .run(dateStr, amt, refId, desc, existing.id);
     } else {
       db.prepare(`
         INSERT INTO ledger_entries
           (store_id, entry_date, entry_type, direction, amount, account_id, ref_type, ref_id, ref_label, description, created_by)
         VALUES (?, ?, 'cpr_deposit', 'in', ?, ?, 'cpr_settlement', ?, ?, ?, ?)
-      `).run(sid, dateStr, amt, accountId, refId, cpr, desc, createdBy);
+      `).run(sid, dateStr, amt, accountId, refId, cleanCpr, desc, createdBy);
     }
   } catch (err) {
     console.warn('[poLedgerService] autoPostCprToLedger warning:', err.message);
+  }
+}
+
+function voidCprInLedger(storeId, { courier, cpr }, createdBy = 'Admin') {
+  const cleanCpr = String(cpr || '').trim();
+  if (!cleanCpr) return;
+  try {
+    ensurePoLedgerTables();
+    const sid = Number(storeId) || 1;
+    const refId = `${courier || 'Courier'}:${cleanCpr}`;
+    db.prepare(`
+      UPDATE ledger_entries
+      SET is_void = 1, void_reason = ?
+      WHERE store_id = ? AND ref_type = 'cpr_settlement' AND (ref_id = ? OR ref_label = ?) AND is_void = 0
+    `).run(`Reconciliation undone (by ${createdBy})`, sid, refId, cleanCpr);
+  } catch (err) {
+    console.warn('[poLedgerService] voidCprInLedger warning:', err.message);
   }
 }
 
@@ -2925,4 +3029,5 @@ module.exports = {
   autoPostExpenseToLedger,
   voidExpenseInLedger,
   autoPostCprToLedger,
+  voidCprInLedger,
 };

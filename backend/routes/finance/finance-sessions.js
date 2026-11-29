@@ -621,6 +621,58 @@ router.post('/bulk-update', async (req, res) => {
             audit_count = COALESCE(audit_count, 0) + ?
         WHERE id = ?
       `).run(processedCount, ghostCount, auditCount, sessionId);
+
+      // Auto-post cumulative net CPR payouts to Store Cash & Bank Ledger (idempotent across multi-chunk uploads)
+      if (processedCount > 0) {
+        try {
+          const { autoPostCprToLedger } = require('../../services/poLedgerService');
+          const actor = req.user?.username || req.user?.email || 'Admin';
+          const touchedRefs = db.prepare(`
+            SELECT DISTINCT COALESCE(NULLIF(TRIM(cpr_reference), ''), '') AS cpr_ref
+            FROM recon_logs
+            WHERE session_id = ?
+          `).all(sessionId);
+
+          for (const r of touchedRefs) {
+            const rawRef = r.cpr_ref || '';
+            const cprLabel = rawRef || `RECON-S${sessionId}`;
+            const agg = rawRef
+              ? db.prepare(`
+                  SELECT
+                    COALESCE(SUM(COALESCE(o.paid_amount, 0) - COALESCE(o.courier_fee, 0)), 0) AS net_payout,
+                    MAX(COALESCE(NULLIF(TRIM(o.courier), ''), 'Courier')) AS courier_name,
+                    MAX(COALESCE(NULLIF(TRIM(o.payment_date), ''), '')) AS pay_date
+                  FROM orders o
+                  WHERE o.store_id = ?
+                    AND o.id IN (SELECT DISTINCT order_id FROM recon_logs WHERE cpr_reference = ?)
+                `).get(Number(store_id), rawRef)
+              : db.prepare(`
+                  SELECT
+                    COALESCE(SUM(COALESCE(o.paid_amount, 0) - COALESCE(o.courier_fee, 0)), 0) AS net_payout,
+                    MAX(COALESCE(NULLIF(TRIM(o.courier), ''), 'Courier')) AS courier_name,
+                    MAX(COALESCE(NULLIF(TRIM(o.payment_date), ''), '')) AS pay_date
+                  FROM orders o
+                  WHERE o.store_id = ?
+                    AND o.id IN (SELECT DISTINCT order_id FROM recon_logs WHERE session_id = ? AND (cpr_reference IS NULL OR TRIM(cpr_reference) = ''))
+                `).get(Number(store_id), sessionId);
+
+            if (agg) {
+              autoPostCprToLedger(
+                Number(store_id),
+                {
+                  courier: agg.courier_name || 'Courier',
+                  cpr: cprLabel,
+                  amount: Number(agg.net_payout) || 0,
+                  settlementDate: agg.pay_date || '',
+                },
+                actor
+              );
+            }
+          }
+        } catch (ledgerErr) {
+          console.warn('[finance-sessions] Quick Reconcile ledger auto-post notice:', ledgerErr.message);
+        }
+      }
     }
 
     res.json({
@@ -797,7 +849,63 @@ router.post('/reconciliation-undo', async (req, res) => {
       }
     }
 
+    // Capture affected CPR refs before deleting logs so Cash & Bank Ledger stays in exact sync
+    const affectedCprs = db.prepare(`
+      SELECT DISTINCT
+        COALESCE(NULLIF(TRIM(rl.cpr_reference), ''), '') AS cpr_ref,
+        COALESCE(NULLIF(TRIM(o.courier), ''), 'Courier') AS courier_name
+      FROM recon_logs rl
+      LEFT JOIN orders o ON o.id = rl.order_id
+      WHERE rl.session_id = ?
+    `).all(session_id);
+
+    db.prepare('DELETE FROM recon_logs WHERE session_id = ?').run(session_id);
     db.prepare('DELETE FROM recon_sessions WHERE id = ?').run(session_id);
+
+    try {
+      const { autoPostCprToLedger, voidCprInLedger } = require('../../services/poLedgerService');
+      const actor = req.user?.username || req.user?.email || 'Admin';
+      const seenRefs = new Set();
+      for (const row of affectedCprs) {
+        const rawRef = row.cpr_ref || '';
+        const key = rawRef || `RECON-S${session_id}`;
+        if (seenRefs.has(key)) continue;
+        seenRefs.add(key);
+
+        if (!rawRef) {
+          voidCprInLedger(Number(session.store_id), { courier: row.courier_name, cpr: key }, actor);
+        } else {
+          const remaining = db.prepare(`
+            SELECT
+              COUNT(*) AS cnt,
+              COALESCE(SUM(COALESCE(o.paid_amount, 0) - COALESCE(o.courier_fee, 0)), 0) AS net_payout,
+              MAX(COALESCE(NULLIF(TRIM(o.courier), ''), 'Courier')) AS courier_name,
+              MAX(COALESCE(NULLIF(TRIM(o.payment_date), ''), '')) AS pay_date
+            FROM orders o
+            WHERE o.store_id = ?
+              AND o.id IN (SELECT DISTINCT order_id FROM recon_logs WHERE cpr_reference = ?)
+          `).get(Number(session.store_id), rawRef);
+
+          if (!remaining || !remaining.cnt) {
+            voidCprInLedger(Number(session.store_id), { courier: row.courier_name, cpr: rawRef }, actor);
+          } else {
+            autoPostCprToLedger(
+              Number(session.store_id),
+              {
+                courier: remaining.courier_name || row.courier_name,
+                cpr: rawRef,
+                amount: Number(remaining.net_payout) || 0,
+                settlementDate: remaining.pay_date || '',
+              },
+              actor
+            );
+          }
+        }
+      }
+    } catch (ledgerErr) {
+      console.warn('[finance-sessions] Undo ledger sync notice:', ledgerErr.message);
+    }
+
     res.json({ success: true, count: logs.length });
   } catch (err) {
     res.status(500).json({ error: err.message });

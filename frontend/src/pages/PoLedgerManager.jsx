@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useApp } from '../context/AppContext'
 import GhostSkuGuide from '../components/GhostSkuGuide'
 import CommittedOrdersModal from '../components/CommittedOrdersModal'
@@ -6,6 +6,8 @@ import CommittedOrdersModal from '../components/CommittedOrdersModal'
 const API = import.meta.env.VITE_API_URL || ''
 
 const fmtRs = (v) => `Rs. ${Math.round(Number(v) || 0).toLocaleString()}`
+// PKT (UTC+5) date helper so 12:00 AM - 5:00 AM PKT never defaults to yesterday's UTC date
+const todayPktDate = () => new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10)
 
 const SIZE_RANK_MAP = {
   xxxs: 1, '3xs': 1, xxs: 2, '2xs': 2, xs: 3, small: 4, s: 4,
@@ -199,8 +201,12 @@ export default function PoLedgerManager() {
   const [invViewMode, setInvViewMode] = useState('grouped') // 'grouped' | 'flat'
   const [expandedInvParents, setExpandedInvParents] = useState(() => new Set())
   const [selectedInvIds, setSelectedInvIds] = useState(() => new Set())
-  const [ledgerFilter, setLedgerFilter] = useState({ account_id: '', entry_type: 'all', includeVoid: false })
+  const [ledgerFilter, setLedgerFilter] = useState({ account_id: '', entry_type: 'all', includeVoid: false, startDate: '', endDate: '' })
   const [showInvLog, setShowInvLog] = useState(false)
+  const prevStoreRef = useRef(activeStoreId)
+  const skipInvSearchRef = useRef(true)
+  const ledgerReqIdRef = useRef(0)
+  const invReqIdRef = useRef(0)
 
   // Busy flags
   const [busyKey, setBusyKey] = useState('')
@@ -208,7 +214,7 @@ export default function PoLedgerManager() {
   // Modals
   const [newPoOpen, setNewPoOpen] = useState(false)
   const [editingPo, setEditingPo] = useState(null) // null = creating new PO; object = editing existing PO
-  const [poForm, setPoForm] = useState({ poType: 'shipment', supplier_id: '', order_date: new Date().toISOString().slice(0, 10), landing_cost: '', include_landing_in_supplier_bill: false, notes: '', items: [], receiveImmediately: false, shopifySyncMode: 'add_delta', pushEditToShopify: true })
+  const [poForm, setPoForm] = useState(() => ({ poType: 'shipment', supplier_id: '', order_date: todayPktDate(), landing_cost: '', include_landing_in_supplier_bill: false, notes: '', items: [], receiveImmediately: false, shopifySyncMode: 'add_delta', pushEditToShopify: true }))
   const [skuPickerSearch, setSkuPickerSearch] = useState('')
   // Shopify-style Add Products picker & bulk quickie states
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -267,54 +273,94 @@ export default function PoLedgerManager() {
     }
   }, [qs, headers, addToast])
 
-  const fetchLedger = useCallback(async () => {
+  const fetchLedger = useCallback(async (overrideFilter = null) => {
+    const reqId = ++ledgerReqIdRef.current
     try {
+      const f = overrideFilter || ledgerFilter
       const params = new URLSearchParams()
       if (activeStoreId) params.set('store_id', activeStoreId)
-      if (ledgerFilter.account_id) params.set('account_id', ledgerFilter.account_id)
-      if (ledgerFilter.entry_type && ledgerFilter.entry_type !== 'all') params.set('entry_type', ledgerFilter.entry_type)
-      if (ledgerFilter.includeVoid) params.set('includeVoid', '1')
+      if (f.account_id) params.set('account_id', f.account_id)
+      if (f.entry_type && f.entry_type !== 'all') params.set('entry_type', f.entry_type)
+      if (f.startDate) params.set('startDate', f.startDate)
+      if (f.endDate) params.set('endDate', f.endDate)
+      if (f.includeVoid) params.set('includeVoid', '1')
       const res = await fetch(`${API}/api/po-ledger/ledger?${params}`, { headers })
       const j = await res.json()
-      if (j.success) setLedgerEntries(j.data || [])
+      if (j.success && reqId === ledgerReqIdRef.current) setLedgerEntries(j.data || [])
     } catch (_) {}
   }, [activeStoreId, ledgerFilter, headers])
 
-  const fetchInventory = useCallback(async (searchText = invSearch) => {
+  const fetchInventory = useCallback(async (searchText = invSearch, alsoRefreshFullCatalog = false) => {
+    const reqId = ++invReqIdRef.current
     try {
+      const trimmed = String(searchText || '').trim()
       const params = new URLSearchParams()
       if (activeStoreId) params.set('store_id', activeStoreId)
-      if (searchText.trim()) params.set('search', searchText.trim())
-      const [invRes, logRes] = await Promise.all([
+      if (trimmed) params.set('search', trimmed)
+      const calls = [
         fetch(`${API}/api/po-ledger/inventory?${params}`, { headers }),
         fetch(`${API}/api/po-ledger/inventory/ledger${qs}`, { headers }),
-      ])
-      const [invJ, logJ] = await Promise.all([invRes.json(), logRes.json()])
-      if (invJ.success) {
-        setInventory(invJ.data || [])
-        if (!searchText.trim()) setFullCatalog(invJ.data || [])
+      ]
+      if (trimmed && alsoRefreshFullCatalog) {
+        calls.push(fetch(`${API}/api/po-ledger/inventory${qs}`, { headers }))
       }
-      if (logJ.success) setInvLedger(logJ.data || [])
+      const responses = await Promise.all(calls)
+      const parsed = await Promise.all(responses.map(r => r.json()))
+      if (reqId !== invReqIdRef.current) return
+      const [invJ, logJ, fullJ] = parsed
+      if (invJ?.success) {
+        setInventory(invJ.data || [])
+        if (!trimmed) setFullCatalog(invJ.data || [])
+      }
+      if (fullJ?.success) setFullCatalog(fullJ.data || [])
+      if (logJ?.success) setInvLedger(logJ.data || [])
     } catch (_) {}
   }, [activeStoreId, invSearch, qs, headers])
 
+  // Single store-change coordinator: resets cross-store stale filters/selections/modals & prevents duplicate mount fetches
   useEffect(() => {
+    const storeChanged = prevStoreRef.current !== activeStoreId
+    prevStoreRef.current = activeStoreId
+    if (storeChanged) {
+      skipInvSearchRef.current = true
+      setInvSearch('')
+      setSelectedInvIds(new Set())
+      setExpandedInvParents(new Set())
+      setLedgerFilter({ account_id: '', entry_type: 'all', includeVoid: false, startDate: '', endDate: '' })
+      setNewPoOpen(false)
+      setPickerOpen(false)
+      setEditingPo(null)
+      setReceiveModal(null)
+      setViewPoModal(null)
+      setReverseModal(null)
+      setSupplierModal(null)
+      setStatementModal(null)
+      setSupReturnModal(null)
+      setAccountModal(null)
+      setLedgerModal(null)
+      setAdjustModal(null)
+      setPoolModal(null)
+      setCommittedModal({ open: false, loading: false, data: null })
+    }
     fetchCore()
-    fetchLedger()
     fetchInventory('')
   }, [activeStoreId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetchLedger()
-  }, [ledgerFilter, fetchLedger])
+  }, [fetchLedger])
 
   useEffect(() => {
+    if (skipInvSearchRef.current) {
+      skipInvSearchRef.current = false
+      return
+    }
     const t = setTimeout(() => fetchInventory(invSearch), 260)
     return () => clearTimeout(t)
   }, [invSearch]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const refreshAll = async () => {
-    await Promise.all([fetchCore(), fetchLedger(), fetchInventory(invSearch)])
+    await Promise.all([fetchCore(), fetchLedger(), fetchInventory(invSearch, true)])
   }
 
   // ── Actions ────────────────────────────────────────────────────────────────
@@ -352,24 +398,30 @@ export default function PoLedgerManager() {
       setPoForm({
         poType: 'shipment',
         supplier_id: suppliers[0]?.id ? String(suppliers[0].id) : '',
-        order_date: new Date().toISOString().slice(0, 10),
+        order_date: todayPktDate(),
         landing_cost: '',
         include_landing_in_supplier_bill: false,
         notes: `Auto-generated from ${rows.length} Continue Selling backorder SKUs`,
         receiveImmediately: false,
         shopifySyncMode: 'add_delta',
         pushEditToShopify: true,
-        items: rows.map(r => ({
-          product_cost_id: r.id,
-          shopify_variant_id: r.shopify_variant_id || '',
-          sku: r.sku || '',
-          parent_title: r.parent_title,
-          variant_title: r.variant_title || '',
-          variant_image_url: r.variant_image_url || '',
-          inventory_qty: r.inventory_qty || 0,
-          ordered_qty: r.needed_qty,
-          unit_cost: r.suggested_cost || 0,
-        })),
+        items: rows.map(r => {
+          const invQ = Number(r.inventory_qty) || 0
+          const commQ = Number(r.committed_qty) || 0
+          return {
+            product_cost_id: r.id,
+            shopify_variant_id: r.shopify_variant_id || '',
+            sku: r.sku || '',
+            parent_title: r.parent_title,
+            variant_title: r.variant_title || '',
+            variant_image_url: r.variant_image_url || '',
+            inventory_qty: invQ,
+            committed_qty: commQ,
+            on_hand_qty: r.on_hand_qty !== undefined && r.on_hand_qty !== null ? Number(r.on_hand_qty) : (invQ + commQ),
+            ordered_qty: r.needed_qty,
+            unit_cost: r.suggested_cost || 0,
+          }
+        }),
       })
       setNewPoOpen(true)
     } finally {
@@ -382,7 +434,7 @@ export default function PoLedgerManager() {
     setPoForm({
       poType: 'shipment',
       supplier_id: suppliers[0]?.id ? String(suppliers[0].id) : '',
-      order_date: new Date().toISOString().slice(0, 10),
+      order_date: todayPktDate(),
       landing_cost: '',
       include_landing_in_supplier_bill: false,
       notes: '',
@@ -415,7 +467,7 @@ export default function PoLedgerManager() {
       setPoForm({
         poType: 'shipment',
         supplier_id: po.supplier_id ? String(po.supplier_id) : '',
-        order_date: po.order_date || new Date().toISOString().slice(0, 10),
+        order_date: po.order_date || todayPktDate(),
         landing_cost: po.landing_cost ? String(po.landing_cost) : '',
         include_landing_in_supplier_bill: Boolean(po.include_landing_in_supplier_bill),
         notes: po.notes || '',
@@ -426,6 +478,9 @@ export default function PoLedgerManager() {
           const cat = byId.get(it.product_cost_id)
           const recQty = Number(it.received_qty) || 0
           const remQty = Number(it.remaining_qty) || 0
+          const invQ = Number(cat?.inventory_qty ?? it.current_stock ?? 0)
+          const commQ = Number(cat?.committed_qty ?? 0)
+          const onHandQ = cat?.on_hand_qty !== undefined && cat?.on_hand_qty !== null ? Number(cat.on_hand_qty) : (invQ + commQ)
           return {
             id: it.id,
             product_cost_id: it.product_cost_id,
@@ -434,7 +489,9 @@ export default function PoLedgerManager() {
             parent_title: it.parent_title,
             variant_title: it.variant_title || '',
             variant_image_url: cat?.variant_image_url || '',
-            inventory_qty: cat?.inventory_qty ?? it.current_stock ?? 0,
+            inventory_qty: invQ,
+            committed_qty: commQ,
+            on_hand_qty: onHandQ,
             ordered_qty: it.ordered_qty ?? recQty,
             received_qty: recQty,
             remaining_qty: remQty,
@@ -594,9 +651,13 @@ export default function PoLedgerManager() {
         ...prev,
         supplier_id: j.data.supplier_id ? String(j.data.supplier_id) : prev.supplier_id,
         landing_cost: j.data.landing_cost || prev.landing_cost,
+        include_landing_in_supplier_bill: Boolean(j.data.include_landing_in_supplier_bill),
         notes: `Cloned from ${lastPo.po_number}`,
         items: j.data.items.map(it => {
           const cat = byId.get(it.product_cost_id)
+          const invQ = Number(cat?.inventory_qty || 0)
+          const commQ = Number(cat?.committed_qty || 0)
+          const onHandQ = cat?.on_hand_qty !== undefined && cat?.on_hand_qty !== null ? Number(cat.on_hand_qty) : (invQ + commQ)
           return {
             product_cost_id: it.product_cost_id,
             shopify_variant_id: it.shopify_variant_id || cat?.shopify_variant_id || '',
@@ -604,7 +665,9 @@ export default function PoLedgerManager() {
             parent_title: it.parent_title,
             variant_title: it.variant_title || '',
             variant_image_url: cat?.variant_image_url || '',
-            inventory_qty: cat?.inventory_qty || 0,
+            inventory_qty: invQ,
+            committed_qty: commQ,
+            on_hand_qty: onHandQ,
             ordered_qty: it.ordered_qty || 10,
             unit_cost: it.unit_cost || 0,
           }
@@ -1114,7 +1177,7 @@ export default function PoLedgerManager() {
     const secondAcc = accounts[1]?.id ? String(accounts[1].id) : ''
     setLedgerModal({
       entry_type: presetType,
-      entry_date: new Date().toISOString().slice(0, 10),
+      entry_date: todayPktDate(),
       amount: extra.amount || '',
       account_id: defAcc,
       from_account_id: defAcc,
@@ -1242,9 +1305,11 @@ export default function PoLedgerManager() {
   const filteredWarehouseInventory = useMemo(() => {
     return (inventory || []).filter(item => {
       const qty = Number(item.inventory_qty) || 0
+      const comm = Number(item.committed_qty) || 0
+      const onHand = item.on_hand_qty !== undefined && item.on_hand_qty !== null ? Number(item.on_hand_qty) : (qty + comm)
       const hasVarId = Boolean(String(item.shopify_variant_id || '').trim())
-      if (invFilter === 'in_stock') return qty > 0
-      if (invFilter === 'out_of_stock') return qty === 0
+      if (invFilter === 'in_stock') return onHand > 0
+      if (invFilter === 'out_of_stock') return onHand <= 0 && qty === 0
       if (invFilter === 'backorder') return qty < 0
       if (invFilter === 'linked') return hasVarId
       if (invFilter === 'missing_id') return !hasVarId || !String(item.sku || '').trim()
@@ -1870,7 +1935,7 @@ export default function PoLedgerManager() {
                   product_cost_id: '',
                   qty: 1,
                   unit_cost: '',
-                  entry_date: new Date().toISOString().slice(0, 10),
+                  entry_date: todayPktDate(),
                   notes: '',
                   pushToShopify: true,
                 })}
@@ -2095,6 +2160,30 @@ export default function PoLedgerManager() {
                 <option value="all">All Entry Types</option>
                 {Object.entries(ENTRY_TYPE_META).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
               </select>
+              <input
+                type="date"
+                title="Filter from date"
+                value={ledgerFilter.startDate || ''}
+                onChange={e => setLedgerFilter(f => ({ ...f, startDate: e.target.value }))}
+                style={{ ...inputStyle, width: 'auto', padding: '5.5px 8px', fontSize: 12 }}
+              />
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>to</span>
+              <input
+                type="date"
+                title="Filter to date"
+                value={ledgerFilter.endDate || ''}
+                onChange={e => setLedgerFilter(f => ({ ...f, endDate: e.target.value }))}
+                style={{ ...inputStyle, width: 'auto', padding: '5.5px 8px', fontSize: 12 }}
+              />
+              {(ledgerFilter.startDate || ledgerFilter.endDate) && (
+                <button
+                  type="button"
+                  onClick={() => setLedgerFilter(f => ({ ...f, startDate: '', endDate: '' }))}
+                  style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Clear Dates
+                </button>
+              )}
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
@@ -3440,8 +3529,12 @@ export default function PoLedgerManager() {
                                   {/* Live Before -> After Stock Preview Pill */}
                                   <div style={{ textAlign: 'center', marginTop: 3, fontSize: 10, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
                                     {isEditingReceived ? (() => {
-                                      if (!it.id) return <span style={{ color: '#059669' }}>+ New ({editingPo.status === 'received' ? `+${qtyNum} stock` : 'pending'})</span>
-                                      if (editingPo.status !== 'received') return <span style={{ color: 'var(--text-muted)' }}>Rec: {it.received_qty || 0} / Ord: {qtyNum}</span>
+                                      if (!it.id) return <span style={{ color: '#059669' }}>+ New ({editingPo.status === 'received' ? `+${qtyNum} stock` : 'pending receipt'})</span>
+                                      if (editingPo.status !== 'received') {
+                                        const recSoFar = Number(it.received_qty) || 0
+                                        const pendRem = Math.max(0, qtyNum - recSoFar)
+                                        return <span style={{ color: 'var(--text-muted)' }}>Rec: {recSoFar} · Pending: {pendRem} (OH {onHandNum})</span>
+                                      }
                                       const d = qtyNum - (Number(it.received_qty) || 0)
                                       if (d === 0) return <span style={{ color: 'var(--text-muted)' }}>= No qty change</span>
                                       if (d > 0) return <span style={{ color: '#059669' }}>Edit: +{d} ({onHandNum} → {onHandNum + d})</span>
@@ -4213,6 +4306,17 @@ export default function PoLedgerManager() {
               Mark PO as Completed / Closed Short (no more shipments expected for remaining qty)
             </label>
 
+            <div>
+              <label style={labelStyle}>Receiving Notes (Optional)</label>
+              <input
+                type="text"
+                value={receiveModal.notes || ''}
+                onChange={e => setReceiveModal(m => ({ ...m, notes: e.target.value }))}
+                placeholder="e.g. Carton 1–3 received via Bilal Cargo, checked OK"
+                style={inputStyle}
+              />
+            </div>
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
               <button type="button" onClick={() => setReceiveModal(null)} style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 600 }}>Cancel</button>
               <button
@@ -4465,13 +4569,21 @@ export default function PoLedgerManager() {
               <select
                 value={supReturnModal.product_cost_id}
                 onChange={e => {
-                  const chosen = inventory.find(i => String(i.id) === e.target.value)
-                  setSupReturnModal(s => ({ ...s, product_cost_id: e.target.value, unit_cost: chosen ? chosen.avg_cost : s.unit_cost }))
+                  const chosen = poCatalogSource.find(i => String(i.id) === e.target.value)
+                  setSupReturnModal(s => ({
+                    ...s,
+                    product_cost_id: e.target.value,
+                    unit_cost: chosen ? (Number(chosen.unit_cost) || Number(chosen.avg_cost) || '') : s.unit_cost,
+                  }))
                 }}
                 style={inputStyle}
               >
                 <option value="">Credit note only (no SKU deduct)</option>
-                {inventory.map(i => <option key={i.id} value={i.id}>{i.parent_title}{i.variant_title ? ` (${i.variant_title})` : ''} [{i.inventory_qty}]</option>)}
+                {poCatalogSource.map(i => (
+                  <option key={i.id} value={i.id}>
+                    {i.parent_title}{i.variant_title ? ` (${i.variant_title})` : ''} [OH: {i.on_hand_qty ?? i.inventory_qty}]
+                  </option>
+                ))}
               </select>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>

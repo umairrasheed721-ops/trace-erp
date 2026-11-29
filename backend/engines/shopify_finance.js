@@ -925,6 +925,9 @@ async function markShopifyOrderDelivered(store, orderIdOrRef) {
  */
 async function adjustShopifyVariantInventoryDelta(store, shopifyVariantId, deltaQty) {
   const delta = parseInt(deltaQty, 10);
+  if (isFrozenShopifyStore(store)) {
+    return { ok: false, error: `Store ${store.shop_domain} is permanently FROZEN — inventory adjust blocked` };
+  }
   if (!store?.shop_domain || !store?.access_token) {
     return { ok: false, error: 'Store Shopify credentials missing' };
   }
@@ -982,13 +985,23 @@ async function adjustShopifyVariantInventoryDelta(store, shopifyVariantId, delta
   }
 }
 
+const FROZEN_STORE_DOMAINS = ['1i7tnb-bb.myshopify.com'];
+function isFrozenShopifyStore(store) {
+  const dom = String(store?.shop_domain || store?.domain || '').trim().toLowerCase();
+  return Boolean(dom && FROZEN_STORE_DOMAINS.includes(dom));
+}
+
 /**
  * Set a Shopify variant's exact ON_HAND inventory quantity (Physical Recount mode).
  * Uses GraphQL inventorySetQuantities (name: "on_hand", ignoreCompareQuantity: true)
  * so Shopify automatically preserves Committed (unfulfilled orders) and recalculates Available = On Hand - Committed!
+ * Falls back to REST inventory_levels/set.json subtracting knownCommittedQty so committed stock is never oversold.
  */
-async function setShopifyVariantOnHandQuantity(store, shopifyVariantId, exactOnHandQty, cachedLocationId = null) {
+async function setShopifyVariantOnHandQuantity(store, shopifyVariantId, exactOnHandQty, cachedLocationId = null, knownCommittedQty = 0) {
   const targetQty = Math.max(0, parseInt(exactOnHandQty, 10));
+  if (isFrozenShopifyStore(store)) {
+    return { ok: false, error: `Store ${store.shop_domain} is permanently FROZEN — inventory push blocked` };
+  }
   if (!store?.shop_domain || !store?.access_token) {
     return { ok: false, error: 'Store Shopify credentials missing' };
   }
@@ -1081,12 +1094,15 @@ async function setShopifyVariantOnHandQuantity(store, shopifyVariantId, exactOnH
     }
 
     // 2. Fallback: REST inventory_levels/set.json if GraphQL mutation unavailable
+    // Subtract knownCommittedQty so Available never exceeds (On Hand - Committed) and cannot oversell open orders!
+    const committedNum = Math.max(0, parseInt(knownCommittedQty, 10) || 0);
+    const safeAvailableTarget = Math.max(0, targetQty - committedNum);
     const setRes = await shopifyFetch(store, 'inventory_levels/set.json', {
       method: 'POST',
       body: JSON.stringify({
         location_id: Number(locationId),
         inventory_item_id: Number(inventoryItemId),
-        available: targetQty,
+        available: safeAvailableTarget,
       }),
     });
     if (!setRes.ok) {
@@ -1094,11 +1110,13 @@ async function setShopifyVariantOnHandQuantity(store, shopifyVariantId, exactOnH
       return { ok: false, error: `Shopify set failed (${setRes.status}): ${errTxt.slice(0, 140)}` };
     }
     const setData = await setRes.json().catch(() => ({}));
+    const finalAvail = setData?.inventory_level?.available ?? safeAvailableTarget;
     return {
       ok: true,
       mode: 'available_fallback',
-      onHand: targetQty,
-      available: setData?.inventory_level?.available ?? targetQty,
+      onHand: Math.max(targetQty, finalAvail + committedNum),
+      available: finalAvail,
+      committed: committedNum,
       locationId,
       inventoryItemId,
     };
@@ -1112,6 +1130,9 @@ async function setShopifyVariantOnHandQuantity(store, shopifyVariantId, exactOnH
  */
 async function updateShopifyInventoryPolicy(store, shopifyVariantId, policy = 'deny') {
   const cleanPolicy = String(policy).toLowerCase() === 'continue' ? 'continue' : 'deny';
+  if (isFrozenShopifyStore(store)) {
+    return { ok: false, error: `Store ${store.shop_domain} is permanently FROZEN — policy update blocked` };
+  }
   if (!store?.shop_domain || !store?.access_token) {
     return { ok: false, error: 'Store Shopify credentials missing' };
   }
