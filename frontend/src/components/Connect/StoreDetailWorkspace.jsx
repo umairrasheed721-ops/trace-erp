@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { COURIER_REMARK_PRESETS, hasRemarkPhrase, toggleRemarkPhrase, formatPickupOptionLabel } from '../../utils/courierBookingPresets'
+import ThemeMetafieldsPanel from './ThemeMetafieldsPanel'
 
 const FROZEN_DOMAIN = '1i7tnb-bb.myshopify.com'
 
@@ -25,8 +26,9 @@ export default function StoreDetailWorkspace({
   const [testResults, setTestResults] = useState({})
   const [testingCourier, setTestingCourier] = useState('')
 
-  // Webhooks & Re-auth
+  // Webhooks, Metafields & Re-auth
   const [registeringWh, setRegisteringWh] = useState(false)
+  const [syncingMetafields, setSyncingMetafields] = useState(false)
   const [deletingWhId, setDeletingWhId] = useState(null)
   const [showReauthCreds, setShowReauthCreds] = useState(false)
   const [reauthForm, setReauthForm] = useState({ client_id: '', client_secret: '' })
@@ -366,6 +368,35 @@ export default function StoreDetailWorkspace({
     setSniperRunning(false)
   }
 
+  const handleQuickSyncMetafields = async () => {
+    if (isFrozen || syncingMetafields) return
+    setSyncingMetafields(true)
+    try {
+      const res = await fetch(`/api/stores/${store.id}/sync-metafields`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: true })
+      })
+      const data = await res.json()
+      if (res.ok) {
+        const created = data.registered?.length || 0
+        addToast(
+          created > 0
+            ? `🏷️ Registered ${created} missing theme metafield(s) for ${store.store_name || store.shop_domain}!`
+            : `✅ All ${data.total} theme metafields are already active!`,
+          'success'
+        )
+        await runHealthAudit(true)
+      } else {
+        addToast(`❌ ${data.error || 'Failed to sync metafields'}`, 'error')
+      }
+    } catch {
+      addToast('Network error syncing metafields', 'error')
+    } finally {
+      setSyncingMetafields(false)
+    }
+  }
+
   const readinessItems = useMemo(() => [
     { label: 'PostEx', ok: !!store.postex_token, targetTab: 'couriers' },
     { label: 'Instaworld', ok: !!(store.instaworld_key || store.instaworld_key_backup || store.instaworld_key_3), targetTab: 'couriers' },
@@ -373,12 +404,14 @@ export default function StoreDetailWorkspace({
     { label: 'TCS', ok: !!store.tcs_token, targetTab: 'couriers' },
     { label: 'Google Maps', ok: !!store.google_maps_key, targetTab: 'couriers' },
     { label: 'Shopify Webhooks', ok: !!(health?.webhooks?.ok && health.webhooks.missing_topics.length === 0), targetTab: 'webhooks' },
+    { label: 'Theme Metafields', ok: !!(health?.metafields?.ok && health.metafields.missing_count === 0), targetTab: 'metafields' },
   ], [store, health])
 
   const TABS = [
     { id: 'overview', label: '📊 Overview & Health' },
     { id: 'couriers', label: '🚚 Couriers & Keys', badge: dirty ? '●' : null },
     { id: 'webhooks', label: '⚡ Webhooks & OAuth', badge: health?.webhooks?.has_inventory_conflict ? '!' : (health?.webhooks ? `${health.webhooks.active_expected}/${health.webhooks.total_expected}` : null) },
+    { id: 'metafields', label: '🏷️ Theme & Metafields', badge: health?.metafields?.ok ? `${health.metafields.installed_count}/${health.metafields.total}` : null },
     { id: 'sync', label: '🔄 Sync & Sniper', badge: isSyncing ? 'Live' : null },
     { id: 'settings', label: '⚙️ Store Settings' },
   ]
@@ -740,6 +773,39 @@ export default function StoreDetailWorkspace({
                       <div><button type="button" onClick={() => setTab('webhooks')} style={{ ...miniLinkBtnStyle, marginTop: 4 }}>🔑 Re-Authorize →</button></div>
                     </div>
                   ) : <div>No theme data returned</div>}
+                </DiagCard>
+
+                {/* Card 5: Theme Metafields */}
+                <DiagCard
+                  icon="🏷️"
+                  title="Theme Metafields"
+                  status={healthLoading ? 'loading' : (!health?.metafields?.ok ? 'warn' : (health.metafields.missing_count === 0 ? 'ok' : 'warn'))}
+                  badge={health?.metafields?.ok ? `${health.metafields.installed_count}/${health.metafields.total}` : null}
+                >
+                  {health?.metafields?.ok ? (
+                    <>
+                      <div>
+                        {health.metafields.missing_count === 0
+                          ? <span style={{ color: '#059669', fontWeight: 600 }}>All {health.metafields.total} theme metafields active ✓</span>
+                          : <span style={{ color: '#b45309', fontWeight: 600 }}>{health.metafields.missing_count} metafield(s) missing</span>}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                        {!isFrozen && health.metafields.missing_count > 0 && (
+                          <button type="button" onClick={handleQuickSyncMetafields} disabled={syncingMetafields} style={miniLinkBtnStyle}>
+                            {syncingMetafields ? '⏳ Syncing...' : '🚀 Sync Missing →'}
+                          </button>
+                        )}
+                        <button type="button" onClick={() => setTab('metafields')} style={miniLinkBtnStyle}>
+                          🏷️ Manage ({health.metafields.total}) →
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <div>Click Live Health Audit to inspect metafields</div>
+                      <button type="button" onClick={() => setTab('metafields')} style={{ ...miniLinkBtnStyle, marginTop: 5 }}>🏷️ Open Metafields →</button>
+                    </div>
+                  )}
                 </DiagCard>
               </div>
             </div>
@@ -1339,6 +1405,16 @@ export default function StoreDetailWorkspace({
               )}
             </ConfigCard>
           </div>
+        )}
+
+        {/* ═══ TAB 4: THEME & METAFIELDS ═══ */}
+        {tab === 'metafields' && (
+          <ThemeMetafieldsPanel
+            store={store}
+            isFrozen={isFrozen}
+            onSyncComplete={() => runHealthAudit(true)}
+            addToast={addToast}
+          />
         )}
 
         {/* ═══ TAB 5: STORE SETTINGS & DANGER ZONE ═══ */}

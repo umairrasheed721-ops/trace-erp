@@ -136,12 +136,27 @@ router.post('/direct-connect', async (req, res) => {
       );
     }
 
+    // Auto-register all 23 master theme metafield definitions in background for this newly attached store
+    let autoMetafieldsQueued = false;
+    try {
+      const { triggerAutoMetafieldsOnConnect } = require('../services/themeMetafieldsService');
+      autoMetafieldsQueued = triggerAutoMetafieldsOnConnect({
+        id: storeId,
+        store_name: resolvedName,
+        shop_domain: cleanDomain,
+        access_token: token,
+      });
+    } catch (_) {}
+
     res.json({
       success: true,
       store_id: storeId,
       shop_name: shopData?.shop?.name || resolvedName,
       primary_domain: shopData?.shop?.domain || cleanDomain,
-      message: `Connected ${resolvedName} via Direct Admin API Token!`
+      auto_metafields_queued: autoMetafieldsQueued,
+      message: autoMetafieldsQueued
+        ? `Connected ${resolvedName} via Direct Token! All 23 theme metafields are auto-registering in background.`
+        : `Connected ${resolvedName} via Direct Admin API Token!`
     });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message || 'Direct connect failed' });
@@ -302,6 +317,7 @@ router.get('/:id/health', async (req, res) => {
   if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
 
   const isPending = !store.access_token || store.access_token === 'PENDING';
+  const { auditStoreMetafields, THEME_METAFIELD_DEFINITIONS } = require('../services/themeMetafieldsService');
   if (isPending) {
     return res.json({
       success: true,
@@ -309,6 +325,7 @@ router.get('/:id/health', async (req, res) => {
       scopes: { granted: [], missing: REQUIRED_SCOPES, total_required: REQUIRED_SCOPES.length },
       webhooks: { items: [], active_expected: 0, total_expected: EXPECTED_WEBHOOK_TOPICS.length, missing_topics: EXPECTED_WEBHOOK_TOPICS, has_inventory_conflict: false },
       theme: { main_theme_name: null, main_theme_id: null, scope_missing: false },
+      metafields: { ok: false, total: THEME_METAFIELD_DEFINITIONS.length, installed_count: 0, missing_count: THEME_METAFIELD_DEFINITIONS.length, pinned_count: 0 },
       couriers: {
         postex: !!store.postex_token,
         instaworld: !!(store.instaworld_key || store.instaworld_key_backup || store.instaworld_key_3),
@@ -336,11 +353,12 @@ router.get('/:id/health', async (req, res) => {
     }
   };
 
-  const [shopRes, scopesRes, webhooksRes, themesRes] = await Promise.all([
+  const [shopRes, scopesRes, webhooksRes, themesRes, metafieldsAudit] = await Promise.all([
     safeJsonFetch(`${base}/admin/api/${SHOPIFY_API_VERSION}/shop.json`),
     safeJsonFetch(`${base}/admin/oauth/access_scopes.json`),
     safeJsonFetch(`${base}/admin/api/${SHOPIFY_API_VERSION}/webhooks.json?limit=250`),
     safeJsonFetch(`${base}/admin/api/${SHOPIFY_API_VERSION}/themes.json`),
+    auditStoreMetafields(store, { timeout: DIAGNOSTIC_TIMEOUT }),
   ]);
 
   const shop = shopRes.ok ? (shopRes.data?.shop || {}) : null;
@@ -411,6 +429,14 @@ router.get('/:id/health', async (req, res) => {
       inventory_conflict_ids: inventoryConflictWebhooks.map(w => w.id),
     },
     theme: themeInfo,
+    metafields: {
+      ok: Boolean(metafieldsAudit?.ok),
+      total: metafieldsAudit?.total || THEME_METAFIELD_DEFINITIONS.length,
+      installed_count: metafieldsAudit?.installed_count || 0,
+      missing_count: metafieldsAudit?.missing_count ?? THEME_METAFIELD_DEFINITIONS.length,
+      pinned_count: metafieldsAudit?.pinned_count || 0,
+      error: metafieldsAudit?.error || null,
+    },
     couriers: {
       postex: !!store.postex_token,
       instaworld: !!(store.instaworld_key || store.instaworld_key_backup || store.instaworld_key_3),
@@ -421,6 +447,44 @@ router.get('/:id/health', async (req, res) => {
       whatsapp: !!(store.wa_phone_number_id && store.wa_access_token),
     }
   });
+});
+
+// GET /api/stores/:id/metafields - Live audit of all 23 master theme product metafield definitions
+router.get('/:id/metafields', async (req, res) => {
+  try {
+    const store = db.prepare('SELECT id, store_name, shop_domain, access_token FROM stores WHERE id = ?').get(req.params.id);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+
+    const { auditStoreMetafields } = require('../services/themeMetafieldsService');
+    const audit = await auditStoreMetafields(store);
+    res.json({ success: true, store_id: store.id, shop_domain: store.shop_domain, ...audit });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/stores/:id/sync-metafields - Register all missing master theme metafields for THIS store only
+router.post('/:id/sync-metafields', async (req, res) => {
+  try {
+    const store = db.prepare('SELECT id, store_name, shop_domain, access_token FROM stores WHERE id = ?').get(req.params.id);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+
+    const { syncStoreMetafields, auditStoreMetafields, isFrozenThemeStore } = require('../services/themeMetafieldsService');
+    if (isFrozenThemeStore(store.shop_domain)) {
+      return res.status(403).json({
+        success: false,
+        frozen: true,
+        error: `Store ${store.shop_domain} is permanently FROZEN — theme & metafield pushes are strictly disabled.`
+      });
+    }
+
+    const pin = req.body?.pin !== false;
+    const result = await syncStoreMetafields(store, { pin });
+    const postAudit = await auditStoreMetafields(store);
+    res.json({ ...result, audit: postAudit });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // DELETE /api/stores/:id/webhooks/:webhookId - Remove a specific Shopify webhook (e.g. rogue inventory_levels/update)

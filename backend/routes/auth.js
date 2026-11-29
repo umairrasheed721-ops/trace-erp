@@ -324,6 +324,16 @@ router.get('/callback', async (req, res) => {
     db.prepare('UPDATE stores SET access_token = ? WHERE shop_domain = ?').run(data.access_token, shop);
     delete (global._tempSecrets || {})[shop];
 
+    // Auto-register all 23 master theme metafield definitions in the background for the newly connected store
+    let autoMetafieldsQueued = false;
+    try {
+      const { triggerAutoMetafieldsOnConnect } = require('../services/themeMetafieldsService');
+      const freshStore = db.prepare('SELECT id, store_name, shop_domain, access_token FROM stores WHERE shop_domain = ?').get(shop);
+      autoMetafieldsQueued = triggerAutoMetafieldsOnConnect(freshStore);
+    } catch (mfErr) {
+      console.warn('[OAuth Callback] Auto-metafields trigger skipped:', mfErr.message);
+    }
+
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
     res.send(`
       <html>
@@ -331,8 +341,9 @@ router.get('/callback', async (req, res) => {
         <body>
           <h1 style="color:#22c55e;">✅ Store Connected!</h1>
           <p style="color:#aaa;">${shop} has been authenticated successfully.</p>
+          ${autoMetafieldsQueued ? '<p style="color:#a855f7;font-weight:600;">🏷️ All 23 Theme Metafield Definitions are auto-registering in the background!</p>' : ''}
           <p style="color:#aaa;">You can close this tab and return to the ERP dashboard.</p>
-          <script>setTimeout(() => window.close(), 3000);</script>
+          <script>setTimeout(() => window.close(), 3500);</script>
         </body>
       </html>
     `);
