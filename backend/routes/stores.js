@@ -812,7 +812,16 @@ router.get('/:id/ops-dashboard', (req, res) => {
     // 1. Live Operational Risk & Bottleneck Alerts (ALWAYS real-time backlog — 100% parity with orderFilterBuilder.js)
     const alerts = db.prepare(`
       SELECT
-        -- Missing Parcel / Tracking & Fulfillment Gaps
+        -- Missing Parcels (100% parity with PNL Reports: Returned by courier, NOT physically Return Received / Restocked)
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned'
+            THEN 1 ELSE 0 END) AS missing_parcels,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned'
+                  AND (julianday('now') - julianday(datetime(COALESCE(NULLIF(o.status_date,''), o.order_date)))) >= 7
+            THEN 1 ELSE 0 END) AS missing_parcels_7d,
+        ROUND(SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned'
+            THEN COALESCE(o.cost, 0) ELSE 0 END), 0) AS missing_parcels_cost,
+
+        -- Dispatch / Tracking Gaps (separate from Missing Parcels)
         SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
                   AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
             THEN 1 ELSE 0 END) AS unbooked_no_tracking,
@@ -820,8 +829,6 @@ router.get('/:id/ops-dashboard', (req, res) => {
                   AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled'
                   AND LOWER(COALESCE(o.fulfillment_status, 'unfulfilled')) IN ('', 'unfulfilled', 'partial')
             THEN 1 ELSE 0 END) AS unfulfilled_tracked,
-        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned'
-            THEN 1 ELSE 0 END) AS returns_pending_restock,
 
         -- Stuck Parcel (>48h in transit) & Shipper Advice Required
         SUM(CASE WHEN o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
@@ -954,6 +961,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
         COUNT(*) AS total,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'delivered' THEN 1 ELSE 0 END) AS delivered,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('returned', 'return received') THEN 1 ELSE 0 END) AS returned,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned' THEN 1 ELSE 0 END) AS missing_parcels,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','returned','return received','cancelled','void','voided','pending') THEN 1 ELSE 0 END) AS in_transit,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','return received','paid','pending','cancelled','returned','void','voided')
                   AND datetime(COALESCE(o.status_date, o.order_date)) < datetime('now', '-48 hours')
@@ -977,6 +985,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
         total: Number(c.total) || 0,
         delivered: Number(c.delivered) || 0,
         returned: Number(c.returned) || 0,
+        missing_parcels: Number(c.missing_parcels) || 0,
         in_transit: Number(c.in_transit) || 0,
         stuck: Number(c.stuck) || 0,
         unpaid_delivered: Number(c.unpaid_delivered) || 0,
@@ -984,6 +993,48 @@ router.get('/:id/ops-dashboard', (req, res) => {
         rto_rate: done > 0 ? Number(((c.returned / done) * 100).toFixed(1)) : 0,
       };
     });
+
+    // 3b. Today's Live Operational Pulse (PKT: New Orders · Confirmed · Booked · Delivered · Restocked · Cancelled)
+    const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const pulseRow = db.prepare(`
+      SELECT
+        SUM(CASE WHEN substr(COALESCE(NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ? THEN 1 ELSE 0 END) AS new_orders,
+        SUM(CASE WHEN (LOWER(COALESCE(o.delivery_status,'')) = 'confirmed'
+                  OR (LOWER(COALESCE(o.tags,'')) LIKE '%ready to book%' AND LOWER(COALESCE(o.delivery_status,'pending')) IN ('pending','')))
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+            THEN 1 ELSE 0 END) AS confirmed,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status,'')) = 'booked'
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+            THEN 1 ELSE 0 END) AS booked,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status,'')) = 'delivered'
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+            THEN 1 ELSE 0 END) AS delivered,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status,'')) = 'return received'
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+            THEN 1 ELSE 0 END) AS restocked,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status,'')) IN ('cancelled','void','voided')
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+            THEN 1 ELSE 0 END) AS cancelled
+      FROM orders o
+      WHERE o.store_id = ?
+    `).get(todayPkt, todayPkt, todayPkt, todayPkt, todayPkt, todayPkt, storeId) || {};
+
+    let restockedLogToday = 0;
+    try {
+      restockedLogToday = db.prepare(`
+        SELECT COUNT(*) AS cnt FROM returns_log WHERE store_id = ? AND substr(created_at, 1, 10) = ?
+      `).get(storeId, todayPkt)?.cnt || 0;
+    } catch (_) {}
+
+    const todayPulse = {
+      date: todayPkt,
+      new_orders: Number(pulseRow.new_orders) || 0,
+      confirmed: Number(pulseRow.confirmed) || 0,
+      booked: Number(pulseRow.booked) || 0,
+      delivered: Number(pulseRow.delivered) || 0,
+      restocked: Math.max(Number(pulseRow.restocked) || 0, Number(restockedLogToday) || 0),
+      cancelled: Number(pulseRow.cancelled) || 0,
+    };
 
     // 4. Catalog, Inventory, SKU Missing, Continue Selling & PO Missing Health
     let catalog = {
@@ -1083,7 +1134,6 @@ router.get('/:id/ops-dashboard', (req, res) => {
     // 5. CS Calling Performance Today (PKT) from cs_call_logs
     let csToday = { total_calls: 0, confirmed: 0, no_answer: 0, callback: 0, cancelled: 0, confirm_rate: 0, agents: [] };
     try {
-      const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
       const csRow = db.prepare(`
         SELECT
           COUNT(*) AS total_calls,
@@ -1128,10 +1178,14 @@ router.get('/:id/ops-dashboard', (req, res) => {
       success: true,
       range,
       store: storeMeta,
+      todayPulse,
       alerts: {
+        missing_parcels: Number(alerts.missing_parcels) || 0,
+        missing_parcels_7d: Number(alerts.missing_parcels_7d) || 0,
+        missing_parcels_cost: Number(alerts.missing_parcels_cost) || 0,
         unbooked_no_tracking: Number(alerts.unbooked_no_tracking) || 0,
         unfulfilled_tracked: Number(alerts.unfulfilled_tracked) || 0,
-        returns_pending_restock: Number(alerts.returns_pending_restock) || 0,
+        returns_pending_restock: Number(alerts.missing_parcels) || 0,
         stuck_parcels: Number(alerts.stuck_parcels) || 0,
         shipper_advice_needed: Number(alerts.shipper_advice_needed) || 0,
         watchdog_fraud: Number(watchdogFraud) || 0,

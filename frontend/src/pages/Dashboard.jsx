@@ -10,15 +10,39 @@ const RANGE_OPTIONS = [
   { id: 'all',   label: 'All Time' },
 ]
 
+function getPalette(isDark) {
+  return isDark
+    ? {
+        danger:  { bar: '#ef4444', text: '#fca5a5', num: '#f87171', chipBg: 'rgba(239,68,68,0.2)',   chipText: '#fecaca', chipBorder: 'rgba(248,113,113,0.45)' },
+        warn:    { bar: '#f59e0b', text: '#fcd34d', num: '#fbbf24', chipBg: 'rgba(245,158,11,0.2)',  chipText: '#fde68a', chipBorder: 'rgba(251,191,36,0.45)' },
+        info:    { bar: '#6366f1', text: '#a5b4fc', num: '#818cf8', chipBg: 'rgba(99,102,241,0.2)',  chipText: '#c7d2fe', chipBorder: 'rgba(129,140,248,0.45)' },
+        blue:    { bar: '#3b82f6', text: '#93c5fd', num: '#60a5fa', chipBg: 'rgba(59,130,246,0.2)',  chipText: '#bfdbfe', chipBorder: 'rgba(96,165,250,0.45)' },
+        ok:      { bar: '#10b981', text: '#6ee7b7', num: '#34d399', chipBg: 'rgba(16,185,129,0.2)',  chipText: '#a7f3d0', chipBorder: 'rgba(52,211,153,0.45)' },
+        neutral: { bar: '#64748b', text: '#cbd5e1', num: '#e2e8f0', chipBg: 'rgba(148,163,184,0.14)', chipText: '#e2e8f0', chipBorder: 'rgba(148,163,184,0.3)' },
+        cardShadow: '0 2px 10px rgba(0,0,0,0.28)',
+      }
+    : {
+        danger:  { bar: '#dc2626', text: '#991b1b', num: '#b91c1c', chipBg: '#fee2e2', chipText: '#991b1b', chipBorder: '#fca5a5' },
+        warn:    { bar: '#d97706', text: '#92400e', num: '#b45309', chipBg: '#fef3c7', chipText: '#92400e', chipBorder: '#fcd34d' },
+        info:    { bar: '#4f46e5', text: '#3730a3', num: '#4338ca', chipBg: '#e0e7ff', chipText: '#3730a3', chipBorder: '#a5b4fc' },
+        blue:    { bar: '#2563eb', text: '#1e40af', num: '#1d4ed8', chipBg: '#dbeafe', chipText: '#1e40af', chipBorder: '#93c5fd' },
+        ok:      { bar: '#059669', text: '#065f46', num: '#047857', chipBg: '#d1fae5', chipText: '#065f46', chipBorder: '#6ee7b7' },
+        neutral: { bar: '#475569', text: '#334155', num: '#0f172a', chipBg: '#f1f5f9', chipText: '#1e293b', chipBorder: '#cbd5e1' },
+        cardShadow: '0 2px 8px rgba(15,23,42,0.06)',
+      }
+}
+
 export default function Dashboard() {
-  const { activeStoreId, activeStore, addToast, user } = useApp()
+  const { activeStoreId, activeStore, addToast, user, theme } = useApp()
   const [data, setData] = useState(null)
   const [range, setRange] = useState('30d')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [watchTab, setWatchTab] = useState('sku_missing') // 'sku_missing' | 'continue_selling' | 'po_missing'
+  const [watchTab, setWatchTab] = useState('sku_missing')
   const navigate = useNavigate()
   const isAdmin = user?.role === 'admin'
+  const isDark = theme === 'dark'
+  const P = getPalette(isDark)
 
   const loadDashboard = useCallback(async (selectedRange = range, isManual = false) => {
     if (!activeStoreId) { setLoading(false); return }
@@ -60,19 +84,14 @@ export default function Dashboard() {
       }}>
         <div style={{
           width: 76, height: 76, borderRadius: 22,
-          background: 'linear-gradient(135deg,rgba(99,102,241,0.18),rgba(168,85,247,0.18))',
-          border: '1px solid rgba(99,102,241,0.3)',
+          background: P.info.chipBg, border: `1px solid ${P.info.chipBorder}`,
           display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2.3rem',
         }}>🔌</div>
         <div>
           <h3 style={{ margin: '0 0 6px', fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>No Store Connected</h3>
-          <p style={{ margin: '0 0 18px', color: 'var(--text-muted)', fontSize: '0.86rem' }}>Connect your first Shopify store to monitor live operations</p>
+          <p style={{ margin: '0 0 18px', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>Connect your first Shopify store to monitor live operations</p>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => navigate('/connect')}
-        >
+        <button type="button" className="btn btn-primary" onClick={() => navigate('/connect')}>
           Connect Store →
         </button>
       </div>
@@ -80,6 +99,7 @@ export default function Dashboard() {
   }
 
   const alerts = data?.alerts || {}
+  const pulse = data?.todayPulse || {}
   const perf = data?.performance || {}
   const catalog = data?.catalog || {}
   const couriers = Array.isArray(data?.couriers) ? data.couriers : []
@@ -94,19 +114,31 @@ export default function Dashboard() {
     return 'Good evening'
   }
 
-  // 8 Actionable Operations & Risk Radar Cards (Zero PNL — pure ops & execution health)
+  // ⚡ Today's Live Operational Pulse Bar (PKT)
+  const pulseItems = [
+    { id: 'new',       icon: '🆕', label: 'New Orders', val: pulse.new_orders || 0, tone: 'info',    onClick: () => openSearch('All Statuses', { preset: 'Today' }) },
+    { id: 'confirmed', icon: '✅', label: 'Confirmed',  val: pulse.confirmed || 0,  tone: 'blue',    onClick: () => openSearch('[READY TO BOOK]', { preset: 'Today' }) },
+    { id: 'booked',    icon: '🏷️', label: 'Booked',     val: pulse.booked || 0,     tone: 'warn',    onClick: () => openSearch('Booked', { preset: 'Today' }) },
+    { id: 'delivered', icon: '📦', label: 'Delivered',  val: pulse.delivered || 0,  tone: 'ok',      onClick: () => openSearch('Delivered', { preset: 'Today' }) },
+    { id: 'restocked', icon: '♻️', label: 'Restocked',  val: pulse.restocked || 0,  tone: 'ok',      onClick: () => navigate('/returns') },
+    { id: 'cancelled', icon: '❌', label: 'Cancelled',  val: pulse.cancelled || 0,  tone: 'danger',  onClick: () => openSearch('Cancelled', { preset: 'Today' }) },
+  ]
+
+  // 🚨 8 High-Contrast Operations & Risk Radar Cards (Exact PNL Parity on Missing Parcels)
   const riskCards = [
     {
       id: 'missing_parcel',
       icon: '📦',
-      title: 'Missing Parcel / Tracking',
-      primary: alerts.unbooked_no_tracking || 0,
-      primaryLabel: 'Unbooked / No Tracking',
-      tone: (alerts.unbooked_no_tracking || 0) > 0 || (alerts.unfulfilled_tracked || 0) > 0 ? 'warn' : 'ok',
-      onClick: () => openSearch('[NO TRACKING]'),
+      title: 'Missing Parcels (Not Restocked)',
+      primary: alerts.missing_parcels || 0,
+      primaryLabel: alerts.missing_parcels_cost > 0
+        ? `Returned by courier · Rs ${Number(alerts.missing_parcels_cost).toLocaleString()} stock at risk`
+        : 'Returned by courier · Not scanned Return Received',
+      tone: (alerts.missing_parcels_7d || 0) > 0 ? 'danger' : ((alerts.missing_parcels || 0) > 0 ? 'warn' : 'ok'),
+      onClick: () => openSearch('Returned'),
       chips: [
-        { label: `Unfulfilled Tracked: ${alerts.unfulfilled_tracked || 0}`, danger: (alerts.unfulfilled_tracked || 0) > 0, onClick: () => openSearch('[UNFULFILLED TRACKED]') },
-        { label: `Returns Pending Restock: ${alerts.returns_pending_restock || 0}`, danger: (alerts.returns_pending_restock || 0) > 0, onClick: () => navigate('/returns') },
+        { label: `Aged ≥7d Claim Risk: ${alerts.missing_parcels_7d || 0}`, tone: (alerts.missing_parcels_7d || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('Returned') },
+        { label: `Scan Restock →`, tone: 'blue', onClick: () => navigate('/returns') },
       ],
     },
     {
@@ -114,12 +146,12 @@ export default function Dashboard() {
       icon: '⏳',
       title: 'Stuck Parcels (>48h)',
       primary: alerts.stuck_parcels || 0,
-      primaryLabel: 'No courier scan > 48h',
+      primaryLabel: 'In transit with no scan > 48h',
       tone: (alerts.stuck_parcels || 0) > 0 || (alerts.watchdog_fraud || 0) > 0 ? 'danger' : 'ok',
       onClick: () => openSearch('[STUCK PIPELINE]'),
       chips: [
-        { label: `Shipper Advice: ${alerts.shipper_advice_needed || 0}`, danger: (alerts.shipper_advice_needed || 0) > 0, onClick: () => navigate('/advice') },
-        { label: `Watchdog Fake: ${alerts.watchdog_fraud || 0}`, danger: (alerts.watchdog_fraud || 0) > 0, onClick: () => openSearch('[WATCHDOG FRAUD]') },
+        { label: `Shipper Advice: ${alerts.shipper_advice_needed || 0}`, tone: (alerts.shipper_advice_needed || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/advice') },
+        { label: `Watchdog Fake: ${alerts.watchdog_fraud || 0}`, tone: (alerts.watchdog_fraud || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[WATCHDOG FRAUD]') },
       ],
     },
     {
@@ -127,11 +159,11 @@ export default function Dashboard() {
       icon: '🔁',
       title: 'Replacements',
       primary: alerts.open_replacements || 0,
-      primaryLabel: 'Open Replacement Orders',
+      primaryLabel: 'Open replacement orders',
       tone: (alerts.overdue_replacements || 0) > 0 ? 'danger' : ((alerts.open_replacements || 0) > 0 ? 'warn' : 'ok'),
       onClick: () => openSearch('[REPLACEMENT ONLY]'),
       chips: [
-        { label: `Overdue ≥7d: ${alerts.overdue_replacements || 0}`, danger: (alerts.overdue_replacements || 0) > 0, onClick: () => openSearch('[OVERDUE REPLACEMENT]') },
+        { label: `Overdue ≥7d: ${alerts.overdue_replacements || 0}`, tone: (alerts.overdue_replacements || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[OVERDUE REPLACEMENT]') },
       ],
     },
     {
@@ -140,14 +172,14 @@ export default function Dashboard() {
       title: 'Payment Delay (COD)',
       primary: alerts.unpaid_delivered_count || 0,
       primaryLabel: alerts.unpaid_delivered_amount > 0
-        ? `Rs ${Number(alerts.unpaid_delivered_amount).toLocaleString()} pending`
+        ? `Rs ${Number(alerts.unpaid_delivered_amount).toLocaleString()} delivered unpaid`
         : 'Delivered COD unpaid',
       tone: (alerts.overdue_payout_10d || 0) > 0 ? 'danger' : ((alerts.unpaid_delivered_count || 0) > 0 ? 'warn' : 'ok'),
       onClick: () => openSearch('[UNPAID DELIVERED]'),
       chips: [
-        { label: `Overdue >10d: ${alerts.overdue_payout_10d || 0}`, danger: (alerts.overdue_payout_10d || 0) > 0, onClick: () => openSearch('[OVERDUE PAYOUT]') },
-        { label: `Advance Verify: ${alerts.advance_verify_pending || 0}`, danger: (alerts.advance_verify_pending || 0) > 0, onClick: () => openSearch('[ADVANCE VERIFY]') },
-        { label: `Missing Fee: ${alerts.missing_courier_charges || 0}`, danger: (alerts.missing_courier_charges || 0) > 0, onClick: () => openSearch('[AUDIT: MISSING CHARGES]') },
+        { label: `Overdue >10d: ${alerts.overdue_payout_10d || 0}`, tone: (alerts.overdue_payout_10d || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[OVERDUE PAYOUT]') },
+        { label: `Advance Verify: ${alerts.advance_verify_pending || 0}`, tone: (alerts.advance_verify_pending || 0) > 0 ? 'warn' : 'neutral', onClick: () => openSearch('[ADVANCE VERIFY]') },
+        { label: `Missing Fee: ${alerts.missing_courier_charges || 0}`, tone: (alerts.missing_courier_charges || 0) > 0 ? 'warn' : 'neutral', onClick: () => openSearch('[AUDIT: MISSING CHARGES]') },
       ],
     },
     {
@@ -155,12 +187,12 @@ export default function Dashboard() {
       icon: '📒',
       title: 'PO Missing & Open POs',
       primary: catalog.po_missing_skus || 0,
-      primaryLabel: 'In-Stock SKUs without PO',
+      primaryLabel: 'In-stock SKUs without any PO',
       tone: (catalog.po_missing_skus || 0) > 0 ? 'warn' : 'ok',
       onClick: () => navigate('/po-ledger'),
       chips: [
-        { label: `Open POs: ${catalog.open_pos || 0}`, danger: false, onClick: () => navigate('/po-ledger') },
-        { label: `Draft POs: ${catalog.draft_pos || 0}`, danger: (catalog.draft_pos || 0) > 0, onClick: () => navigate('/po-ledger') },
+        { label: `Open POs: ${catalog.open_pos || 0}`, tone: 'neutral', onClick: () => navigate('/po-ledger') },
+        { label: `Draft POs: ${catalog.draft_pos || 0}`, tone: (catalog.draft_pos || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/po-ledger') },
       ],
     },
     {
@@ -168,12 +200,12 @@ export default function Dashboard() {
       icon: '♾️',
       title: 'Continue Selling Risk',
       primary: catalog.continue_selling_zero || 0,
-      primaryLabel: 'Selling at ≤ 0 Stock',
+      primaryLabel: 'Selling at ≤ 0 stock (oversell risk)',
       tone: (catalog.continue_selling_zero || 0) > 0 ? 'danger' : 'ok',
       onClick: () => navigate('/costing'),
       chips: [
-        { label: `All Continue SKUs: ${catalog.continue_selling_total || 0}`, danger: false, onClick: () => navigate('/costing') },
-        { label: `Negative Stock: ${catalog.negative_stock || 0}`, danger: (catalog.negative_stock || 0) > 0, onClick: () => navigate('/costing') },
+        { label: `All Continue SKUs: ${catalog.continue_selling_total || 0}`, tone: 'neutral', onClick: () => navigate('/costing') },
+        { label: `Negative Stock: ${catalog.negative_stock || 0}`, tone: (catalog.negative_stock || 0) > 0 ? 'danger' : 'neutral', onClick: () => navigate('/costing') },
       ],
     },
     {
@@ -181,28 +213,31 @@ export default function Dashboard() {
       icon: '🆔',
       title: 'SKU & Cost Gaps',
       primary: catalog.sku_missing || 0,
-      primaryLabel: 'Active Variants Missing SKU',
+      primaryLabel: 'Active variants missing SKU',
       tone: (catalog.sku_missing || 0) > 0 || (alerts.zero_cost_orders || 0) > 0 ? 'danger' : 'ok',
       onClick: () => navigate('/costing'),
       chips: [
-        { label: `0-Cost Orders: ${alerts.zero_cost_orders || 0}`, danger: (alerts.zero_cost_orders || 0) > 0, onClick: () => openSearch('[MISSING COST]') },
-        { label: `0-Cost SKUs: ${catalog.zero_cost_catalog || 0}`, danger: (catalog.zero_cost_catalog || 0) > 0, onClick: () => navigate('/costing') },
-        { label: `Price Drift: ${catalog.price_drift || 0}`, danger: (catalog.price_drift || 0) > 0, onClick: () => navigate('/costing?tab=drift') },
+        { label: `0-Cost Orders: ${alerts.zero_cost_orders || 0}`, tone: (alerts.zero_cost_orders || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[MISSING COST]') },
+        { label: `0-Cost SKUs: ${catalog.zero_cost_catalog || 0}`, tone: (catalog.zero_cost_catalog || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/costing') },
+        { label: `Price Drift: ${catalog.price_drift || 0}`, tone: (catalog.price_drift || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/costing?tab=drift') },
       ],
     },
     {
-      id: 'ready_to_book',
+      id: 'dispatch_queue',
       icon: '🚀',
-      title: 'Ready to Book Queue',
+      title: 'Dispatch & Booking Queue',
       primary: alerts.ready_to_book || 0,
-      primaryLabel: 'Confirmed · Awaiting Dispatch',
-      tone: (alerts.ready_to_book || 0) > 0 ? 'info' : 'ok',
+      primaryLabel: 'Confirmed · Ready to book now',
+      tone: (alerts.unbooked_no_tracking || 0) > 0 || (alerts.unfulfilled_tracked || 0) > 0 ? 'info' : 'ok',
       onClick: () => openSearch('[READY TO BOOK]'),
       chips: [
-        { label: `Open Command Center →`, danger: false, onClick: () => openSearch('[READY TO BOOK]') },
+        { label: `Unbooked / No Track: ${alerts.unbooked_no_tracking || 0}`, tone: (alerts.unbooked_no_tracking || 0) > 0 ? 'warn' : 'neutral', onClick: () => openSearch('[NO TRACKING]') },
+        { label: `Unfulfilled Tracked: ${alerts.unfulfilled_tracked || 0}`, tone: (alerts.unfulfilled_tracked || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[UNFULFILLED TRACKED]') },
       ],
     },
   ]
+
+  const activeRiskAreas = riskCards.filter(c => c.tone === 'danger' || c.tone === 'warn').length
 
   const watchItems = watchTab === 'sku_missing'
     ? (catalog.samples?.sku_missing || [])
@@ -211,21 +246,31 @@ export default function Dashboard() {
       : (catalog.samples?.po_missing || [])
 
   const quickLinks = [
-    { href: '/search', icon: '🔍', label: 'Command Center', desc: 'Bulk confirm, Power Dialer & courier booking', accent: '#6366f1', show: true },
-    { href: '/advice', icon: '🧠', label: 'Shipper Advice', desc: 'Resolve attempted / refused / stuck parcels', accent: '#f59e0b', show: true },
-    { href: '/returns', icon: '↩️', label: 'Unified Returns', desc: 'Scan & restock returned warehouse parcels', accent: '#ef4444', show: true },
-    { href: '/costing', icon: '🛡️', label: 'Costing & SKU Watchdog', desc: 'Fix missing SKUs, 0-cost items & price drift', accent: '#8b5cf6', show: isAdmin },
-    { href: '/po-ledger', icon: '📒', label: 'PO & Inventory Ledger', desc: 'Create missing POs & track stock ledger', accent: '#0ea5e9', show: isAdmin },
-    { href: '/payout-reconciler', icon: '💸', label: 'Payout Reconciler', desc: 'Reconcile delayed COD courier settlements', accent: '#10b981', show: isAdmin },
+    { href: '/search', icon: '🔍', label: 'Command Center', desc: 'Bulk confirm, Power Dialer & courier booking', accent: P.info.bar, show: true },
+    { href: '/advice', icon: '🧠', label: 'Shipper Advice', desc: 'Resolve attempted / refused / stuck parcels', accent: P.warn.bar, show: true },
+    { href: '/returns', icon: '↩️', label: 'Unified Returns', desc: 'Scan & restock missing returned parcels', accent: P.danger.bar, show: true },
+    { href: '/costing', icon: '🛡️', label: 'Costing & SKU Watchdog', desc: 'Fix missing SKUs, 0-cost items & price drift', accent: '#7c3aed', show: isAdmin },
+    { href: '/po-ledger', icon: '📒', label: 'PO & Inventory Ledger', desc: 'Create missing POs & track stock ledger', accent: P.blue.bar, show: isAdmin },
+    { href: '/payout-reconciler', icon: '💸', label: 'Payout Reconciler', desc: 'Reconcile delayed COD courier settlements', accent: P.ok.bar, show: isAdmin },
   ].filter(q => q.show)
 
-  const totalCriticalCount =
-    (alerts.stuck_parcels || 0) +
-    (alerts.overdue_replacements || 0) +
-    (alerts.overdue_payout_10d || 0) +
-    (alerts.zero_cost_orders || 0) +
-    (catalog.sku_missing || 0) +
-    (catalog.continue_selling_zero || 0)
+  const panelStyle = {
+    background: 'var(--bg-surface)',
+    border: '1px solid var(--border-bright)',
+    borderRadius: 14,
+    overflow: 'hidden',
+    boxShadow: P.cardShadow,
+  }
+
+  const panelHeaderStyle = {
+    padding: '12px 16px',
+    borderBottom: '1px solid var(--border)',
+    background: 'var(--bg-elevated)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  }
 
   return (
     <div style={{ maxWidth: 1460, width: '100%', margin: '0 auto', paddingBottom: 28 }}>
@@ -234,37 +279,36 @@ export default function Dashboard() {
       {/* ─── Header Bar ─── */}
       <div style={{
         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        flexWrap: 'wrap', gap: 12, marginBottom: 18,
+        flexWrap: 'wrap', gap: 12, marginBottom: 14,
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <div style={{
             width: 42, height: 42, borderRadius: 12, flexShrink: 0,
-            background: 'linear-gradient(135deg,rgba(99,102,241,0.2),rgba(168,85,247,0.18))',
-            border: '1px solid rgba(99,102,241,0.3)',
+            background: P.info.chipBg, border: `1px solid ${P.info.chipBorder}`,
             display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem',
           }}>⚡</div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <h2 style={{ margin: 0, fontSize: '1.28rem', fontWeight: 900, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+              <h2 style={{ margin: 0, fontSize: '1.3rem', fontWeight: 900, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
                 {getGreeting()}{user?.name ? `, ${user.name.split(' ')[0]}` : ''} · Operations Cockpit
               </h2>
               {isFrozen ? (
                 <span style={{
-                  fontSize: '0.68rem', fontWeight: 800, padding: '2px 9px', borderRadius: 99,
-                  background: 'rgba(59,130,246,0.13)', color: '#2563eb', border: '1px solid rgba(59,130,246,0.32)',
+                  fontSize: '0.72rem', fontWeight: 800, padding: '3px 10px', borderRadius: 99,
+                  background: P.blue.chipBg, color: P.blue.chipText, border: `1px solid ${P.blue.chipBorder}`,
                 }}>❄️ Store Frozen</span>
               ) : (
                 <span style={{
-                  fontSize: '0.68rem', fontWeight: 800, padding: '2px 9px', borderRadius: 99,
-                  background: totalCriticalCount > 0 ? 'rgba(239,68,68,0.12)' : 'rgba(16,185,129,0.12)',
-                  color: totalCriticalCount > 0 ? '#dc2626' : '#059669',
-                  border: `1px solid ${totalCriticalCount > 0 ? 'rgba(239,68,68,0.3)' : 'rgba(16,185,129,0.3)'}`,
+                  fontSize: '0.72rem', fontWeight: 800, padding: '3px 10px', borderRadius: 99,
+                  background: activeRiskAreas > 0 ? P.danger.chipBg : P.ok.chipBg,
+                  color: activeRiskAreas > 0 ? P.danger.chipText : P.ok.chipText,
+                  border: `1px solid ${activeRiskAreas > 0 ? P.danger.chipBorder : P.ok.chipBorder}`,
                 }}>
-                  {totalCriticalCount > 0 ? `🚨 ${totalCriticalCount} Ops Alerts` : '✅ Operations Clear'}
+                  {activeRiskAreas > 0 ? `🚨 ${activeRiskAreas} Risk Areas Active` : '✅ All Clear'}
                 </span>
               )}
             </div>
-            <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+            <p style={{ margin: '2px 0 0', fontSize: '0.78rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
               {activeStore?.store_name || activeStore?.shop_domain} · {new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long' })}
               {data?.store?.last_synced_at ? ` · Last sync: ${String(data.store.last_synced_at).slice(0, 16)}` : ''}
             </p>
@@ -275,7 +319,7 @@ export default function Dashboard() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div style={{
             display: 'inline-flex', gap: 3, padding: 3, borderRadius: 10,
-            background: 'var(--bg-surface)', border: '1px solid var(--border)',
+            background: 'var(--bg-surface)', border: '1px solid var(--border-bright)',
           }}>
             {RANGE_OPTIONS.map(opt => (
               <button
@@ -283,10 +327,10 @@ export default function Dashboard() {
                 type="button"
                 onClick={() => setRange(opt.id)}
                 style={{
-                  padding: '5px 11px', borderRadius: 7, border: 'none', cursor: 'pointer',
-                  fontSize: '0.74rem', fontWeight: 700,
+                  padding: '5px 12px', borderRadius: 7, border: 'none', cursor: 'pointer',
+                  fontSize: '0.76rem', fontWeight: 800,
                   background: range === opt.id ? 'var(--brand)' : 'transparent',
-                  color: range === opt.id ? '#fff' : 'var(--text-secondary)',
+                  color: range === opt.id ? '#fff' : 'var(--text-primary)',
                   transition: 'all 0.15s',
                 }}
               >
@@ -300,7 +344,7 @@ export default function Dashboard() {
             disabled={refreshing}
             onClick={() => loadDashboard(range, true)}
             className="btn btn-secondary btn-sm"
-            style={{ height: 32, fontWeight: 700 }}
+            style={{ height: 34, fontWeight: 800, color: 'var(--text-primary)' }}
           >
             {refreshing ? '⏳ Refreshing...' : '🔄 Refresh'}
           </button>
@@ -310,98 +354,173 @@ export default function Dashboard() {
       {loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '70px 0', gap: 12 }}>
           <div style={{ width: 38, height: 38, border: '3px solid rgba(99,102,241,0.25)', borderTopColor: 'var(--brand)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-          <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Scanning live parcels, inventory, POs &amp; payouts...</div>
+          <div style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Scanning live parcels, inventory, POs &amp; payouts...</div>
         </div>
       ) : (
         <>
-          {/* ─── SECTION 1: LIVE OPERATIONS & RISK RADAR (8 Cards) ─── */}
-          <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.73rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              🚨 Live Operations &amp; Risk Radar (Real-Time Backlog · Click any card or badge to fix)
+          {/* ─── ⚡ TODAY'S LIVE OPERATIONAL PULSE BAR (PKT) ─── */}
+          <div style={{
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border-bright)',
+            borderLeft: `4px solid var(--brand)`,
+            borderRadius: 14,
+            padding: '12px 16px',
+            marginBottom: 18,
+            boxShadow: P.cardShadow,
+          }}>
+            <div style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              flexWrap: 'wrap', gap: 8, marginBottom: 10,
+            }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 900, color: 'var(--text-primary)', letterSpacing: '0.02em' }}>
+                ⚡ TODAY&apos;S LIVE OPERATIONAL PULSE (PKT · {pulse.date || new Date().toISOString().slice(0, 10)})
+              </span>
+              <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Click any counter to view today&apos;s orders
+              </span>
+            </div>
+
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+              gap: 10,
+            }}>
+              {pulseItems.map(item => {
+                const pal = P[item.tone] || P.neutral
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={item.onClick}
+                    style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+                      padding: '10px 13px', borderRadius: 11, cursor: 'pointer', textAlign: 'left',
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-bright)',
+                      borderTop: `3px solid ${pal.bar}`,
+                      transition: 'transform 0.14s, box-shadow 0.14s',
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.transform = 'translateY(-1px)'
+                      e.currentTarget.style.boxShadow = P.cardShadow
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.transform = 'none'
+                      e.currentTarget.style.boxShadow = 'none'
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                        {item.label}
+                      </div>
+                      <div className="tabular-nums" style={{ fontSize: '1.45rem', fontWeight: 900, color: pal.num, lineHeight: 1.15, marginTop: 2 }}>
+                        {item.val.toLocaleString()}
+                      </div>
+                    </div>
+                    <span style={{
+                      width: 32, height: 32, borderRadius: 9, flexShrink: 0,
+                      background: pal.chipBg, border: `1px solid ${pal.chipBorder}`,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem',
+                    }}>
+                      {item.icon}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* ─── SECTION 1: LIVE OPERATIONS & RISK RADAR (8 High-Contrast Cards) ─── */}
+          <div style={{ marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              🚨 Live Operations &amp; Risk Radar (Real-Time Backlog)
+            </span>
+            <span style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              Click any card or pill to take action
             </span>
           </div>
 
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(295px, 1fr))',
             gap: 12,
             marginBottom: 20,
           }}>
             {riskCards.map(card => {
-              const palette =
-                card.tone === 'danger' ? { accent: '#dc2626', bg: 'rgba(239,68,68,0.06)', border: 'rgba(239,68,68,0.32)' }
-                : card.tone === 'warn' ? { accent: '#d97706', bg: 'rgba(245,158,11,0.06)', border: 'rgba(245,158,11,0.32)' }
-                : card.tone === 'info' ? { accent: '#4f46e5', bg: 'rgba(99,102,241,0.06)', border: 'rgba(99,102,241,0.32)' }
-                : { accent: '#059669', bg: 'var(--bg-surface)', border: 'var(--border)' }
-
+              const pal = P[card.tone] || P.ok
               return (
                 <div
                   key={card.id}
                   onClick={card.onClick}
                   style={{
-                    background: palette.bg,
-                    border: `1px solid ${palette.border}`,
-                    borderRadius: 14,
-                    padding: '14px 16px',
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--border-bright)',
+                    borderLeft: `4px solid ${pal.bar}`,
+                    borderRadius: 13,
+                    padding: '15px 16px',
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 10,
+                    gap: 11,
+                    boxShadow: P.cardShadow,
                     transition: 'transform 0.14s ease, box-shadow 0.14s ease',
                   }}
                   onMouseEnter={e => {
                     e.currentTarget.style.transform = 'translateY(-2px)'
-                    e.currentTarget.style.boxShadow = '0 8px 20px rgba(15,23,42,0.08)'
+                    e.currentTarget.style.boxShadow = isDark ? '0 8px 24px rgba(0,0,0,0.45)' : '0 8px 22px rgba(15,23,42,0.11)'
                   }}
                   onMouseLeave={e => {
                     e.currentTarget.style.transform = 'none'
-                    e.currentTarget.style.boxShadow = 'none'
+                    e.currentTarget.style.boxShadow = P.cardShadow
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                    <div>
-                      <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '0.01em' }}>
                         {card.icon} {card.title}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 4 }}>
-                        <span style={{ fontSize: '1.7rem', fontWeight: 900, lineHeight: 1, color: palette.accent }}>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                        <span className="tabular-nums" style={{ fontSize: '1.85rem', fontWeight: 900, lineHeight: 1, color: pal.num }}>
                           {Number(card.primary).toLocaleString()}
                         </span>
-                        <span style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                        <span style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                           {card.primaryLabel}
                         </span>
                       </div>
                     </div>
                     <span style={{
-                      fontSize: '0.68rem', fontWeight: 800, padding: '2px 7px', borderRadius: 99,
-                      background: card.tone === 'ok' ? 'rgba(16,185,129,0.12)' : `${palette.accent}18`,
-                      color: palette.accent, whiteSpace: 'nowrap',
+                      fontSize: '0.71rem', fontWeight: 800, padding: '3px 9px', borderRadius: 99,
+                      background: pal.chipBg, color: pal.chipText, border: `1px solid ${pal.chipBorder}`,
+                      whiteSpace: 'nowrap', flexShrink: 0,
                     }}>
-                      {card.tone === 'ok' ? '✓ Clear' : 'Action →'}
+                      {card.tone === 'ok' ? '✓ Clear' : 'Fix →'}
                     </span>
                   </div>
 
-                  {/* Actionable Sub-Chips */}
+                  {/* Crisp High-Contrast Actionable Sub-Chips */}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {card.chips.map((ch, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={e => { e.stopPropagation(); ch.onClick() }}
-                        style={{
-                          padding: '3px 8px',
-                          borderRadius: 7,
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          border: `1px solid ${ch.danger ? 'rgba(239,68,68,0.35)' : 'var(--border)'}`,
-                          background: ch.danger ? 'rgba(239,68,68,0.1)' : 'var(--bg-surface)',
-                          color: ch.danger ? '#dc2626' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {ch.label}
-                      </button>
-                    ))}
+                    {card.chips.map((ch, idx) => {
+                      const cp = P[ch.tone] || P.neutral
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={e => { e.stopPropagation(); ch.onClick() }}
+                          style={{
+                            padding: '4px 9px',
+                            borderRadius: 7,
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            border: `1px solid ${cp.chipBorder}`,
+                            background: cp.chipBg,
+                            color: cp.chipText,
+                          }}
+                        >
+                          {ch.label}
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
               )
@@ -414,45 +533,48 @@ export default function Dashboard() {
             {/* Fulfillment Pipeline & Delivery Performance */}
             <div style={panelStyle}>
               <div style={panelHeaderStyle}>
-                <span style={{ fontWeight: 800, fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+                <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
                   📊 Fulfillment &amp; Delivery Performance ({RANGE_OPTIONS.find(r => r.id === range)?.label})
                 </span>
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)' }}>
-                  {(perf.total_orders || 0).toLocaleString()} Total Orders
+                <span style={{
+                  fontSize: '0.74rem', fontWeight: 800, padding: '2px 9px', borderRadius: 99,
+                  background: P.neutral.chipBg, color: P.neutral.chipText, border: `1px solid ${P.neutral.chipBorder}`,
+                }}>
+                  {(perf.total_orders || 0).toLocaleString()} Orders
                 </span>
               </div>
 
               <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {/* 6 Compact Funnel Counters */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                   {[
-                    { label: 'Pending',    val: perf.pending || 0,    color: '#6366f1', onClick: () => openSearch('Pending') },
-                    { label: 'Booked',     val: perf.booked || 0,     color: '#0284c7', onClick: () => openSearch('Booked') },
-                    { label: 'In Transit', val: perf.in_transit || 0, color: '#d97706', onClick: () => openSearch('[IN TRANSIT]') },
-                    { label: 'Delivered',  val: perf.delivered || 0,  color: '#059669', onClick: () => openSearch('Delivered') },
-                    { label: 'Returned',   val: perf.returned || 0,   color: '#dc2626', onClick: () => openSearch('[RETURNED]') },
-                    { label: 'Cancelled',  val: perf.cancelled || 0,  color: '#64748b', onClick: () => openSearch('Cancelled') },
+                    { label: 'Pending',    val: perf.pending || 0,    pal: P.info,    onClick: () => openSearch('Pending') },
+                    { label: 'Booked',     val: perf.booked || 0,     pal: P.blue,    onClick: () => openSearch('Booked') },
+                    { label: 'In Transit', val: perf.in_transit || 0, pal: P.warn,    onClick: () => openSearch('[IN TRANSIT]') },
+                    { label: 'Delivered',  val: perf.delivered || 0,  pal: P.ok,      onClick: () => openSearch('Delivered') },
+                    { label: 'Returned',   val: perf.returned || 0,   pal: P.danger,  onClick: () => openSearch('[RETURNED]') },
+                    { label: 'Cancelled',  val: perf.cancelled || 0,  pal: P.neutral, onClick: () => openSearch('Cancelled') },
                   ].map(m => (
                     <button
                       key={m.label}
                       type="button"
                       onClick={m.onClick}
                       style={{
-                        textAlign: 'left', padding: '9px 11px', borderRadius: 10, cursor: 'pointer',
-                        background: 'var(--bg-elevated)', border: '1px solid var(--border)',
+                        textAlign: 'left', padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-bright)',
+                        borderLeft: `3px solid ${m.pal.bar}`,
                       }}
                     >
-                      <div style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{m.label}</div>
-                      <div style={{ fontSize: '1.18rem', fontWeight: 900, color: m.color, marginTop: 2 }}>{m.val.toLocaleString()}</div>
+                      <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>{m.label}</div>
+                      <div className="tabular-nums" style={{ fontSize: '1.25rem', fontWeight: 900, color: m.pal.num, marginTop: 2 }}>{m.val.toLocaleString()}</div>
                     </button>
                   ))}
                 </div>
 
-                {/* Concluded Delivery vs RTO Progress Bars */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <StatBar icon="✅" label="Delivery Rate (of concluded)" value={perf.delivery_rate || 0} color="#059669" />
-                  <StatBar icon="↩️" label="RTO Rate (of concluded)" value={perf.rto_rate || 0} color="#dc2626" />
-                  <StatBar icon="🚫" label="Cancellation Rate (of total)" value={perf.cancel_rate || 0} color="#64748b" />
+                  <StatBar icon="✅" label="Delivery Rate (of concluded)" value={perf.delivery_rate || 0} color={P.ok.bar} textColor={P.ok.num} />
+                  <StatBar icon="↩️" label="RTO Rate (of concluded)" value={perf.rto_rate || 0} color={P.danger.bar} textColor={P.danger.num} />
+                  <StatBar icon="🚫" label="Cancellation Rate (of total)" value={perf.cancel_rate || 0} color={P.neutral.bar} textColor={P.neutral.num} />
                 </div>
               </div>
             </div>
@@ -460,15 +582,16 @@ export default function Dashboard() {
             {/* Pending Backlog Aging + CS Power Dialer Today */}
             <div style={panelStyle}>
               <div style={panelHeaderStyle}>
-                <span style={{ fontWeight: 800, fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+                <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
                   ⏱️ Unbooked Backlog Aging &amp; Today&apos;s CS Calls
                 </span>
                 <button
                   type="button"
                   onClick={() => openSearch('Pending')}
                   style={{
-                    background: 'none', border: 'none', color: 'var(--brand)',
-                    fontSize: '0.73rem', fontWeight: 700, cursor: 'pointer',
+                    padding: '4px 10px', borderRadius: 8, cursor: 'pointer',
+                    background: P.info.chipBg, color: P.info.chipText, border: `1px solid ${P.info.chipBorder}`,
+                    fontSize: '0.73rem', fontWeight: 800,
                   }}
                 >
                   Open Pending Queue →
@@ -476,30 +599,26 @@ export default function Dashboard() {
               </div>
 
               <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {/* Aging Strip */}
                 <div>
-                  <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 }}>
+                  <div style={{ fontSize: '0.73rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: 8 }}>
                     Unbooked Orders Age Breakdown
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 7 }}>
                     {aging.map(b => {
-                      const c = b.count === 0 ? 'var(--text-muted)'
-                        : b.tone === 'danger' ? '#dc2626'
-                        : b.tone === 'warn' ? '#d97706'
-                        : '#059669'
+                      const pal = b.count === 0 ? P.neutral : (b.tone === 'danger' ? P.danger : (b.tone === 'warn' ? P.warn : P.ok))
                       return (
                         <button
                           key={b.label}
                           type="button"
                           onClick={() => openSearch('[UNBOOKED]')}
                           style={{
-                            padding: '9px 6px', borderRadius: 10, cursor: 'pointer', textAlign: 'center',
-                            background: b.count > 0 && b.tone === 'danger' ? 'rgba(239,68,68,0.09)' : 'var(--bg-elevated)',
-                            border: `1px solid ${b.count > 0 && b.tone === 'danger' ? 'rgba(239,68,68,0.35)' : 'var(--border)'}`,
+                            padding: '10px 6px', borderRadius: 10, cursor: 'pointer', textAlign: 'center',
+                            background: b.count > 0 && b.tone === 'danger' ? pal.chipBg : 'var(--bg-elevated)',
+                            border: `1px solid ${b.count > 0 ? pal.chipBorder : 'var(--border-bright)'}`,
                           }}
                         >
-                          <div style={{ fontSize: '1.1rem', fontWeight: 900, color: c }}>{b.count}</div>
-                          <div style={{ fontSize: '0.64rem', fontWeight: 700, color: 'var(--text-muted)', marginTop: 2 }}>{b.label}</div>
+                          <div className="tabular-nums" style={{ fontSize: '1.2rem', fontWeight: 900, color: pal.num }}>{b.count}</div>
+                          <div style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-secondary)', marginTop: 2 }}>{b.label}</div>
                         </button>
                       )
                     })}
@@ -508,31 +627,31 @@ export default function Dashboard() {
 
                 {/* CS Power Dialer Today Scorecard */}
                 <div style={{
-                  padding: '12px 14px', borderRadius: 12,
-                  background: 'var(--bg-elevated)', border: '1px solid var(--border)',
+                  padding: '13px 14px', borderRadius: 12,
+                  background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)',
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                    <span style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                       📞 CS Calling Performance (Today PKT)
                     </span>
                     <span style={{
-                      fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: 99,
-                      background: 'rgba(16,185,129,0.12)', color: '#059669',
+                      fontSize: '0.73rem', fontWeight: 800, padding: '2px 9px', borderRadius: 99,
+                      background: P.ok.chipBg, color: P.ok.chipText, border: `1px solid ${P.ok.chipBorder}`,
                     }}>
                       {csToday.confirm_rate || 0}% Confirm Rate
                     </span>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, textAlign: 'center' }}>
                     {[
-                      { l: 'Dialed', v: csToday.total_calls || 0, c: 'var(--text-primary)' },
-                      { l: 'Confirmed', v: csToday.confirmed || 0, c: '#059669' },
-                      { l: 'No Ans', v: csToday.no_answer || 0, c: '#d97706' },
-                      { l: 'Callback', v: csToday.callback || 0, c: '#2563eb' },
-                      { l: 'Cancel', v: csToday.cancelled || 0, c: '#dc2626' },
+                      { l: 'Dialed',    v: csToday.total_calls || 0, c: 'var(--text-primary)' },
+                      { l: 'Confirmed', v: csToday.confirmed || 0,   c: P.ok.num },
+                      { l: 'No Ans',    v: csToday.no_answer || 0,   c: P.warn.num },
+                      { l: 'Callback',  v: csToday.callback || 0,    c: P.blue.num },
+                      { l: 'Cancel',    v: csToday.cancelled || 0,   c: P.danger.num },
                     ].map(x => (
-                      <div key={x.l} style={{ padding: '6px 4px', borderRadius: 8, background: 'var(--bg-surface)', border: '1px solid var(--border)' }}>
-                        <div style={{ fontSize: '1rem', fontWeight: 900, color: x.c }}>{x.v}</div>
-                        <div style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-muted)' }}>{x.l}</div>
+                      <div key={x.l} style={{ padding: '7px 4px', borderRadius: 8, background: 'var(--bg-surface)', border: '1px solid var(--border-bright)' }}>
+                        <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: x.c }}>{x.v}</div>
+                        <div style={{ fontSize: '0.66rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{x.l}</div>
                       </div>
                     ))}
                   </div>
@@ -540,8 +659,8 @@ export default function Dashboard() {
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
                       {csToday.agents.map(a => (
                         <span key={a.agent_name} style={{
-                          fontSize: '0.69rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99,
-                          background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)',
+                          fontSize: '0.72rem', fontWeight: 700, padding: '3px 9px', borderRadius: 99,
+                          background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', color: 'var(--text-primary)',
                         }}>
                           👤 {a.agent_name}: <strong>{a.total}</strong> calls ({a.confirmed} ✓)
                         </span>
@@ -556,96 +675,112 @@ export default function Dashboard() {
           {/* ─── SECTION 3: COURIER PERFORMANCE COMPARISON TABLE ─── */}
           <div style={{ ...panelStyle, marginBottom: 18 }}>
             <div style={panelHeaderStyle}>
-              <span style={{ fontWeight: 800, fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+              <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
                 🚚 Courier Operations Performance ({RANGE_OPTIONS.find(r => r.id === range)?.label})
               </span>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                Delivery%, RTO%, Stuck &amp; Unpaid COD per Courier
+              <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Delivery%, RTO%, Missing Parcels, Stuck &amp; Unpaid COD per Courier
               </span>
             </div>
 
             {couriers.length === 0 ? (
-              <div style={{ padding: '22px', textAlign: 'center', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+              <div style={{ padding: '22px', textAlign: 'center', fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                 No dispatched courier orders found in this date range.
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
                   <thead>
-                    <tr style={{ background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', textAlign: 'left' }}>
-                      {['Courier', 'Dispatched', 'Delivered', 'In Transit', 'Returned (RTO)', 'Delivery %', 'RTO %', 'Stuck >48h', 'Unpaid COD'].map(h => (
-                        <th key={h} style={{ padding: '9px 14px', fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+                    <tr style={{ background: 'var(--bg-elevated)', borderBottom: '1.5px solid var(--border-bright)', textAlign: 'left' }}>
+                      {['Courier', 'Dispatched', 'Delivered', 'In Transit', 'Returned (RTO)', 'Missing Parcels', 'Delivery %', 'RTO %', 'Stuck >48h', 'Unpaid COD'].map(h => (
+                        <th key={h} style={{ padding: '10px 14px', fontSize: '0.71rem', fontWeight: 800, color: 'var(--text-primary)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                           {h}
                         </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {couriers.map(c => (
-                      <tr key={c.courier} style={{ borderBottom: '1px solid var(--border)' }}>
-                        <td style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--text-primary)' }}>{c.courier}</td>
-                        <td style={{ padding: '10px 14px', fontWeight: 700 }}>{c.total.toLocaleString()}</td>
-                        <td style={{ padding: '10px 14px', fontWeight: 700, color: '#059669' }}>{c.delivered.toLocaleString()}</td>
-                        <td style={{ padding: '10px 14px', fontWeight: 700, color: '#d97706' }}>{c.in_transit.toLocaleString()}</td>
-                        <td style={{ padding: '10px 14px', fontWeight: 700, color: '#dc2626' }}>{c.returned.toLocaleString()}</td>
-                        <td style={{ padding: '10px 14px' }}>
-                          <span style={{
-                            padding: '2px 8px', borderRadius: 99, fontWeight: 800, fontSize: '0.73rem',
-                            background: c.delivery_rate >= 75 ? 'rgba(16,185,129,0.12)' : c.delivery_rate >= 55 ? 'rgba(245,158,11,0.13)' : 'rgba(239,68,68,0.12)',
-                            color: c.delivery_rate >= 75 ? '#059669' : c.delivery_rate >= 55 ? '#d97706' : '#dc2626',
-                          }}>
-                            {c.delivery_rate}%
-                          </span>
-                        </td>
-                        <td style={{ padding: '10px 14px', fontWeight: 700, color: c.rto_rate >= 25 ? '#dc2626' : 'var(--text-secondary)' }}>
-                          {c.rto_rate}%
-                        </td>
-                        <td style={{ padding: '10px 14px' }}>
-                          <button
-                            type="button"
-                            onClick={() => openSearch('[STUCK PIPELINE]', { keyword: `courier:${c.courier}` })}
-                            style={{
-                              padding: '2px 8px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.73rem',
-                              border: `1px solid ${c.stuck > 0 ? 'rgba(239,68,68,0.35)' : 'var(--border)'}`,
-                              background: c.stuck > 0 ? 'rgba(239,68,68,0.1)' : 'transparent',
-                              color: c.stuck > 0 ? '#dc2626' : 'var(--text-muted)',
-                            }}
-                          >
-                            {c.stuck}
-                          </button>
-                        </td>
-                        <td style={{ padding: '10px 14px' }}>
-                          <button
-                            type="button"
-                            onClick={() => openSearch('[UNPAID DELIVERED]', { keyword: `courier:${c.courier}` })}
-                            style={{
-                              padding: '2px 8px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.73rem',
-                              border: `1px solid ${c.unpaid_delivered > 0 ? 'rgba(245,158,11,0.38)' : 'var(--border)'}`,
-                              background: c.unpaid_delivered > 0 ? 'rgba(245,158,11,0.12)' : 'transparent',
-                              color: c.unpaid_delivered > 0 ? '#d97706' : 'var(--text-muted)',
-                            }}
-                          >
-                            {c.unpaid_delivered}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {couriers.map(c => {
+                      const delPal = c.delivery_rate >= 75 ? P.ok : (c.delivery_rate >= 55 ? P.warn : P.danger)
+                      return (
+                        <tr key={c.courier} style={{ borderBottom: '1px solid var(--border)' }}>
+                          <td style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--text-primary)' }}>{c.courier}</td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--text-primary)' }}>{c.total.toLocaleString()}</td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 800, color: P.ok.num }}>{c.delivered.toLocaleString()}</td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 800, color: P.warn.num }}>{c.in_transit.toLocaleString()}</td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 800, color: P.danger.num }}>{c.returned.toLocaleString()}</td>
+                          <td style={{ padding: '10px 14px' }}>
+                            <button
+                              type="button"
+                              onClick={() => openSearch('Returned', { keyword: `courier:${c.courier}` })}
+                              style={{
+                                padding: '3px 9px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.75rem',
+                                border: `1px solid ${c.missing_parcels > 0 ? P.danger.chipBorder : 'var(--border)'}`,
+                                background: c.missing_parcels > 0 ? P.danger.chipBg : 'transparent',
+                                color: c.missing_parcels > 0 ? P.danger.chipText : 'var(--text-secondary)',
+                              }}
+                            >
+                              {c.missing_parcels || 0}
+                            </button>
+                          </td>
+                          <td style={{ padding: '10px 14px' }}>
+                            <span style={{
+                              padding: '3px 9px', borderRadius: 99, fontWeight: 800, fontSize: '0.75rem',
+                              background: delPal.chipBg, color: delPal.chipText, border: `1px solid ${delPal.chipBorder}`,
+                            }}>
+                              {c.delivery_rate}%
+                            </span>
+                          </td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 800, color: c.rto_rate >= 25 ? P.danger.num : 'var(--text-primary)' }}>
+                            {c.rto_rate}%
+                          </td>
+                          <td style={{ padding: '10px 14px' }}>
+                            <button
+                              type="button"
+                              onClick={() => openSearch('[STUCK PIPELINE]', { keyword: `courier:${c.courier}` })}
+                              style={{
+                                padding: '3px 9px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.75rem',
+                                border: `1px solid ${c.stuck > 0 ? P.danger.chipBorder : 'var(--border)'}`,
+                                background: c.stuck > 0 ? P.danger.chipBg : 'transparent',
+                                color: c.stuck > 0 ? P.danger.chipText : 'var(--text-secondary)',
+                              }}
+                            >
+                              {c.stuck}
+                            </button>
+                          </td>
+                          <td style={{ padding: '10px 14px' }}>
+                            <button
+                              type="button"
+                              onClick={() => openSearch('[UNPAID DELIVERED]', { keyword: `courier:${c.courier}` })}
+                              style={{
+                                padding: '3px 9px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.75rem',
+                                border: `1px solid ${c.unpaid_delivered > 0 ? P.warn.chipBorder : 'var(--border)'}`,
+                                background: c.unpaid_delivered > 0 ? P.warn.chipBg : 'transparent',
+                                color: c.unpaid_delivered > 0 ? P.warn.chipText : 'var(--text-secondary)',
+                              }}
+                            >
+                              {c.unpaid_delivered}
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
           </div>
 
-          {/* ─── SECTION 4: CATALOG / INVENTORY WATCHLIST + QUICK OPS LAUNCHPAD ─── */}
+          {/* ─── SECTION 4: INVENTORY WATCHLIST + QUICK OPS LAUNCHPAD ─── */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 14 }}>
 
             {/* Live SKU / Continue Selling / PO Missing Action Watchlist */}
             <div style={panelStyle}>
               <div style={{ ...panelHeaderStyle, flexWrap: 'wrap', gap: 8 }}>
-                <span style={{ fontWeight: 800, fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+                <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
                   🔍 Inventory &amp; SKU Action Watchlist
                 </span>
-                <div style={{ display: 'inline-flex', gap: 4 }}>
+                <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
                   {[
                     { id: 'sku_missing', label: `🆔 Missing SKU (${catalog.sku_missing || 0})` },
                     { id: 'continue_selling', label: `♾️ Continue ≤0 (${catalog.continue_selling_zero || 0})` },
@@ -656,10 +791,10 @@ export default function Dashboard() {
                       type="button"
                       onClick={() => setWatchTab(t.id)}
                       style={{
-                        padding: '4px 9px', borderRadius: 7, fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer',
-                        border: `1px solid ${watchTab === t.id ? 'var(--brand)' : 'var(--border)'}`,
-                        background: watchTab === t.id ? 'var(--brand-glow)' : 'var(--bg-surface)',
-                        color: watchTab === t.id ? 'var(--brand)' : 'var(--text-secondary)',
+                        padding: '4px 10px', borderRadius: 7, fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer',
+                        border: `1px solid ${watchTab === t.id ? P.info.bar : 'var(--border-bright)'}`,
+                        background: watchTab === t.id ? P.info.chipBg : 'var(--bg-surface)',
+                        color: watchTab === t.id ? P.info.chipText : 'var(--text-primary)',
                       }}
                     >
                       {t.label}
@@ -670,45 +805,47 @@ export default function Dashboard() {
 
               <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {watchItems.length === 0 ? (
-                  <div style={{ padding: '22px 10px', textAlign: 'center', fontSize: '0.8rem', color: '#059669', fontWeight: 700 }}>
+                  <div style={{ padding: '22px 10px', textAlign: 'center', fontSize: '0.84rem', color: P.ok.num, fontWeight: 800 }}>
                     ✅ Clean! Zero items flagged in this watchlist.
                   </div>
                 ) : (
-                  watchItems.map(item => (
-                    <div
-                      key={item.id}
-                      style={{
-                        display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
-                        padding: '8px 11px', borderRadius: 9,
-                        background: 'var(--bg-elevated)', border: '1px solid var(--border)',
-                        fontSize: '0.78rem',
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {item.parent_title}
-                          {item.variant_title && item.variant_title !== 'Default Title' ? ` — ${item.variant_title}` : ''}
+                  watchItems.map(item => {
+                    const qtyPal = (Number(item.inventory_qty) || 0) <= 0 ? P.danger : P.blue
+                    return (
+                      <div
+                        key={item.id}
+                        style={{
+                          display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                          padding: '9px 12px', borderRadius: 9,
+                          background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)',
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 800, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {item.parent_title}
+                            {item.variant_title && item.variant_title !== 'Default Title' ? ` — ${item.variant_title}` : ''}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', fontFamily: 'monospace' }}>
+                            SKU: {item.sku ? item.sku : 'MISSING'}
+                          </div>
                         </div>
-                        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                          SKU: {item.sku ? item.sku : 'MISSING'}
-                        </div>
+                        <span style={{
+                          fontSize: '0.73rem', fontWeight: 800, padding: '3px 9px', borderRadius: 99, flexShrink: 0,
+                          background: qtyPal.chipBg, color: qtyPal.chipText, border: `1px solid ${qtyPal.chipBorder}`,
+                        }}>
+                          Qty: {item.inventory_qty ?? 0}
+                        </span>
                       </div>
-                      <span style={{
-                        fontSize: '0.7rem', fontWeight: 800, padding: '2px 8px', borderRadius: 99, flexShrink: 0,
-                        background: (Number(item.inventory_qty) || 0) <= 0 ? 'rgba(239,68,68,0.12)' : 'rgba(59,130,246,0.12)',
-                        color: (Number(item.inventory_qty) || 0) <= 0 ? '#dc2626' : '#2563eb',
-                      }}>
-                        Qty: {item.inventory_qty ?? 0}
-                      </span>
-                    </div>
-                  ))
+                    )
+                  })
                 )}
 
                 <button
                   type="button"
                   onClick={() => navigate(watchTab === 'po_missing' ? '/po-ledger' : '/costing')}
                   className="btn btn-secondary btn-sm"
-                  style={{ alignSelf: 'flex-end', marginTop: 4, fontWeight: 700 }}
+                  style={{ alignSelf: 'flex-end', marginTop: 4, fontWeight: 800, color: 'var(--text-primary)' }}
                 >
                   {watchTab === 'po_missing' ? 'Open PO & Ledger →' : 'Fix in Costing & Watchdog →'}
                 </button>
@@ -718,39 +855,37 @@ export default function Dashboard() {
             {/* Quick Ops Launchpad */}
             <div style={panelStyle}>
               <div style={panelHeaderStyle}>
-                <span style={{ fontWeight: 800, fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+                <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
                   ⚡ Quick Operations Launchpad
                 </span>
               </div>
-              <div style={{ padding: '12px 14px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
+              <div style={{ padding: '12px 14px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: 9 }}>
                 {quickLinks.map(a => (
                   <button
                     key={a.href}
                     type="button"
                     onClick={() => navigate(a.href)}
                     style={{
-                      display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left',
-                      padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
-                      background: 'var(--bg-elevated)', border: '1px solid var(--border)',
-                      transition: 'all 0.14s',
+                      display: 'flex', alignItems: 'center', gap: 11, textAlign: 'left',
+                      padding: '11px 12px', borderRadius: 10, cursor: 'pointer',
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-bright)',
+                      borderLeft: `3px solid ${a.accent}`,
+                      transition: 'transform 0.14s, box-shadow 0.14s',
                     }}
                     onMouseEnter={e => {
-                      e.currentTarget.style.borderColor = a.accent
-                      e.currentTarget.style.background = `${a.accent}12`
+                      e.currentTarget.style.transform = 'translateY(-1px)'
+                      e.currentTarget.style.boxShadow = P.cardShadow
                     }}
                     onMouseLeave={e => {
-                      e.currentTarget.style.borderColor = 'var(--border)'
-                      e.currentTarget.style.background = 'var(--bg-elevated)'
+                      e.currentTarget.style.transform = 'none'
+                      e.currentTarget.style.boxShadow = 'none'
                     }}
                   >
-                    <div style={{
-                      width: 34, height: 34, borderRadius: 9, flexShrink: 0,
-                      background: `${a.accent}18`, border: `1px solid ${a.accent}35`,
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem',
-                    }}>{a.icon}</div>
+                    <span style={{ fontSize: '1.2rem', flexShrink: 0 }}>{a.icon}</span>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>{a.label}</div>
-                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 1 }}>{a.desc}</div>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-primary)' }}>{a.label}</div>
+                      <div style={{ fontSize: '0.71rem', fontWeight: 500, color: 'var(--text-secondary)', marginTop: 2 }}>{a.desc}</div>
                     </div>
                   </button>
                 ))}
@@ -763,34 +898,17 @@ export default function Dashboard() {
   )
 }
 
-const panelStyle = {
-  background: 'var(--bg-surface)',
-  border: '1px solid var(--border)',
-  borderRadius: 14,
-  overflow: 'hidden',
-  boxShadow: '0 2px 10px rgba(15,23,42,0.04)',
-}
-
-const panelHeaderStyle = {
-  padding: '12px 16px',
-  borderBottom: '1px solid var(--border)',
-  background: 'var(--bg-elevated)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-}
-
-function StatBar({ icon, label, value, color }) {
+function StatBar({ icon, label, value, color, textColor }) {
   const pct = Math.max(0, Math.min(100, Number(value) || 0))
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-        <span style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-primary)' }}>
           {icon} {label}
         </span>
-        <span style={{ fontSize: '0.76rem', fontWeight: 800, color }}>{pct}%</span>
+        <span className="tabular-nums" style={{ fontSize: '0.8rem', fontWeight: 900, color: textColor }}>{pct}%</span>
       </div>
-      <div style={{ height: 7, borderRadius: 99, background: 'var(--bg-elevated)', border: '1px solid var(--border)', overflow: 'hidden' }}>
+      <div style={{ height: 8, borderRadius: 99, background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', overflow: 'hidden' }}>
         <div style={{ height: '100%', width: `${pct}%`, background: color, borderRadius: 99, transition: 'width 0.35s ease' }} />
       </div>
     </div>
