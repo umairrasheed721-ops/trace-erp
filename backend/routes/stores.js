@@ -794,6 +794,387 @@ router.get('/:id/stats', (req, res) => {
   });
 });
 
+// GET /api/stores/:id/ops-dashboard?range=30d|7d|today|all — Pure Operations & Performance Command Cockpit (zero PNL)
+router.get('/:id/ops-dashboard', (req, res) => {
+  const storeId = Number(req.params.id) || 1;
+  const range = String(req.query.range || '30d').toLowerCase();
+
+  let perfDateSql = '';
+  if (range === 'today') {
+    perfDateSql = "AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= date('now', '+5 hours')";
+  } else if (range === '7d') {
+    perfDateSql = "AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= date('now', '+5 hours', '-7 days')";
+  } else if (range === '30d') {
+    perfDateSql = "AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= date('now', '+5 hours', '-30 days')";
+  }
+
+  try {
+    // 1. Live Operational Risk & Bottleneck Alerts (ALWAYS real-time backlog — 100% parity with orderFilterBuilder.js)
+    const alerts = db.prepare(`
+      SELECT
+        -- Missing Parcel / Tracking & Fulfillment Gaps
+        SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
+                  AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
+            THEN 1 ELSE 0 END) AS unbooked_no_tracking,
+        SUM(CASE WHEN o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
+                  AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled'
+                  AND LOWER(COALESCE(o.fulfillment_status, 'unfulfilled')) IN ('', 'unfulfilled', 'partial')
+            THEN 1 ELSE 0 END) AS unfulfilled_tracked,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned'
+            THEN 1 ELSE 0 END) AS returns_pending_restock,
+
+        -- Stuck Parcel (>48h in transit) & Shipper Advice Required
+        SUM(CASE WHEN o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
+                  AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','return received','paid','pending','cancelled','returned','void','voided')
+                  AND datetime(COALESCE(o.status_date, o.order_date)) < datetime('now', '-48 hours')
+                  AND o.tracking_number NOT IN (SELECT tracking_number FROM blacklist WHERE store_id = o.store_id)
+            THEN 1 ELSE 0 END) AS stuck_parcels,
+        SUM(CASE WHEN o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
+                  AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','return received','cancelled','returned','void','voided')
+                  AND (
+                    LOWER(COALESCE(o.courier_status, '')) LIKE '%attempt%'
+                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%undeliver%'
+                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%refus%'
+                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%advice%'
+                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%review%'
+                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%incomplete%'
+                  )
+            THEN 1 ELSE 0 END) AS shipper_advice_needed,
+
+        -- Replacement Orders (Open + Overdue >= 7 days)
+        SUM(CASE WHEN LOWER(COALESCE(o.tags, '')) LIKE '%replacement%'
+                  AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement-cleared%'
+                  AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement_cleared%'
+                  AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled'
+            THEN 1 ELSE 0 END) AS open_replacements,
+        SUM(CASE WHEN LOWER(COALESCE(o.tags, '')) LIKE '%replacement%'
+                  AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement-cleared%'
+                  AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement_cleared%'
+                  AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled'
+                  AND (julianday('now') - julianday(substr(COALESCE(NULLIF(o.order_date,''), o.created_timestamp), 1, 10))) >= 7
+            THEN 1 ELSE 0 END) AS overdue_replacements,
+
+        -- Payment Delays (Delivered COD Unpaid > 0.9 PKR tolerance + Overdue > 10 days + Advance Verify + Missing Courier Fee)
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%'
+                  AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9
+                  AND (o.payment_status IS NULL OR o.payment_status NOT IN ('Payment Posted', 'Refunded', 'Returned'))
+            THEN 1 ELSE 0 END) AS unpaid_delivered_count,
+        ROUND(SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%'
+                  AND (COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9
+                  AND (o.payment_status IS NULL OR o.payment_status NOT IN ('Payment Posted', 'Refunded', 'Returned'))
+            THEN (COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) ELSE 0 END), 0) AS unpaid_delivered_amount,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%'
+                  AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9
+                  AND (o.payment_status IS NULL OR o.payment_status NOT IN ('Payment Posted', 'Refunded', 'Returned'))
+                  AND (julianday('now') - julianday(datetime(COALESCE(o.status_date, o.order_date)))) > 10
+            THEN 1 ELSE 0 END) AS overdue_payout_10d,
+        SUM(CASE WHEN o.booked_cod_amount IS NOT NULL
+                  AND ABS(COALESCE(o.price, 0) - COALESCE(o.booked_cod_amount, 0)) > 0.9
+                  AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9
+                  AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('cancelled', 'returned', 'return received')
+            THEN 1 ELSE 0 END) AS advance_verify_pending,
+        SUM(CASE WHEN (o.courier_fee IS NULL OR o.courier_fee < 1)
+                  AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('pending', 'cancelled')
+                  AND o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
+            THEN 1 ELSE 0 END) AS missing_courier_charges,
+
+        -- Order Cost & Dispatch Readiness
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('cancelled', 'returned', 'return received', 'rto')
+                  AND (o.cost IS NULL OR o.cost <= 0) AND COALESCE(o.items_count, 0) > 0
+            THEN 1 ELSE 0 END) AS zero_cost_orders,
+        SUM(CASE WHEN (LOWER(COALESCE(o.delivery_status, '')) = 'confirmed'
+                  OR (LOWER(COALESCE(o.tags, '')) LIKE '%ready to book%' AND LOWER(COALESCE(o.delivery_status, 'pending')) IN ('pending', '')))
+                  AND (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
+            THEN 1 ELSE 0 END) AS ready_to_book,
+
+        -- Pending Backlog Aging Buckets (Unbooked active orders)
+        SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
+                  AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
+                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) <= 0
+            THEN 1 ELSE 0 END) AS age_d0,
+        SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
+                  AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
+                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) = 1
+            THEN 1 ELSE 0 END) AS age_d1,
+        SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
+                  AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
+                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) = 2
+            THEN 1 ELSE 0 END) AS age_d2,
+        SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
+                  AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
+                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) BETWEEN 3 AND 4
+            THEN 1 ELSE 0 END) AS age_d3_4,
+        SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
+                  AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
+                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) >= 5
+            THEN 1 ELSE 0 END) AS age_d5_plus
+      FROM orders o
+      WHERE o.store_id = ?
+    `).get(storeId) || {};
+
+    // Watchdog fake-attempt fraud count
+    let watchdogFraud = 0;
+    try {
+      watchdogFraud = db.prepare(`
+        SELECT COUNT(DISTINCT o.id) AS cnt
+        FROM orders o
+        JOIN watchdog_results w ON w.tracking_number = o.tracking_number AND w.store_id = o.store_id
+        WHERE o.store_id = ? AND w.verdict LIKE '%FAKE%'
+          AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered', 'returned', 'return received', 'cancelled')
+      `).get(storeId)?.cnt || 0;
+    } catch (_) {}
+
+    // 2. Range-Filtered Operations & Fulfillment Performance Funnel
+    const perf = db.prepare(`
+      SELECT
+        COUNT(*) AS total_orders,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, 'pending')) IN ('pending', 'confirmed', '')
+                  AND (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
+            THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'booked' THEN 1 ELSE 0 END) AS booked,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('in transit','shipped','out for delivery','attempted','shipper advice','return initiated','return in transit','undelivered','dispatched','refused')
+            THEN 1 ELSE 0 END) AS in_transit,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'delivered' THEN 1 ELSE 0 END) AS delivered,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('returned', 'return received') THEN 1 ELSE 0 END) AS returned,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('cancelled', 'void', 'voided') THEN 1 ELSE 0 END) AS cancelled
+      FROM orders o
+      WHERE o.store_id = ? ${perfDateSql}
+    `).get(storeId) || {};
+
+    const deliveredN = Number(perf.delivered) || 0;
+    const returnedN = Number(perf.returned) || 0;
+    const concludedN = deliveredN + returnedN;
+    const totalN = Number(perf.total_orders) || 0;
+    const dispatchedN = totalN - (Number(perf.pending) || 0) - (Number(perf.cancelled) || 0);
+
+    // 3. Courier Performance Breakdown (Range-filtered)
+    const couriers = db.prepare(`
+      SELECT
+        COALESCE(NULLIF(TRIM(o.courier), ''), 'Unassigned') AS courier,
+        COUNT(*) AS total,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'delivered' THEN 1 ELSE 0 END) AS delivered,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('returned', 'return received') THEN 1 ELSE 0 END) AS returned,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','returned','return received','cancelled','void','voided','pending') THEN 1 ELSE 0 END) AS in_transit,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','return received','paid','pending','cancelled','returned','void','voided')
+                  AND datetime(COALESCE(o.status_date, o.order_date)) < datetime('now', '-48 hours')
+            THEN 1 ELSE 0 END) AS stuck,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%'
+                  AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9
+                  AND (o.payment_status IS NULL OR o.payment_status NOT IN ('Payment Posted', 'Refunded', 'Returned'))
+            THEN 1 ELSE 0 END) AS unpaid_delivered
+      FROM orders o
+      WHERE o.store_id = ?
+        AND o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
+        AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('cancelled', 'void', 'voided')
+        ${perfDateSql}
+      GROUP BY COALESCE(NULLIF(TRIM(o.courier), ''), 'Unassigned')
+      ORDER BY total DESC
+      LIMIT 10
+    `).all(storeId).map(c => {
+      const done = (Number(c.delivered) || 0) + (Number(c.returned) || 0);
+      return {
+        courier: c.courier,
+        total: Number(c.total) || 0,
+        delivered: Number(c.delivered) || 0,
+        returned: Number(c.returned) || 0,
+        in_transit: Number(c.in_transit) || 0,
+        stuck: Number(c.stuck) || 0,
+        unpaid_delivered: Number(c.unpaid_delivered) || 0,
+        delivery_rate: done > 0 ? Number(((c.delivered / done) * 100).toFixed(1)) : 0,
+        rto_rate: done > 0 ? Number(((c.returned / done) * 100).toFixed(1)) : 0,
+      };
+    });
+
+    // 4. Catalog, Inventory, SKU Missing, Continue Selling & PO Missing Health
+    let catalog = {
+      sku_missing: 0,
+      zero_cost_catalog: 0,
+      continue_selling_zero: 0,
+      continue_selling_total: 0,
+      negative_stock: 0,
+      price_drift: 0,
+      po_missing_skus: 0,
+      open_pos: 0,
+      draft_pos: 0,
+      samples: { sku_missing: [], continue_selling: [], po_missing: [] },
+    };
+
+    try {
+      const catRow = db.prepare(`
+        SELECT
+          SUM(CASE WHEN (sku IS NULL OR TRIM(sku) = '') THEN 1 ELSE 0 END) AS sku_missing,
+          SUM(CASE WHEN COALESCE(unit_cost, 0) <= 0 THEN 1 ELSE 0 END) AS zero_cost_catalog,
+          SUM(CASE WHEN LOWER(COALESCE(inventory_policy, '')) = 'continue' AND COALESCE(inventory_qty, 0) <= 0 THEN 1 ELSE 0 END) AS continue_selling_zero,
+          SUM(CASE WHEN LOWER(COALESCE(inventory_policy, '')) = 'continue' THEN 1 ELSE 0 END) AS continue_selling_total,
+          SUM(CASE WHEN COALESCE(inventory_qty, 0) < 0 THEN 1 ELSE 0 END) AS negative_stock,
+          SUM(CASE WHEN shopify_cost IS NOT NULL AND shopify_cost > 0 AND ABS(COALESCE(shopify_cost, 0) - COALESCE(unit_cost, 0)) > 0.5 THEN 1 ELSE 0 END) AS price_drift,
+          SUM(CASE WHEN COALESCE(inventory_qty, 0) > 0
+                    AND NOT EXISTS (
+                      SELECT 1 FROM purchase_order_items poi
+                      WHERE poi.store_id = product_master_costs.store_id
+                        AND (poi.product_cost_id = product_master_costs.id
+                             OR (poi.sku IS NOT NULL AND poi.sku != '' AND poi.sku = product_master_costs.sku))
+                    )
+              THEN 1 ELSE 0 END) AS po_missing_skus
+        FROM product_master_costs
+        WHERE store_id = ? AND (status IS NULL OR LOWER(status) = 'active')
+      `).get(storeId) || {};
+
+      const poRow = db.prepare(`
+        SELECT
+          SUM(CASE WHEN LOWER(COALESCE(status, '')) IN ('draft', 'ordered', 'partial') THEN 1 ELSE 0 END) AS open_pos,
+          SUM(CASE WHEN LOWER(COALESCE(status, '')) = 'draft' THEN 1 ELSE 0 END) AS draft_pos
+        FROM purchase_orders
+        WHERE store_id = ?
+      `).get(storeId) || {};
+
+      const sampleSkuMissing = db.prepare(`
+        SELECT id, parent_title, variant_title, inventory_qty
+        FROM product_master_costs
+        WHERE store_id = ? AND (status IS NULL OR LOWER(status) = 'active')
+          AND (sku IS NULL OR TRIM(sku) = '')
+        ORDER BY COALESCE(inventory_qty, 0) DESC
+        LIMIT 5
+      `).all(storeId);
+
+      const sampleContinue = db.prepare(`
+        SELECT id, parent_title, variant_title, sku, inventory_qty
+        FROM product_master_costs
+        WHERE store_id = ? AND (status IS NULL OR LOWER(status) = 'active')
+          AND LOWER(COALESCE(inventory_policy, '')) = 'continue'
+          AND COALESCE(inventory_qty, 0) <= 0
+        ORDER BY COALESCE(inventory_qty, 0) ASC
+        LIMIT 5
+      `).all(storeId);
+
+      const samplePoMissing = db.prepare(`
+        SELECT id, parent_title, variant_title, sku, inventory_qty
+        FROM product_master_costs
+        WHERE store_id = ? AND (status IS NULL OR LOWER(status) = 'active')
+          AND COALESCE(inventory_qty, 0) > 0
+          AND NOT EXISTS (
+            SELECT 1 FROM purchase_order_items poi
+            WHERE poi.store_id = product_master_costs.store_id
+              AND (poi.product_cost_id = product_master_costs.id
+                   OR (poi.sku IS NOT NULL AND poi.sku != '' AND poi.sku = product_master_costs.sku))
+          )
+        ORDER BY COALESCE(inventory_qty, 0) DESC
+        LIMIT 5
+      `).all(storeId);
+
+      catalog = {
+        sku_missing: Number(catRow.sku_missing) || 0,
+        zero_cost_catalog: Number(catRow.zero_cost_catalog) || 0,
+        continue_selling_zero: Number(catRow.continue_selling_zero) || 0,
+        continue_selling_total: Number(catRow.continue_selling_total) || 0,
+        negative_stock: Number(catRow.negative_stock) || 0,
+        price_drift: Number(catRow.price_drift) || 0,
+        po_missing_skus: Number(catRow.po_missing_skus) || 0,
+        open_pos: Number(poRow.open_pos) || 0,
+        draft_pos: Number(poRow.draft_pos) || 0,
+        samples: {
+          sku_missing: sampleSkuMissing,
+          continue_selling: sampleContinue,
+          po_missing: samplePoMissing,
+        },
+      };
+    } catch (_) {}
+
+    // 5. CS Calling Performance Today (PKT) from cs_call_logs
+    let csToday = { total_calls: 0, confirmed: 0, no_answer: 0, callback: 0, cancelled: 0, confirm_rate: 0, agents: [] };
+    try {
+      const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const csRow = db.prepare(`
+        SELECT
+          COUNT(*) AS total_calls,
+          SUM(CASE WHEN outcome = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
+          SUM(CASE WHEN outcome = 'no_answer' THEN 1 ELSE 0 END) AS no_answer,
+          SUM(CASE WHEN outcome = 'callback' THEN 1 ELSE 0 END) AS callback,
+          SUM(CASE WHEN outcome = 'cancelled' THEN 1 ELSE 0 END) AS cancelled
+        FROM cs_call_logs
+        WHERE store_id = ? AND substr(created_at, 1, 10) = ?
+      `).get(storeId, todayPkt) || {};
+
+      const agents = db.prepare(`
+        SELECT
+          agent_name,
+          COUNT(*) AS total,
+          SUM(CASE WHEN outcome = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
+          SUM(CASE WHEN outcome = 'cancelled' THEN 1 ELSE 0 END) AS cancelled
+        FROM cs_call_logs
+        WHERE store_id = ? AND substr(created_at, 1, 10) = ?
+        GROUP BY agent_name
+        ORDER BY total DESC
+        LIMIT 6
+      `).all(storeId, todayPkt);
+
+      const tot = Number(csRow.total_calls) || 0;
+      const conf = Number(csRow.confirmed) || 0;
+      csToday = {
+        total_calls: tot,
+        confirmed: conf,
+        no_answer: Number(csRow.no_answer) || 0,
+        callback: Number(csRow.callback) || 0,
+        cancelled: Number(csRow.cancelled) || 0,
+        confirm_rate: tot > 0 ? Math.round((conf / tot) * 100) : 0,
+        agents,
+      };
+    } catch (_) {}
+
+    // Store health meta (is_frozen + last_synced_at)
+    const storeMeta = db.prepare('SELECT id, store_name, shop_domain, last_synced_at, last_cost_sync_at, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE id = ?').get(storeId) || {};
+
+    res.json({
+      success: true,
+      range,
+      store: storeMeta,
+      alerts: {
+        unbooked_no_tracking: Number(alerts.unbooked_no_tracking) || 0,
+        unfulfilled_tracked: Number(alerts.unfulfilled_tracked) || 0,
+        returns_pending_restock: Number(alerts.returns_pending_restock) || 0,
+        stuck_parcels: Number(alerts.stuck_parcels) || 0,
+        shipper_advice_needed: Number(alerts.shipper_advice_needed) || 0,
+        watchdog_fraud: Number(watchdogFraud) || 0,
+        open_replacements: Number(alerts.open_replacements) || 0,
+        overdue_replacements: Number(alerts.overdue_replacements) || 0,
+        unpaid_delivered_count: Number(alerts.unpaid_delivered_count) || 0,
+        unpaid_delivered_amount: Number(alerts.unpaid_delivered_amount) || 0,
+        overdue_payout_10d: Number(alerts.overdue_payout_10d) || 0,
+        advance_verify_pending: Number(alerts.advance_verify_pending) || 0,
+        missing_courier_charges: Number(alerts.missing_courier_charges) || 0,
+        zero_cost_orders: Number(alerts.zero_cost_orders) || 0,
+        ready_to_book: Number(alerts.ready_to_book) || 0,
+      },
+      aging: [
+        { label: 'Today (D0)', count: Number(alerts.age_d0) || 0, tone: 'ok' },
+        { label: 'Day 1', count: Number(alerts.age_d1) || 0, tone: 'ok' },
+        { label: 'Day 2', count: Number(alerts.age_d2) || 0, tone: 'warn' },
+        { label: 'Day 3–4', count: Number(alerts.age_d3_4) || 0, tone: 'warn' },
+        { label: 'Day 5+ Overdue', count: Number(alerts.age_d5_plus) || 0, tone: 'danger' },
+      ],
+      performance: {
+        total_orders: totalN,
+        pending: Number(perf.pending) || 0,
+        booked: Number(perf.booked) || 0,
+        in_transit: Number(perf.in_transit) || 0,
+        delivered: deliveredN,
+        returned: returnedN,
+        cancelled: Number(perf.cancelled) || 0,
+        dispatched: Math.max(0, dispatchedN),
+        delivery_rate: concludedN > 0 ? Number(((deliveredN / concludedN) * 100).toFixed(1)) : 0,
+        rto_rate: concludedN > 0 ? Number(((returnedN / concludedN) * 100).toFixed(1)) : 0,
+        cancel_rate: totalN > 0 ? Number((((Number(perf.cancelled) || 0) / totalN) * 100).toFixed(1)) : 0,
+      },
+      couriers,
+      catalog,
+      csToday,
+    });
+  } catch (err) {
+    console.error('[OpsDashboard] Error:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // ─── SAVED VIEWS ───
 const FROZEN_STORE_DOMAINS = ['1i7tnb-bb.myshopify.com'];
 
