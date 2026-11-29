@@ -5,6 +5,162 @@ const fetch = typeof globalThis.fetch === 'function' ? globalThis.fetch : requir
 const { broadcast } = require('../../sse');
 const { getOrderFilters } = require('../../services/orderFilterBuilder');
 
+const ALLOWED_IMAGE_PROXY_HOSTS = ['cdn.shopify.com'];
+const IMAGE_PROXY_TIMEOUT_MS = 6500;
+const IMAGE_PROXY_MAX_BYTES = 5 * 1024 * 1024; // 5MB cap to protect Railway RAM
+
+function isAllowedImageHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return (
+    ALLOWED_IMAGE_PROXY_HOSTS.includes(host) ||
+    host.endsWith('.shopify.com') ||
+    host.endsWith('.myshopify.com')
+  );
+}
+
+// Helper: Fill missing item image_url from local product_master_costs & products tables (3-tier: variant_id -> sku -> title)
+function enrichItemsWithLocalImages(storeId, items) {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  const needsLookup = items.some(it => !(it.image_url || it.image || it.src || it.variant_image_url));
+  if (!needsLookup || !storeId) return items;
+
+  const sid = Number(storeId);
+  const byVariant = new Map();
+  const bySku = new Map();
+  const byFullTitle = new Map();
+  const byTitle = new Map();
+
+  const register = (img, variantId, sku, parentTitle, variantTitle) => {
+    if (!img) return;
+    if (variantId) {
+      const cleanV = String(variantId).includes('/') ? String(variantId).split('/').pop() : String(variantId);
+      if (cleanV && !byVariant.has(cleanV)) byVariant.set(cleanV, img);
+    }
+    if (sku) {
+      const s = String(sku).trim().toLowerCase();
+      if (s && !bySku.has(s)) bySku.set(s, img);
+    }
+    const p = String(parentTitle || '').trim().toLowerCase();
+    const v = String(variantTitle || '').trim().toLowerCase();
+    if (p && v && v !== 'default title') {
+      const full = `${p} ${v}`;
+      if (!byFullTitle.has(full)) byFullTitle.set(full, img);
+    }
+    if (p && !byTitle.has(p)) byTitle.set(p, img);
+  };
+
+  try {
+    const pmcRows = db.prepare(`
+      SELECT shopify_variant_id, sku, parent_title, variant_title, variant_image_url
+      FROM product_master_costs
+      WHERE store_id = ? AND variant_image_url IS NOT NULL AND variant_image_url != ''
+    `).all(sid);
+    for (const r of pmcRows) {
+      register(r.variant_image_url, r.shopify_variant_id, r.sku, r.parent_title, r.variant_title);
+    }
+  } catch (_) {}
+
+  try {
+    const prodRows = db.prepare(`
+      SELECT shopify_variant_id, sku, title, image_url
+      FROM products
+      WHERE store_id = ? AND image_url IS NOT NULL AND image_url != ''
+    `).all(sid);
+    for (const r of prodRows) {
+      const baseTitle = String(r.title || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+      register(r.image_url, r.shopify_variant_id, r.sku, baseTitle || r.title, '');
+      register(r.image_url, r.shopify_variant_id, r.sku, r.title, '');
+    }
+  } catch (_) {}
+
+  return items.map(it => {
+    const existing = it.image_url || it.image || it.src || it.variant_image_url;
+    if (existing) return { ...it, image_url: existing };
+
+    const rawV = it.variant_id ? String(it.variant_id) : '';
+    const cleanV = rawV.includes('/') ? rawV.split('/').pop() : rawV;
+    const skuKey = String(it.sku || '').trim().toLowerCase();
+    const titleKey = String(it.title || it.name || '').trim().toLowerCase();
+    const variantKey = String(it.variant_title || '').trim().toLowerCase();
+    const fullKey = (titleKey && variantKey && variantKey !== 'default title') ? `${titleKey} ${variantKey}` : '';
+
+    const resolved =
+      (cleanV && byVariant.get(cleanV)) ||
+      (skuKey && bySku.get(skuKey)) ||
+      (fullKey && byFullTitle.get(fullKey)) ||
+      (titleKey && byTitle.get(titleKey)) ||
+      null;
+
+    return resolved ? { ...it, image_url: resolved } : it;
+  });
+}
+
+// GET /api/orders/image-proxy?url=... - Same-origin CORS-safe proxy strictly for Shopify CDN product images
+router.get('/image-proxy', async (req, res) => {
+  const rawUrl = String(req.query.url || '').trim();
+  if (!rawUrl) return res.status(400).json({ error: 'url query param required' });
+
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (_) {
+    return res.status(400).json({ error: 'Invalid image URL' });
+  }
+
+  if (parsed.protocol !== 'https:' || !isAllowedImageHost(parsed.hostname)) {
+    return res.status(403).json({ error: 'Host not allowed for image proxy' });
+  }
+
+  // Request resized ~600px version from Shopify CDN for fast & lightweight collage rendering
+  if (parsed.hostname.toLowerCase() === 'cdn.shopify.com' && !parsed.searchParams.has('width')) {
+    parsed.searchParams.set('width', '600');
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), IMAGE_PROXY_TIMEOUT_MS);
+    let upstream;
+    try {
+      upstream = await fetch(parsed.toString(), {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; TraceERP/1.0)',
+          'Accept': 'image/png,image/jpeg,image/webp,image/*;q=0.8'
+        }
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: `Upstream image HTTP ${upstream.status}` });
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+    if (!contentType.toLowerCase().startsWith('image/')) {
+      return res.status(415).json({ error: 'Upstream resource is not an image' });
+    }
+
+    const contentLen = parseInt(upstream.headers.get('content-length') || '0', 10);
+    if (contentLen > IMAGE_PROXY_MAX_BYTES) {
+      return res.status(413).json({ error: 'Image exceeds size limit' });
+    }
+
+    const arrayBuf = await upstream.arrayBuffer();
+    const buf = Buffer.from(arrayBuf);
+    if (buf.length > IMAGE_PROXY_MAX_BYTES) {
+      return res.status(413).json({ error: 'Image exceeds size limit' });
+    }
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(buf);
+  } catch (err) {
+    return res.status(502).json({ error: `Image proxy failed: ${err.message}` });
+  }
+});
+
 // GET /api/orders/tags - Fetch unique Shopify tags for active store
 router.get('/tags', (req, res) => {
   const { store_id } = req.query;
@@ -367,7 +523,7 @@ router.get('/:id/details', async (req, res) => {
     const variantIds = shopifyOrder.line_items.map(li => li.variant_id);
     const imageMap = await fetchVariantImagesGraphQL(order.shop_domain, order.access_token, variantIds);
 
-    const lineItems = shopifyOrder.line_items.map(item => {
+    let lineItems = shopifyOrder.line_items.map(item => {
       const qty = item.current_quantity !== undefined ? item.current_quantity : item.quantity;
       return {
         id: item.id,
@@ -381,6 +537,9 @@ router.get('/:id/details', async (req, res) => {
         image_url: imageMap[String(item.variant_id)] || null
       };
     }).filter(item => item.quantity > 0);
+
+    // Fallback: fill any remaining missing images from local product_master_costs / products catalog
+    lineItems = enrichItemsWithLocalImages(order.store_id, lineItems);
 
     // 💾 SMART PERSISTENCE: Save to local DB so next time is INSTANT
     db.prepare("UPDATE orders SET line_items = ? WHERE id = ?").run(JSON.stringify(lineItems), order.id);
@@ -425,7 +584,8 @@ router.get('/:id/details', async (req, res) => {
       price,
       ref_number,
       notes,
-      line_items: lineItems
+      line_items: lineItems,
+      line_items_parsed: lineItems
     };
 
     res.json(updatedOrder);
@@ -435,6 +595,16 @@ router.get('/:id/details', async (req, res) => {
     try {
       parsedItems = typeof order.line_items === 'string' ? JSON.parse(order.line_items) : (order.line_items || []);
     } catch(e) {}
+    if ((!parsedItems || parsedItems.length === 0) && order.product_titles) {
+      parsedItems = String(order.product_titles).split(',').map(raw => {
+        const clean = raw.trim();
+        const qtyMatch = clean.match(/\(x(\d+)\)$/i);
+        const qty = qtyMatch ? parseInt(qtyMatch[1], 10) : 1;
+        const title = clean.replace(/\s*\(x\d+\)$/i, '').trim();
+        return { title, quantity: qty };
+      }).filter(it => it.title);
+    }
+    parsedItems = enrichItemsWithLocalImages(order.store_id, parsedItems);
     const { access_token: _strippedFallbackToken, ...safeOrder } = order;
     res.json({
       ...safeOrder,

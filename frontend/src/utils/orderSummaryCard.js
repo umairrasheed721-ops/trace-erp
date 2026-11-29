@@ -2,41 +2,156 @@
  * 📸 orderSummaryCard.js
  * Generates a high-res, multi-product order summary canvas card
  * and writes it directly to the OS clipboard as a PNG image for instant pasting into WhatsApp.
- * 
- * Supports:
- * - 1 item: full-width hero card
- * - 2-4 items: 2-column grid
- * - 5+ items: 3-column grid
- * - Product images, titles, variant titles (size/color), quantities
- * - Order reference number, customer name, total COD amount
- * - Automatic CORS-safe image preloading with timeouts
- * - Direct writing to navigator.clipboard
+ *
+ * Bulletproof Image Loading (Zero 🛍️ Fallbacks on Valid Products):
+ * 1. Auto-resolves missing item images from `/api/orders/:id/details` if needed.
+ * 2. Shrinks Shopify CDN images via `?width=600&_cors=1` (prevents 3s timeouts & Chrome non-CORS cache poisoning).
+ * 3. Uses CORS fetch → Blob → ObjectURL with automatic same-origin `/api/orders/image-proxy` fallback.
  */
+
+const DIRECT_IMG_TIMEOUT_MS = 7000
+const PROXY_IMG_TIMEOUT_MS = 8500
+
+const getItemImageUrl = (it) => (it?.image_url || it?.image || it?.src || it?.img || it?.variant_image_url || '').trim()
+
+const normalizeShopifyImageUrl = (rawUrl) => {
+  if (!rawUrl) return ''
+  let url = String(rawUrl).trim()
+  if (url.startsWith('//')) url = 'https:' + url
+  if (url.startsWith('http://')) url = 'https://' + url.slice(7)
+  try {
+    const parsed = new URL(url)
+    if (parsed.hostname.toLowerCase() === 'cdn.shopify.com') {
+      if (!parsed.searchParams.has('width')) parsed.searchParams.set('width', '600')
+      // Cache-key isolation from non-CORS <img> tags (Shopify CDN sends `Vary: Accept`, not `Vary: Origin`)
+      parsed.searchParams.set('_cors', '1')
+    }
+    return parsed.toString()
+  } catch (_) {
+    return url
+  }
+}
+
+const blobToImage = (blob, objectUrlsToRevoke) => new Promise((resolve) => {
+  if (!blob || blob.size === 0) return resolve(null)
+  const objUrl = URL.createObjectURL(blob)
+  objectUrlsToRevoke.push(objUrl)
+  const img = new Image()
+  const timer = setTimeout(() => resolve(null), 4000)
+  img.onload = () => { clearTimeout(timer); resolve(img) }
+  img.onerror = () => { clearTimeout(timer); resolve(null) }
+  img.src = objUrl
+})
+
+const fetchImageBlob = async (url, { timeoutMs = DIRECT_IMG_TIMEOUT_MS, mode = 'cors', headers = {} } = {}) => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { mode, cache: 'no-store', headers, signal: controller.signal })
+    if (!res.ok) return null
+    const ct = (res.headers.get('content-type') || '').toLowerCase()
+    if (ct && !ct.startsWith('image/') && !ct.includes('octet-stream')) return null
+    return await res.blob()
+  } catch (_) {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function loadCanvasImageSafe(rawUrl, objectUrlsToRevoke = []) {
+  if (!rawUrl) return null
+
+  const cleanDirectUrl = normalizeShopifyImageUrl(rawUrl)
+  const token = localStorage.getItem('trace_token') || localStorage.getItem('token') || ''
+
+  // Tier 1: Direct CORS fetch (resized + cache-isolated to bypass Chrome's non-CORS disk cache)
+  if (cleanDirectUrl.startsWith('https://') || cleanDirectUrl.startsWith('/')) {
+    const blob = await fetchImageBlob(cleanDirectUrl, {
+      timeoutMs: DIRECT_IMG_TIMEOUT_MS,
+      mode: cleanDirectUrl.startsWith('/') ? 'same-origin' : 'cors',
+      headers: cleanDirectUrl.startsWith('/') && token ? { Authorization: `Bearer ${token}` } : {}
+    })
+    if (blob) {
+      const img = await blobToImage(blob, objectUrlsToRevoke)
+      if (img && img.naturalWidth > 0) return img
+    }
+  }
+
+  // Tier 2: Same-origin backend image proxy fallback (100% immune to third-party CORS/ISP issues)
+  if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://') || rawUrl.startsWith('//')) {
+    const absoluteUrl = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl.replace(/^http:\/\//i, 'https://')
+    const proxyUrl = `/api/orders/image-proxy?url=${encodeURIComponent(absoluteUrl)}`
+    const proxyBlob = await fetchImageBlob(proxyUrl, {
+      timeoutMs: PROXY_IMG_TIMEOUT_MS,
+      mode: 'same-origin',
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    })
+    if (proxyBlob) {
+      const img = await blobToImage(proxyBlob, objectUrlsToRevoke)
+      if (img && img.naturalWidth > 0) return img
+    }
+  }
+
+  return null
+}
+
+const parseItemsFromOrder = (order) => {
+  const fromParsed = Array.isArray(order?.line_items_parsed) ? order.line_items_parsed : []
+  let fromRaw = []
+  if (Array.isArray(order?.line_items)) {
+    fromRaw = order.line_items
+  } else if (typeof order?.line_items === 'string' && order.line_items.trim()) {
+    try { fromRaw = JSON.parse(order.line_items) } catch (_) {}
+  }
+
+  const rawHasImgs = fromRaw.some(it => Boolean(getItemImageUrl(it)))
+  const parsedHasImgs = fromParsed.some(it => Boolean(getItemImageUrl(it)))
+
+  if (rawHasImgs && !parsedHasImgs) return fromRaw
+  if (parsedHasImgs) return fromParsed
+  if (fromRaw.length > 0) return fromRaw
+  if (fromParsed.length > 0) return fromParsed
+
+  if (order?.product_titles) {
+    return String(order.product_titles).split(',').map(raw => {
+      const clean = raw.trim()
+      const qtyMatch = clean.match(/\(x(\d+)\)$/i)
+      const quantity = qtyMatch ? parseInt(qtyMatch[1], 10) : 1
+      const title = clean.replace(/\s*\(x\d+\)$/i, '').trim()
+      return { title, quantity }
+    }).filter(it => it.title)
+  }
+  return []
+}
 
 export async function copyOrderPhotoCard(order, options = {}) {
   const isBool = typeof options === 'boolean'
   const showToast = isBool ? options : (options.showToast ?? false)
   const addToast = (!isBool && options?.addToast) ? options.addToast : null
-  const storeName = (!isBool && options?.storeName) ? options.storeName : 'TRACE PK'
+  const storeName = (!isBool && options?.storeName) ? options.storeName : (order?.store_name || 'TRACE PK')
+  const objectUrlsToRevoke = []
 
   try {
     if (!order) return false
 
-    // Parse line items safely
-    let items = []
-    if (order.line_items_parsed && order.line_items_parsed.length > 0) {
-      items = order.line_items_parsed
-    } else if (order.line_items) {
-      items = typeof order.line_items === 'string' ? JSON.parse(order.line_items) : order.line_items
-    }
+    let items = parseItemsFromOrder(order)
 
-    if (!items || items.length === 0) {
-      // Fallback: if product_titles exists but line_items is empty, synthesize basic items
-      if (order.product_titles) {
-        items = order.product_titles.split(',').map(t => ({
-          title: t.trim(),
-          quantity: 1
-        })).filter(it => it.title)
+    // Universal safety net: if items are missing or lack images and we have an order ID, resolve fresh details from backend
+    const missingAnyImage = items.length === 0 || items.some(it => !getItemImageUrl(it))
+    if (missingAnyImage && order.id) {
+      try {
+        const token = localStorage.getItem('trace_token') || localStorage.getItem('token') || ''
+        const res = await fetch(`/api/orders/${order.id}/details`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
+        })
+        if (res.ok) {
+          const fresh = await res.json()
+          const freshItems = parseItemsFromOrder(fresh)
+          if (freshItems.length > 0) items = freshItems
+        }
+      } catch (err) {
+        console.warn('Auto-resolve order details failed in collage generator:', err)
       }
     }
 
@@ -45,26 +160,8 @@ export async function copyOrderPhotoCard(order, options = {}) {
       return false
     }
 
-    // Preload product images safely with timeout
-    const loadImg = (url) => new Promise((resolve) => {
-      if (!url) return resolve(null)
-      const img = new Image()
-      img.crossOrigin = 'anonymous'
-      let done = false
-      const timer = setTimeout(() => {
-        if (!done) { done = true; resolve(null) }
-      }, 3000)
-      img.onload = () => {
-        if (!done) { done = true; clearTimeout(timer); resolve(img) }
-      }
-      img.onerror = () => {
-        if (!done) { done = true; clearTimeout(timer); resolve(null) }
-      }
-      img.src = url
-    })
-
     const loadedImgs = await Promise.all(
-      items.map(it => loadImg(it.image_url || it.image || it.src || it.img))
+      items.map(it => loadCanvasImageSafe(getItemImageUrl(it), objectUrlsToRevoke))
     )
 
     // Canvas Dimensions & Layout Setup
@@ -195,8 +292,9 @@ export async function copyOrderPhotoCard(order, options = {}) {
       const titleStr = rawTitle.length > 34 ? rawTitle.slice(0, 32) + '...' : rawTitle
       ctx.fillText(titleStr, cx + cardW / 2, cy + imgH + 20)
 
-      // Variant Title (Color / Size)
-      const variantStr = it.variant_title || it.variant || ''
+      // Variant Title (Color / Size — hide Shopify's boilerplate "Default Title")
+      const rawVariant = it.variant_title || it.variant || ''
+      const variantStr = rawVariant.toLowerCase() === 'default title' ? '' : rawVariant
       if (variantStr) {
         ctx.fillStyle = '#6366f1'
         ctx.font = '700 12px system-ui, -apple-system, sans-serif'
@@ -234,5 +332,7 @@ export async function copyOrderPhotoCard(order, options = {}) {
       addToast('⚠️ Could not copy image card to clipboard', 'warning')
     }
     return false
+  } finally {
+    objectUrlsToRevoke.forEach(u => { try { URL.revokeObjectURL(u) } catch (_) {} })
   }
 }

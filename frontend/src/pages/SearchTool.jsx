@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 import { useRoutePersistence } from '../context/RoutePersistenceContext'
 import { getDateRange, getStatusColor, formatYMD } from '../utils/orderUtils'
-import { copyOrderPhotoCard } from '../utils/orderSummaryCard'
+import { copyOrderPhotoCard, loadCanvasImageSafe } from '../utils/orderSummaryCard'
 import CommandTable from '../components/CommandCenter/CommandTable'
 import BulkActions from '../components/BulkActions'
 import EditOrderModal from '../components/EditOrderModal'
@@ -819,41 +819,30 @@ export default function SearchTool() {
     setShowWAQueue(true);
   }
 
-  // Helper to copy product image to system Clipboard as PNG blob
+  // Helper to copy product image to system Clipboard as PNG blob (CORS-safe + proxy fallback)
   const copyImageToClipboard = async (imageUrl) => {
     if (!imageUrl) return false;
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth;
-          canvas.height = img.naturalHeight;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0);
-          canvas.toBlob(async (blob) => {
-            if (blob) {
-              try {
-                await navigator.clipboard.write([
-                  new ClipboardItem({ 'image/png': blob })
-                ]);
-                resolve(true);
-                return;
-              } catch (err) {
-                console.warn('Clipboard write failed:', err);
-              }
-            }
-            resolve(false);
-          }, 'image/png');
-        } catch (err) {
-          console.warn('Canvas processing error:', err);
-          resolve(false);
-        }
-      };
-      img.onerror = () => resolve(false);
-      img.src = imageUrl;
-    });
+    const objectUrls = [];
+    try {
+      const img = await loadCanvasImageSafe(imageUrl, objectUrls);
+      if (!img || !img.naturalWidth) return false;
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (blob && navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      console.warn('Clipboard image copy failed:', err);
+      return false;
+    } finally {
+      objectUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (_) {} });
+    }
   };
 
   const sendNextWA = async () => {
@@ -932,9 +921,9 @@ export default function SearchTool() {
         parsedItems = Array.isArray(o.line_items) ? o.line_items : JSON.parse(o.line_items || '[]');
       } catch (e) {}
 
-      const hasImages = parsedItems.some(it => it.image_url || it.image || it.src);
+      const hasImages = parsedItems.length > 0 && parsedItems.every(it => it.image_url || it.image || it.src || it.variant_image_url);
 
-      // Fallback: If no images or items are cached locally, resolve them from the backend via Shopify GraphQL
+      // Fallback: If no images or items are cached locally, resolve them from the backend via Shopify GraphQL + DB catalog
       if (!parsedItems || parsedItems.length === 0 || !hasImages) {
         try {
           const res = await fetch(`/api/orders/${o.id}/details`, {
@@ -944,10 +933,11 @@ export default function SearchTool() {
           });
           if (res.ok) {
             const freshOrder = await res.json();
-            o = { ...o, ...freshOrder };
-            if (o.line_items) {
-              parsedItems = Array.isArray(o.line_items) ? o.line_items : JSON.parse(o.line_items || '[]');
-            }
+            const freshItems = Array.isArray(freshOrder.line_items)
+              ? freshOrder.line_items
+              : (typeof freshOrder.line_items === 'string' ? JSON.parse(freshOrder.line_items || '[]') : []);
+            o = { ...o, ...freshOrder, line_items: freshItems, line_items_parsed: freshItems };
+            parsedItems = freshItems;
           }
         } catch (err) {
           console.warn('Failed to resolve fresh order details:', err);
