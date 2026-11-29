@@ -296,6 +296,11 @@ const COLUMN_INFO = {
     description: "Delivered orders unpaid for more than 10 days since status update date.",
     formula: "COUNT(id) WHERE status = 'Delivered' AND unpaid AND days_since_status > 10",
     example: "Couriers typically pay within 7–10 days of delivery. Any delivered order still unpaid after 10 days is overdue. Contact courier account manager with this list."
+  },
+  surplusPayout: {
+    description: "Excess payout cash received above order COD price (overpaid delivered orders > 0.9 PKR OR cash received on non-delivered/returned orders).",
+    formula: "SUM(paid_amount - (price if Delivered else 0)) WHERE surplus > 0.9",
+    example: "If an order price was Rs 2,000 but courier deposited Rs 2,500 (or paid on a cancelled/returned order) → Surplus Payout = Rs 500. Click to audit in Command Center."
   }
 };
 
@@ -332,14 +337,37 @@ export default function PnLMetricsPanel({
   compareMode = 'yesterday',
   compareBaseline = ''
 }) {
+  const [draftInputs, setDraftInputs] = useState({});
+
   const renderEditable = (row, field) => {
+    const cellKey = `${row.date}:${field}`;
+    const allowNegative = field === 'diffCorrection';
     const rawVal = row[field];
-    const displayVal = (rawVal === 0 || rawVal === null || rawVal === undefined) ? '' : Math.round(rawVal * 100) / 100;
+    const fallbackVal = (rawVal === 0 || rawVal === null || rawVal === undefined) ? '' : String(Math.round(rawVal * 100) / 100);
+    const displayVal = draftInputs[cellKey] !== undefined ? draftInputs[cellKey] : fallbackVal;
     return (
       <input
-        type="text" inputMode="numeric"
+        type="text" inputMode={allowNegative ? 'text' : 'decimal'}
         value={displayVal}
-        onChange={(e) => handleMetricChange(row.date, field, e.target.value.replace(/[^0-9.]/g, ''))}
+        onChange={(e) => {
+          const cleaned = allowNegative
+            ? e.target.value.replace(/[^0-9.-]/g, '').replace(/(?!^)-/g, '')
+            : e.target.value.replace(/[^0-9.]/g, '');
+          setDraftInputs(prev => ({ ...prev, [cellKey]: cleaned }));
+          if (cleaned === '' || cleaned === '-' || cleaned === '.' || cleaned === '-.') {
+            handleMetricChange(row.date, field, '0');
+          } else {
+            handleMetricChange(row.date, field, cleaned);
+          }
+        }}
+        onBlur={() => {
+          setDraftInputs(prev => {
+            if (prev[cellKey] === undefined) return prev;
+            const next = { ...prev };
+            delete next[cellKey];
+            return next;
+          });
+        }}
         onPaste={(e) => handlePaste(e, row.date, field)}
         placeholder="0" className="editable-input"
       />
@@ -353,7 +381,14 @@ export default function PnLMetricsPanel({
     const { diff, prevVal, curVal } = row.deltas24h[colId];
     if (!diff || Math.abs(diff) < 0.01) return null;
 
-    const isCostOrNegativeMetric = ['cancelations', 'actualExp', 'hybridCourier', 'actualCourier', 'cgs', 'marketingSpend', 'tiktokMarketing', 'costGaps', 'unpaidAmount', 'overduePayoutCount', 'overdueReplacementOrders', 'zeroExpenseCount'].includes(colId);
+    // Rule 26: All expense, cost, cancel, unpaid, return & loss metrics show RED on increase and GREEN on decrease
+    const isCostOrNegativeMetric = [
+      'cancelations', 'canPercent', 'actualExp', 'estCourier', 'hybridCourier', 'actualCourier', 'courierDiff',
+      'cgs', 'cgsPercent', 'marketingSpend', 'tiktokMarketing', 'marPercent', 'cpaAvg', 'netCpaAvg',
+      'costGaps', 'unpaidAmount', 'deliveredPaymentPending', 'overduePayoutCount', 'overdueReplacementOrders',
+      'zeroExpenseCount', 'missingParcel', 'restock', 'withoutTrackingId',
+      'whatsappRetPercent', 'whatsappCgs', 'whatsappAvgCgs', 'whatsappCourier', 'whatsappAvgCourier'
+    ].includes(colId);
 
     const isGood = isCostOrNegativeMetric ? diff < 0 : diff > 0;
     const color = isGood ? '#22c55e' : '#ef4444';
@@ -361,9 +396,11 @@ export default function PnLMetricsPanel({
     const icon = isGood ? (diff > 0 ? '⚡' : '▼') : (diff > 0 ? '▲' : '🔻');
 
     let formattedDiff = '';
-    if (colId.toLowerCase().includes('percent') || colId === 'delPercent' || colId === 'canPercent') {
+    if (PERCENT_IDS.has(colId)) {
       formattedDiff = `${diff > 0 ? '+' : ''}${diff.toFixed(1)}%`;
-    } else if (['pnl', 'actualPnl', 'deliveredSale', 'cgs', 'marketingSpend', 'hybridCourier', 'actualCourier', 'actualExp', 'cashInTransit', 'unpaidAmount'].includes(colId)) {
+    } else if (NUMBER_IDS.has(colId)) {
+      formattedDiff = `${diff > 0 ? '+' : ''}${diff.toFixed(2)}`;
+    } else if (CURRENCY_IDS.has(colId)) {
       const absVal = Math.abs(diff);
       const sign = diff > 0 ? '+' : '-';
       if (absVal >= 1000) {

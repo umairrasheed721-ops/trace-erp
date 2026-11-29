@@ -36,8 +36,9 @@ router.get('/daily', (req, res) => {
         COUNT(id) as landed_orders,
         SUM(price) as total_sale,
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN price ELSE 0 END) as delivered_sale,
-        SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN (cost - packaging_cost) ELSE 0 END) as pure_cgs,
-        SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) NOT IN ('pending', 'cancelled', 'booked') THEN packaging_cost ELSE 0 END) as total_packaging,
+        -- 📊 PURE_CGS: Delivered product cost excluding packaging (COALESCE + MAX(0) prevents NULL/negative drops). Source: cost, packaging_cost, delivery_status
+        SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN MAX(0, COALESCE(cost, 0) - COALESCE(packaging_cost, 0)) ELSE 0 END) as pure_cgs,
+        SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) NOT IN ('pending', 'cancelled', 'booked') THEN COALESCE(packaging_cost, 0) ELSE 0 END) as total_packaging,
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN courier_fee ELSE 0 END) as delivered_courier_fee,
         SUM(courier_fee) as total_courier_fee,
         SUM(paid_amount) as payment_paid,
@@ -51,19 +52,19 @@ router.get('/daily', (req, res) => {
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'returned' THEN 1 ELSE 0 END) as missing_parcel,
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) IN ('in transit', 'return in transit', 'return initiated', 'shipper advice', 'attempted', 'out for delivery', 'dispatched', 'shipped', 'refused', 'delivery under review', 'failed', 'rto', 'undelivered', 'reattempt requested') THEN 1 ELSE 0 END) as intransit,
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) IN ('in transit', 'return in transit', 'return initiated', 'shipper advice', 'attempted', 'out for delivery', 'dispatched', 'shipped', 'refused', 'delivery under review', 'failed', 'rto', 'undelivered', 'reattempt requested') THEN price ELSE 0 END) as cash_in_transit,
-        SUM(CASE WHEN (tracking_number IS NULL OR tracking_number = '') AND LOWER(COALESCE(delivery_status, '')) != 'cancelled' THEN 1 ELSE 0 END) as without_tracking_id,
+        SUM(CASE WHEN (tracking_number IS NULL OR TRIM(tracking_number) IN ('', '—')) AND LOWER(COALESCE(delivery_status, '')) != 'cancelled' THEN 1 ELSE 0 END) as without_tracking_id,
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) LIKE '%delivered%' AND ABS(COALESCE(price, 0) - COALESCE(paid_amount, 0)) > ${PAYMENT_DIFF_THRESHOLD} AND (payment_status IS NULL OR (payment_status != 'Payment Posted' AND payment_status != 'Refunded' AND payment_status != 'Returned')) THEN 1 ELSE 0 END) as delivered_payment_pending,
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) NOT IN ('cancelled', 'returned', 'return received', 'rto') AND (cost IS NULL OR cost = 0) AND items_count > 0 THEN 1 ELSE 0 END) as cost_gaps,
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) LIKE '%delivered%' AND ABS(COALESCE(price, 0) - COALESCE(paid_amount, 0)) > ${PAYMENT_DIFF_THRESHOLD} AND (payment_status IS NULL OR (payment_status != 'Payment Posted' AND payment_status != 'Refunded' AND payment_status != 'Returned')) THEN (COALESCE(price, 0) - COALESCE(paid_amount, 0)) ELSE 0 END) as unpaid_amount,
-        SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) LIKE '%delivered%' AND ABS(COALESCE(price, 0) - COALESCE(paid_amount, 0)) > ${PAYMENT_DIFF_THRESHOLD} AND (payment_status IS NULL OR payment_status != 'Payment Posted') AND (julianday('now') - julianday(datetime(COALESCE(status_date, order_date)))) > 10 THEN 1 ELSE 0 END) as overdue_payout_count,
-        SUM(CASE WHEN (courier_fee IS NULL OR courier_fee < 1) AND LOWER(COALESCE(delivery_status, '')) NOT IN ('pending', 'cancelled') AND (tracking_number IS NOT NULL AND tracking_number != '') THEN 1 ELSE 0 END) as zero_expense_count,
+        SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) LIKE '%delivered%' AND ABS(COALESCE(price, 0) - COALESCE(paid_amount, 0)) > ${PAYMENT_DIFF_THRESHOLD} AND (payment_status IS NULL OR (payment_status != 'Payment Posted' AND payment_status != 'Refunded' AND payment_status != 'Returned')) AND (julianday('now') - julianday(datetime(COALESCE(status_date, order_date)))) > 10 THEN 1 ELSE 0 END) as overdue_payout_count,
+        SUM(CASE WHEN (courier_fee IS NULL OR courier_fee < 1) AND LOWER(COALESCE(delivery_status, '')) NOT IN ('pending', 'cancelled') AND (tracking_number IS NOT NULL AND TRIM(tracking_number) NOT IN ('', '—')) THEN 1 ELSE 0 END) as zero_expense_count,
         COALESCE(SUM(CASE WHEN payment_status IN ('Paid', 'Payment Posted') OR (LOWER(COALESCE(delivery_status, '')) IN ('returned', 'return received') AND courier_fee > 0) THEN courier_fee ELSE 0 END), 0) as actual_courier_fees,
         COALESCE(SUM(CASE WHEN payment_status IN ('Paid', 'Payment Posted') OR (LOWER(COALESCE(delivery_status, '')) IN ('returned', 'return received') AND courier_fee > 0) THEN 1 ELSE 0 END), 0) as reconciled_count,
         SUM(CASE WHEN COALESCE(failed_attempts, 0) > 0 THEN 1 ELSE 0 END) as orders_with_failed_attempts,
         SUM(CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'delivered' AND COALESCE(failed_attempts, 0) > 0 THEN 1 ELSE 0 END) as failed_but_delivered,
         -- 📊 SURPLUS_PAYOUT: Excess cash collected from non-delivered orders OR paid_amount > price + 0.9 on delivered orders. Source: paid_amount, price, delivery_status
-        SUM(CASE WHEN COALESCE(paid_amount, 0) > 0.9 AND (LOWER(COALESCE(delivery_status, '')) != 'delivered' OR (COALESCE(paid_amount, 0) - COALESCE(price, 0)) > 0.9) THEN (COALESCE(paid_amount, 0) - CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN COALESCE(price, 0) ELSE 0 END) ELSE 0 END) as surplus_payout,
-        SUM(CASE WHEN COALESCE(paid_amount, 0) > 0.9 AND (LOWER(COALESCE(delivery_status, '')) != 'delivered' OR (COALESCE(paid_amount, 0) - COALESCE(price, 0)) > 0.9) THEN 1 ELSE 0 END) as surplus_payout_count,
+        SUM(CASE WHEN COALESCE(paid_amount, 0) > ${PAYMENT_DIFF_THRESHOLD} AND (LOWER(COALESCE(delivery_status, '')) != 'delivered' OR (COALESCE(paid_amount, 0) - COALESCE(price, 0)) > ${PAYMENT_DIFF_THRESHOLD}) THEN (COALESCE(paid_amount, 0) - CASE WHEN LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN COALESCE(price, 0) ELSE 0 END) ELSE 0 END) as surplus_payout,
+        SUM(CASE WHEN COALESCE(paid_amount, 0) > ${PAYMENT_DIFF_THRESHOLD} AND (LOWER(COALESCE(delivery_status, '')) != 'delivered' OR (COALESCE(paid_amount, 0) - COALESCE(price, 0)) > ${PAYMENT_DIFF_THRESHOLD}) THEN 1 ELSE 0 END) as surplus_payout_count,
         SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%prepaid%' THEN 1 ELSE 0 END) as prepaid_orders,
         SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%claim%' THEN 1 ELSE 0 END) as claim_orders,
         SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%low stock%' OR LOWER(COALESCE(tags, '')) LIKE '%low_stock%' THEN 1 ELSE 0 END) as low_stock_orders,
@@ -76,8 +77,8 @@ router.get('/daily', (req, res) => {
         SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN 1 ELSE 0 END) as whatsapp_delivered,
         SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(delivery_status, '')) IN ('returned', 'return received') THEN 1 ELSE 0 END) as whatsapp_returned,
         SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN price ELSE 0 END) as whatsapp_delivered_sale,
-        SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN (cost - packaging_cost) ELSE 0 END) as whatsapp_pure_cgs,
-        SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(delivery_status, '')) NOT IN ('pending', 'cancelled', 'booked') THEN packaging_cost ELSE 0 END) as whatsapp_packaging,
+        SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(delivery_status, '')) = 'delivered' THEN MAX(0, COALESCE(cost, 0) - COALESCE(packaging_cost, 0)) ELSE 0 END) as whatsapp_pure_cgs,
+        SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(delivery_status, '')) NOT IN ('pending', 'cancelled', 'booked') THEN COALESCE(packaging_cost, 0) ELSE 0 END) as whatsapp_packaging,
         SUM(CASE WHEN LOWER(COALESCE(tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(delivery_status, '')) NOT IN ('pending', 'cancelled', 'booked') THEN (CASE WHEN COALESCE(courier_fee, 0) > 0 THEN courier_fee ELSE ${EST_COURIER_PER_ORDER} END) ELSE 0 END) as whatsapp_courier
       FROM orders
       WHERE ${whereString}
@@ -131,8 +132,10 @@ router.get('/daily', (req, res) => {
       const m = metricsMap[dateStr] || { marketing_spend: 0, tiktok_marketing: 0, actual_exp: 0, diff_correction: 0 };
 
       const yearMonth = dateStr.substring(0, 7);
+      const manualExpBase = m.actual_exp || 0;
       const itemizedExp = (manualExpMap[dateStr] || 0) + (manualExpMap[`monthly_${yearMonth}`] || 0);
-      const actualExp = (m.actual_exp || 0) + itemizedExp;
+      // 📊 ACTUAL_EXP: Combined daily_metrics manual adjustment + itemized/pro-rata manual_expenses. Source: manualExpBase, itemizedExp
+      const actualExp = manualExpBase + itemizedExp;
 
       const landedOrders = day.landed_orders || 0;
       const cancelations = day.cancelations || 0;
@@ -208,6 +211,7 @@ router.get('/daily', (req, res) => {
       return {
         date: dateStr,
         aov,
+        totalSale,
         deliveredSale,
         cgs: pureCgs + sunkPackaging,
         pureCgs,
@@ -221,9 +225,12 @@ router.get('/daily', (req, res) => {
         tiktokMarketing,
         estCourier: hybridCourierFee,
         actualCourier: actualCourierFee,
+        reconciledCount,
         courierDiff: courierDiff,
         hybridCourier: hybridCourierFee,
         actualExp,
+        manualExpBase,
+        itemizedExp,
         pnl: finalPnl,
         actualPnl,
         delPercent,
@@ -289,44 +296,62 @@ router.get('/daily', (req, res) => {
       };
     });
 
-    // 4. BACKFILL MISSING DATES
+    // 4. BACKFILL MISSING DATES (spans orders + daily_metrics + daily manual_expenses, UTC-safe against DST drift)
     const backfilledResults = [];
-    if (results.length > 0) {
-      // Find range
-      const sortedByDate = [...results].sort((a,b) => a.date.localeCompare(b.date));
-      const firstDate = new Date(sortedByDate[0].date);
-      const lastDate = new Date(sortedByDate[sortedByDate.length - 1].date);
-      
+    const candidateDates = new Set(results.map(r => r.date).filter(Boolean));
+    metrics.forEach(m => {
+      if (m.date_string && ((m.marketing_spend || 0) !== 0 || (m.tiktok_marketing || 0) !== 0 || (m.actual_exp || 0) !== 0 || (m.diff_correction || 0) !== 0)) {
+        candidateDates.add(m.date_string);
+      }
+    });
+    manualExpRows.forEach(e => {
+      if (e.frequency !== 'monthly' && e.expense_date && (!start_date || e.expense_date >= start_date) && (!end_date || e.expense_date <= end_date)) {
+        candidateDates.add(e.expense_date);
+      }
+    });
+
+    if (candidateDates.size > 0) {
+      const sortedDates = Array.from(candidateDates).sort((a, b) => a.localeCompare(b));
+      const firstDate = new Date(`${sortedDates[0]}T00:00:00Z`);
+      const lastDate = new Date(`${sortedDates[sortedDates.length - 1]}T00:00:00Z`);
+
       const resultMap = {};
-      results.forEach(r => resultMap[r.date] = r);
-      
-      const curr = new Date(firstDate);
+      results.forEach(r => { resultMap[r.date] = r; });
+
+      const curr = new Date(firstDate.getTime());
       while (curr <= lastDate) {
         const dStr = curr.toISOString().split('T')[0];
         if (resultMap[dStr]) {
           backfilledResults.push(resultMap[dStr]);
         } else {
-          // Create zeroed row
+          // Create zeroed backfill row with 100% live-row schema parity (Rule 11) + itemized/pro-rata manual expenses
           const m = metricsMap[dStr] || { marketing_spend: 0, tiktok_marketing: 0, actual_exp: 0, diff_correction: 0 };
           const marketingSpend = m.marketing_spend || 0;
           const tiktokMarketing = m.tiktok_marketing || 0;
           const totalMarketing = marketingSpend + tiktokMarketing;
-          
+          const ym = dStr.substring(0, 7);
+          const manualExpBase = m.actual_exp || 0;
+          const itemizedExp = (manualExpMap[dStr] || 0) + (manualExpMap[`monthly_${ym}`] || 0);
+          const actualExp = manualExpBase + itemizedExp;
+
           backfilledResults.push({
-            date: dStr, aov: 0, deliveredSale: 0, cgs: 0, pureCgs: 0, sunkPackaging: 0, cgsPercent: 0, netSales: 0, taxPaid: 0, grossProfit: 0,
-            marPercent: 0, marketingSpend, tiktokMarketing, estCourier: 0, actualCourier: 0, courierDiff: 0,
-            hybridCourier: 0, actualExp: m.actual_exp || 0, pnl: -(totalMarketing + (m.actual_exp || 0)),
-            actualPnl: -(totalMarketing + (m.actual_exp || 0)),
-            delPercent: 0, roasMeta: 0, cpaAvg: 0, netCpaAvg: 0, landedOrders: 0, cancelations: 0, canPercent: 0,
+            date: dStr, aov: 0, totalSale: 0, deliveredSale: 0, cgs: 0, pureCgs: 0, sunkPackaging: 0, cgsPercent: 0, netSales: 0, taxPaid: 0, grossProfit: 0,
+            marPercent: 0, marketingSpend, tiktokMarketing, estCourier: 0, actualCourier: 0, reconciledCount: 0, courierDiff: 0,
+            hybridCourier: 0, actualExp, manualExpBase, itemizedExp, pnl: -(totalMarketing + actualExp),
+            actualPnl: -(totalMarketing + actualExp),
+            delPercent: 0, roasMeta: 0, deliveredRoas: 0, ndrRecoveryRate: 0, cpaAvg: 0, netCpaAvg: 0,
+            landedOrders: 0, cancelations: 0, canPercent: 0,
             pending: 0, booked: 0, totalDispatched: 0, disPercent: 0, delivered: 0, restock: 0, missingParcel: 0,
             intransit: 0, mathCounter: 0, cashInTransit: 0, withoutTrackingId: 0, paymentPaid: 0, diffCorrection: m.diff_correction || 0,
-            deliveredPaymentPending: 0, costGaps: 0, unpaidAmount: 0, overduePayoutCount: 0, zeroExpenseCount: 0, prepaidOrders: 0, prepaidPercent: 0, claimOrders: 0, lowStockOrders: 0, replacementOrders: 0, overdueReplacementOrders: 0,
+            deliveredPaymentPending: 0, costGaps: 0, unpaidAmount: 0, overduePayoutCount: 0, zeroExpenseCount: 0,
+            ordersWithFailedAttempts: 0, failedButDelivered: 0,
+            prepaidOrders: 0, prepaidPercent: 0, claimOrders: 0, lowStockOrders: 0, replacementOrders: 0, overdueReplacementOrders: 0,
             whatsappOrders: 0, whatsappTotalSale: 0, whatsappPercent: 0, whatsappDelivered: 0, whatsappReturned: 0, whatsappDelPercent: 0, whatsappRetPercent: 0,
             whatsappDeliveredSale: 0, whatsappAov: 0, whatsappCgs: 0, whatsappAvgCgs: 0, whatsappCourier: 0, whatsappAvgCourier: 0,
             surplusPayout: 0, surplusPayoutCount: 0
           });
         }
-        curr.setDate(curr.getDate() + 1);
+        curr.setUTCDate(curr.getUTCDate() + 1);
       }
     }
 
@@ -414,8 +439,10 @@ router.get('/courier-comparison', (req, res) => {
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
 
   let dateFilter = '';
+  const queryParams = [Number(store_id)];
   if (startDate && endDate) {
-    dateFilter = `AND date(order_date) BETWEEN '${startDate}' AND '${endDate}'`;
+    dateFilter = 'AND date(order_date) BETWEEN ? AND ?';
+    queryParams.push(String(startDate), String(endDate));
   }
 
   try {
@@ -445,7 +472,7 @@ router.get('/courier-comparison', (req, res) => {
         ${dateFilter}
       GROUP BY courier_name
     `;
-    const results = db.prepare(query).all(store_id);
+    const results = db.prepare(query).all(...queryParams);
 
     // City-wise success rate per courier
     const cityCase = getCitySqlCase();
@@ -470,7 +497,7 @@ router.get('/courier-comparison', (req, res) => {
       GROUP BY 1, 2
       HAVING total >= 3
     `;
-    const cityResults = db.prepare(cityQuery).all(store_id);
+    const cityResults = db.prepare(cityQuery).all(...queryParams);
 
     res.json({ comparison: results, cities: cityResults });
   } catch (err) {

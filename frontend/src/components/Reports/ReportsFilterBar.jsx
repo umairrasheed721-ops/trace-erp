@@ -42,6 +42,26 @@ export default function ReportsFilterBar({
   const [selectedViewToCopy, setSelectedViewToCopy] = React.useState('');
   const [selectedTargetStore, setSelectedTargetStore] = React.useState('all');
   const [copyLoading, setCopyLoading] = React.useState(false);
+  const colPickerRef = React.useRef(null);
+
+  // Close column picker dropdown on outside click or Escape key
+  React.useEffect(() => {
+    if (!showColPicker) return;
+    const handleOutside = (e) => {
+      if (colPickerRef.current && !colPickerRef.current.contains(e.target)) {
+        setShowColPicker(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setShowColPicker(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [showColPicker, setShowColPicker]);
 
   const otherStores = (stores || []).filter(s => String(s.id) !== String(activeStoreId));
   const currentViewObj = (savedViews || []).find(v => String(v.id) === String(activeSavedView));
@@ -145,7 +165,7 @@ export default function ReportsFilterBar({
       </div>
 
       <div className="view-controls" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ position: 'relative' }}>
+        <div ref={colPickerRef} style={{ position: 'relative' }}>
           <button className="btn" onClick={() => setShowColPicker(!showColPicker)} style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}>⚙️ Columns</button>
           {showColPicker && (
             <div className="column-picker">

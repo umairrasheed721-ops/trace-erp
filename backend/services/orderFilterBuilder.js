@@ -37,8 +37,20 @@ function getOrderFilters(req) {
       whereClauses.push("o.paid_amount > 0 AND (o.payment_status IN ('Paid', 'Payment Posted') OR LOWER(o.delivery_status) = 'delivered')");
     } else if (s.includes('SURPLUS PAYOUT')) {
       whereClauses.push("o.paid_amount > 0.9 AND ((LOWER(o.delivery_status) = 'delivered' AND (COALESCE(o.paid_amount, 0) - COALESCE(o.price, 0)) > 0.9) OR (LOWER(o.delivery_status) != 'delivered'))");
+    } else if (s.includes('[WHATSAPP DELIVERED]')) {
+      whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(o.delivery_status, '')) = 'delivered'");
+    } else if (s.includes('[WHATSAPP RETURNED]')) {
+      whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%whatsapp%funnel%' AND LOWER(COALESCE(o.delivery_status, '')) IN ('returned', 'return received')");
     } else if (s.includes('[WHATSAPP ONLY]')) {
       whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%whatsapp%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%whatsapp%funnel%'");
+    } else if (s.includes('[TAG:PREPAID]')) {
+      whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%prepaid%'");
+    } else if (s.includes('[TAG:CLAIM]')) {
+      whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%claim%'");
+    } else if (s.includes('[TAG:LOW_STOCK]')) {
+      whereClauses.push("(LOWER(COALESCE(o.tags, '')) LIKE '%low stock%' OR LOWER(COALESCE(o.tags, '')) LIKE '%low_stock%')");
+    } else if (s.includes('[DISPATCHED]')) {
+      whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) NOT IN ('pending', 'cancelled', 'booked')");
     } else if (s.includes('[REPLACEMENT ONLY]')) {
       whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%replacement%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement-cleared%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement_cleared%'");
     } else if (s.includes('[OVERDUE REPLACEMENT]')) {
@@ -46,7 +58,7 @@ function getOrderFilters(req) {
     } else if (s.includes('READY TO BOOK')) {
       whereClauses.push("(LOWER(o.delivery_status) = 'confirmed' OR (LOWER(COALESCE(o.tags, '')) LIKE '%ready to book%' AND LOWER(COALESCE(o.delivery_status, 'pending')) IN ('pending', ''))) AND (o.tracking_number IS NULL OR o.tracking_number = '' OR o.tracking_number = '—')");
     } else if (s.includes('NO TRACKING')) {
-      whereClauses.push("(o.tracking_number IS NULL OR o.tracking_number = '' OR o.tracking_number = '—') AND LOWER(o.delivery_status) != 'cancelled'");
+      whereClauses.push("(o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—')) AND LOWER(o.delivery_status) != 'cancelled'");
     } else if (s.includes('UNPAID DELIVERED')) {
       whereClauses.push("LOWER(o.delivery_status) LIKE '%delivered%' AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND (o.payment_status IS NULL OR (o.payment_status != 'Payment Posted' AND o.payment_status != 'Refunded' AND o.payment_status != 'Returned'))");
     } else if (s.includes('ADVANCE VERIFY')) {
@@ -56,11 +68,11 @@ function getOrderFilters(req) {
     } else if (s.includes('MISSING COST')) {
       whereClauses.push("LOWER(o.delivery_status) NOT IN ('cancelled', 'returned', 'return received', 'rto') AND (o.cost IS NULL OR o.cost = 0) AND o.items_count > 0");
     } else if (s.includes('OVERDUE PAYOUT')) {
-      whereClauses.push("LOWER(o.delivery_status) LIKE '%delivered%' AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND (o.payment_status IS NULL OR o.payment_status != 'Payment Posted') AND (julianday('now') - julianday(datetime(COALESCE(o.status_date, o.order_date)))) > 10");
+      whereClauses.push("LOWER(o.delivery_status) LIKE '%delivered%' AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND (o.payment_status IS NULL OR (o.payment_status != 'Payment Posted' AND o.payment_status != 'Refunded' AND o.payment_status != 'Returned')) AND (julianday('now') - julianday(datetime(COALESCE(o.status_date, o.order_date)))) > 10");
     } else if (s.includes('MISSING CHARGES')) {
-      whereClauses.push("(o.courier_fee IS NULL OR o.courier_fee < 1) AND LOWER(o.delivery_status) NOT IN ('pending', 'cancelled') AND o.tracking_number IS NOT NULL AND o.tracking_number != ''");
-    } else if (s.includes('[IN TRANSIT]') || s === 'transit' || s.includes('in transit')) {
-      whereClauses.push("o.tracking_number IS NOT NULL AND o.tracking_number != '' AND LOWER(o.delivery_status) IN ('shipped', 'out for delivery', 'in transit', 'attempted', 'shipper advice', 'return initiated', 'return in transit', 'reattempt requested', 'undelivered', 'dispatched', 'refused', 'delivery under review', 'failed', 'rto')");
+      whereClauses.push("(o.courier_fee IS NULL OR o.courier_fee < 1) AND LOWER(o.delivery_status) NOT IN ('pending', 'cancelled') AND o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')");
+    } else if (s.includes('[IN TRANSIT]') || s === 'TRANSIT' || s.includes('IN TRANSIT')) {
+      whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) IN ('shipped', 'out for delivery', 'in transit', 'attempted', 'shipper advice', 'return initiated', 'return in transit', 'reattempt requested', 'undelivered', 'dispatched', 'refused', 'delivery under review', 'failed', 'rto')");
     } else {
       const statuses = status.split(',').map(st => st.trim().toLowerCase());
       if (statuses.length > 1) {

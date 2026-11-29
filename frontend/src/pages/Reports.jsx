@@ -86,32 +86,34 @@ export default function Reports() {
   const handleDrilldown = (row, colId) => {
     const isMonthly = !!row.month;
     const dateStr = isMonthly ? row.month : row.date;
-    
+    let monthEnd = dateStr;
+    if (isMonthly) {
+      const [yr, mo] = dateStr.split('-').map(Number);
+      const lastDay = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
+      monthEnd = `${yr}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    }
+
     let filters = {
       preset: 'Custom Range',
       customStart: isMonthly ? `${dateStr}-01` : dateStr,
-      customEnd: isMonthly ? new Date(parseInt(dateStr.split('-')[0]), parseInt(dateStr.split('-')[1]), 0).toLocaleDateString('en-CA') : dateStr, 
+      customEnd: isMonthly ? monthEnd : dateStr,
       status: 'All Statuses'
     };
 
     if (colId === 'landedOrders') filters.status = 'All Statuses';
-    else if (colId === 'prepaidOrders') { filters.status = 'All Statuses'; filters.keyword = 'prepaid'; }
-    else if (colId === 'prepaidPercent') { filters.status = 'All Statuses'; filters.keyword = 'prepaid'; }
-    else if (colId === 'claimOrders') { filters.status = 'All Statuses'; filters.keyword = 'claim'; }
-    else if (colId === 'lowStockOrders') { filters.status = 'All Statuses'; filters.keyword = 'low stock'; }
-    else if (colId === 'replacementOrders') { filters.status = '[REPLACEMENT ONLY]'; }
-    else if (colId === 'overdueReplacementOrders') { filters.status = '[OVERDUE REPLACEMENT]'; }
-    else if (colId === 'whatsappOrders') { filters.status = '[WHATSAPP ONLY]'; }
-    else if (colId === 'whatsappPercent') { filters.status = '[WHATSAPP ONLY]'; }
-    else if (colId === 'whatsappDelPercent') { filters.status = 'Delivered'; filters.keyword = 'whatsapp'; }
-    else if (colId === 'whatsappRetPercent') { filters.status = 'Returned,Return Received'; filters.keyword = 'whatsapp'; }
-    else if (colId === 'whatsappTotalSale') { filters.status = '[WHATSAPP ONLY]'; }
-    else if (colId === 'whatsappDeliveredSale' || colId === 'whatsappAov') { filters.status = 'Delivered'; filters.keyword = 'whatsapp'; }
-    else if (colId === 'whatsappCgs' || colId === 'whatsappAvgCgs' || colId === 'whatsappCourier' || colId === 'whatsappAvgCourier') { filters.status = '[WHATSAPP ONLY]'; }
+    else if (colId === 'prepaidOrders' || colId === 'prepaidPercent') filters.status = '[TAG:PREPAID]';
+    else if (colId === 'claimOrders') filters.status = '[TAG:CLAIM]';
+    else if (colId === 'lowStockOrders') filters.status = '[TAG:LOW_STOCK]';
+    else if (colId === 'replacementOrders') filters.status = '[REPLACEMENT ONLY]';
+    else if (colId === 'overdueReplacementOrders') filters.status = '[OVERDUE REPLACEMENT]';
+    else if (colId === 'whatsappOrders' || colId === 'whatsappPercent' || colId === 'whatsappTotalSale') filters.status = '[WHATSAPP ONLY]';
+    else if (colId === 'whatsappDelPercent' || colId === 'whatsappDeliveredSale' || colId === 'whatsappAov') filters.status = '[WHATSAPP DELIVERED]';
+    else if (colId === 'whatsappRetPercent') filters.status = '[WHATSAPP RETURNED]';
+    else if (colId === 'whatsappCgs' || colId === 'whatsappAvgCgs' || colId === 'whatsappCourier' || colId === 'whatsappAvgCourier') filters.status = '[WHATSAPP ONLY]';
     else if (colId === 'cancelations') filters.status = 'Cancelled';
     else if (colId === 'pending') filters.status = 'Pending';
-    else if (colId === 'booked') filters.status = 'Booked,Picked Up,Unassigned';
-    else if (colId === 'totalDispatched') filters.status = '[IN TRANSIT]';
+    else if (colId === 'booked') filters.status = 'Booked';
+    else if (colId === 'totalDispatched') filters.status = '[DISPATCHED]';
     else if (colId === 'delivered') filters.status = 'Delivered';
     else if (colId === 'restock') filters.status = 'Return Received';
     else if (colId === 'missingParcel') filters.status = 'Returned';
@@ -238,16 +240,22 @@ export default function Reports() {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(8px)' }}>
           <div className="stat-card" style={{ width: 500, padding: 32, border: '1px solid var(--blue)', background: 'var(--bg-surface)' }}>
             <h2 style={{ color: 'var(--blue)', marginTop: 0 }}>🚀 Bulk Marketing Sync</h2>
-            <p style={{ fontSize: '0.85rem', opacity: 0.7, color: 'var(--text-secondary)' }}>Paste a column from Excel. Applied in table order.</p>
+            <p style={{ fontSize: '0.85rem', opacity: 0.7, color: 'var(--text-secondary)' }}>Paste a column from Excel. Applied in Daily PNL table order.</p>
+            {view !== 'daily' && (
+              <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', color: '#f59e0b', fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <span>⚠️ Switch to Daily PNL view to bulk-sync daily figures.</span>
+                <button type="button" className="btn btn-primary" style={{ padding: '4px 10px', fontSize: '0.75rem' }} onClick={() => setView('daily')}>Switch to Daily</button>
+              </div>
+            )}
             <select className="editable-input" style={{ width: '100%', marginBottom: 16 }} value={reportsData.bulkMetric} onChange={e => reportsData.setBulkMetric(e.target.value)}>
               <option value="marketingSpend">Meta Ads</option>
               <option value="tiktokMarketing">TikTok Ads</option>
               <option value="actualExp">Manual Expenses</option>
               <option value="diffCorrection">Correction</option>
             </select>
-            <textarea className="editable-input" style={{ width: '100%', height: 180, textAlign: 'left', marginBottom: 16 }} placeholder="Paste here..." value={reportsData.bulkData} onChange={e => reportsData.setBulkData(e.target.value)} disabled={reportsData.bulkLoading} />
+            <textarea className="editable-input" style={{ width: '100%', height: 180, textAlign: 'left', marginBottom: 16 }} placeholder="Paste here..." value={reportsData.bulkData} onChange={e => reportsData.setBulkData(e.target.value)} disabled={reportsData.bulkLoading || view !== 'daily'} />
             <div style={{ display: 'flex', gap: 12 }}>
-              <button className="btn btn-primary" style={{ flex: 1 }} onClick={reportsData.processBulkSync} disabled={reportsData.bulkLoading}>{reportsData.bulkLoading ? 'Syncing...' : 'Sync Data'}</button>
+              <button className="btn btn-primary" style={{ flex: 1 }} onClick={reportsData.processBulkSync} disabled={reportsData.bulkLoading || view !== 'daily'}>{reportsData.bulkLoading ? 'Syncing...' : 'Sync Data'}</button>
               <button className="btn" onClick={() => reportsData.setShowBulkModal(false)} disabled={reportsData.bulkLoading} style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>Cancel</button>
             </div>
           </div>
