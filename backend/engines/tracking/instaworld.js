@@ -1,7 +1,7 @@
 const { db } = require('../../db');
 const { instaworldFetch } = require('../instaworld_http');
 const { instaworldBreaker } = require('../circuit_breaker');
-const { DEAD_STATUSES, EARLY_STATUSES, ATTEMPT_FAILURE_STATUSES, loadStatusMaps, applyMap } = require('./statusMapper');
+const { DEAD_STATUSES, EARLY_STATUSES, ATTEMPT_FAILURE_STATUSES, loadStatusMaps, applyMap, extractCourierCodAmount } = require('./statusMapper');
 
 const CONCURRENT = 5;
 const BASE_SLEEP_MS = 600;
@@ -38,7 +38,7 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
   ].filter(Boolean)));
 
   const orders = db.prepare(`
-    SELECT id, ref_number, tracking_number, delivery_status FROM orders
+    SELECT id, ref_number, tracking_number, delivery_status, price, booked_cod_amount FROM orders
     WHERE (store_id = ? OR store_id IS NULL OR store_id = 0) 
     AND tracking_number IS NOT NULL AND tracking_number != ''
     AND (
@@ -208,6 +208,10 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
         }
       }
 
+      const detectedCod = (order.booked_cod_amount === null || order.booked_cod_amount === undefined)
+        ? extractCourierCodAmount(data, order.price)
+        : null;
+
       return { 
         status: 200, 
         order, 
@@ -216,7 +220,8 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
         courierName, 
         statusDate: formattedStatusDate,
         trackingHistoryJson: JSON.stringify(mappedHistory),
-        watchdogResult
+        watchdogResult,
+        detectedCod
       };
     } catch (err) {
       return { status: 0, order, newStatus: null };
@@ -269,7 +274,8 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
           failed_attempt_increment: (!isProtected && isAttemptFailure) ? 1 : 0,
           status_date: r.statusDate,
           tracking_history: r.trackingHistoryJson,
-          watchdogResult: r.watchdogResult
+          watchdogResult: r.watchdogResult,
+          detectedCod: r.detectedCod ?? null
         });
       }
     }
@@ -297,7 +303,8 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
         END,
         status_date = CASE WHEN ? IS NOT NULL THEN ? ELSE status_date END,
         failed_attempts = failed_attempts + ?,
-        tracking_history = COALESCE(?, tracking_history)
+        tracking_history = COALESCE(?, tracking_history),
+        booked_cod_amount = COALESCE(booked_cod_amount, ?)
     WHERE id = ?
   `);
 
@@ -312,7 +319,7 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
     for (const u of items) {
       const prevOrder = getStatusStmt.get(u.id);
       const oldStatus = prevOrder ? prevOrder.delivery_status : null;
-      updateStmt.run(u.courier_status||null, u.courier||null, u.erp_status, u.erp_status, u.status_date, u.status_date, u.failed_attempt_increment||0, u.tracking_history||null, u.id);
+      updateStmt.run(u.courier_status||null, u.courier||null, u.erp_status, u.erp_status, u.status_date, u.status_date, u.failed_attempt_increment||0, u.tracking_history||null, u.detectedCod ?? null, u.id);
       const updatedOrder = getStatusStmt.get(u.id);
       if (updatedOrder && oldStatus && updatedOrder.delivery_status !== oldStatus) {
         logOrderStatusChange(db, u.id, oldStatus, updatedOrder.delivery_status, null, 'Instaworld Sync');

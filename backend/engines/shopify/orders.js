@@ -10,10 +10,30 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function mapShopifyFinancialStatus(financialStatus) {
   if (financialStatus === 'paid') return 'Paid';
+  if (financialStatus === 'partially_paid') return 'Partially Paid';
   if (financialStatus === 'voided') return 'Voided';
   if (financialStatus === 'refunded') return 'Refunded';
   if (financialStatus === 'partially_refunded') return 'Partially Refunded';
   return 'Pending';
+}
+
+// Safely derive booked_cod_amount for Prepaid / Partially Paid Shopify orders (never flags delivered COD orders)
+function deriveShopifyBookedCod(order, deliveryStatus, finalPrice) {
+  const fs = String(order?.financial_status || '').toLowerCase().trim();
+  const ds = String(deliveryStatus || '').toLowerCase().trim();
+  const price = Number(finalPrice) || 0;
+  if (price <= 0.9) return null;
+  if (fs === 'partially_paid') {
+    const out = parseFloat(order?.total_outstanding);
+    if (Number.isFinite(out) && out >= 0 && Math.abs(out - price) > 0.9) {
+      return Math.round(out * 100) / 100;
+    }
+    return null;
+  }
+  if (fs === 'paid' && !['delivered', 'cancelled', 'returned', 'return received'].includes(ds)) {
+    return 0;
+  }
+  return null;
 }
 
 function normalizeShopifyFulfillmentStatus(order) {
@@ -1022,6 +1042,7 @@ async function syncSingleShopifyOrder(store, shopifyOrderId) {
           discount_amount = CASE WHEN is_cs_edited = 1 THEN discount_amount ELSE ? END,
           email = CASE WHEN email IS NULL OR email = '' THEN ? ELSE email END,
           fulfillment_status = ?,
+          booked_cod_amount = COALESCE(booked_cod_amount, ?),
           status_date = datetime('now')
         WHERE id = ?
       `).run(
@@ -1032,6 +1053,7 @@ async function syncSingleShopifyOrder(store, shopifyOrderId) {
         tracking, courier, order.tags || '', newDeliveryStatus, lineItemsJson, shopifyShipping, shopifyDiscount,
         order.email || order.contact_email || customer.email || addr.email || '',
         normalizeShopifyFulfillmentStatus(order),
+        deriveShopifyBookedCod(order, newDeliveryStatus, finalPrice),
         existing.id
       );
       const canReverseCancel = !['delivered', 'returned', 'return received'].includes(dbStatus);
@@ -1055,8 +1077,8 @@ async function syncSingleShopifyOrder(store, shopifyOrderId) {
         INSERT INTO orders (
           store_id, shopify_order_id, ref_number, customer_name, order_date, phone,
           address, city, price, tracking_number, items_count, notes, product_titles,
-          line_items, delivery_status, payment_status, postex_weight, courier, cost, order_source, status_date, confirmation_token, tenant_id, shipping_fee, discount_amount, email, tags, fulfillment_status
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),?,?,?,?,?,?,?)
+          line_items, delivery_status, payment_status, postex_weight, courier, cost, order_source, status_date, confirmation_token, tenant_id, shipping_fee, discount_amount, email, tags, fulfillment_status, booked_cod_amount
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),?,?,?,?,?,?,?,?)
       `).run(
         storeId, String(order.id), order.name,
         fullName,
@@ -1074,7 +1096,8 @@ async function syncSingleShopifyOrder(store, shopifyOrderId) {
         shopifyDiscount,
         customerEmail,
         order.tags || '',
-        normalizeShopifyFulfillmentStatus(order)
+        normalizeShopifyFulfillmentStatus(order),
+        deriveShopifyBookedCod(order, newDeliveryStatus, finalPrice)
       );
 
       if (newDeliveryStatus === 'Pending' && (addr.phone || customer.phone)) {

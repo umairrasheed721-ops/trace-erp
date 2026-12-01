@@ -57,6 +57,7 @@ export default function SearchTool() {
   const [activeCallLocks, setActiveCallLocks] = useState({})
   const [showMobileCompanion, setShowMobileCompanion] = useState(false)
   const [pushedDialOrder, setPushedDialOrder] = useState(null)
+  const [scanningAdvances, setScanningAdvances] = useState(false)
   const userRef = useRef(user)
   userRef.current = user
   const addToastRef = useRef(addToast)
@@ -2067,8 +2068,46 @@ export default function SearchTool() {
         </div>
       )}
 
-      {(colFilters.courier || csAgent) && (
+      {(colFilters.courier || csAgent || status === '[ADVANCE VERIFY]') && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10, alignItems: 'center' }}>
+          {status === '[ADVANCE VERIFY]' && (
+            <button
+              type="button"
+              disabled={scanningAdvances}
+              onClick={async () => {
+                if (scanningAdvances || !activeStoreId) return;
+                setScanningAdvances(true);
+                try {
+                  const authToken = token || localStorage.getItem('trace_token') || '';
+                  const res = await fetch('/api/orders/backfill-booked-cod', {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+                    },
+                    body: JSON.stringify({ store_id: activeStoreId, days: 60 }),
+                  });
+                  const d = await res.json();
+                  if (!res.ok || !d.success) throw new Error(d.error || 'Scan failed');
+                  addToast(d.detected > 0 ? `✅ ${d.message}` : `ℹ️ ${d.message}`, d.detected > 0 ? 'success' : 'info', 4000);
+                  fetchOrders({ isRefresh: true, wasProgrammatic: true, page: 1 });
+                } catch (err) {
+                  addToast(`❌ ${err.message}`, 'error');
+                } finally {
+                  setScanningAdvances(false);
+                }
+              }}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 99,
+                fontSize: '0.76rem', fontWeight: 800, cursor: scanningAdvances ? 'wait' : 'pointer',
+                background: 'rgba(245,158,11,0.16)', color: 'var(--text-primary)',
+                border: '1px solid rgba(245,158,11,0.45)',
+              }}
+              title="Check PostEx live API (last 60 days) to auto-detect custom COD / Advance amounts on older or portal-booked orders"
+            >
+              {scanningAdvances ? '⏳ Scanning PostEx COD (60d)...' : '🔄 Scan Courier Advances (Last 60d)'}
+            </button>
+          )}
           {colFilters.courier && (
             <span style={{
               display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 99,

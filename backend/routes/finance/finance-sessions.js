@@ -459,6 +459,10 @@ router.post('/bulk-update', async (req, res) => {
               finalCourierFee = order.courier_fee + charges;
             }
 
+            const inferredBookedCod = (orderPrice > 0 && amount >= 0 && (orderPrice - amount) > 0.9)
+              ? Math.round(amount * 100) / 100
+              : null;
+
             db.prepare(`
               UPDATE orders 
               SET payment_status = 'Paid',
@@ -467,9 +471,10 @@ router.post('/bulk-update', async (req, res) => {
                   payment_ref = ?,
                   paid_amount = ?,
                   payment_date = ?,
+                  booked_cod_amount = COALESCE(booked_cod_amount, ?),
                   cost_locked = 1 
               WHERE id = ?
-            `).run(finalCourierFee, ref, amount, dateStr, order.id);
+            `).run(finalCourierFee, ref, amount, dateStr, inferredBookedCod, order.id);
 
             const netPayout = Math.round((amount - charges) * 100) / 100;
             totalCod += amount;

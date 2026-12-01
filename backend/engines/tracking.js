@@ -10,7 +10,8 @@ const {
   EARLY_STATUSES, 
   ATTEMPT_FAILURE_STATUSES, 
   loadStatusMaps, 
-  applyMap 
+  applyMap,
+  extractCourierCodAmount
 } = require('./tracking/statusMapper');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -19,7 +20,7 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
   if (!orderIds || !orderIds.length) return 0;
   
   const orders = db.prepare(`
-    SELECT id, tracking_number, delivery_status, courier FROM orders
+    SELECT id, tracking_number, delivery_status, courier, price, booked_cod_amount FROM orders
     WHERE id IN (${orderIds.map(() => '?').join(',')})
   `).all(...orderIds);
 
@@ -68,12 +69,16 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
               const statusMap = loadStatusMaps();
               const newStatus = applyMap(statusMap, 'PostEx', rawStatus);
               const isAttemptFailure = ATTEMPT_FAILURE_STATUSES.includes((newStatus||rawStatus).toLowerCase());
+              const detectedCod = (order.booked_cod_amount === null || order.booked_cod_amount === undefined)
+                ? extractCourierCodAmount(data, order.price)
+                : null;
               updatesToApply.push({ 
                 id: order.id, 
                 courier_status: rawStatus, 
                 delivery_status: newStatus, 
                 courier: 'PostEx',
-                failed_attempt_increment: isAttemptFailure ? 1 : 0 
+                failed_attempt_increment: isAttemptFailure ? 1 : 0,
+                detectedCod
               });
               logs.push({ type: 'PostEx', tracking_number: order.tracking_number, status: 'Success', details: `Status: ${rawStatus}` });
             } else {
@@ -157,13 +162,17 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
                 
                 const newStatus = applyMap(statusMap, courierName || order.courier || 'Instaworld', rawStatus);
                 const isAttemptFailure = ATTEMPT_FAILURE_STATUSES.includes(String(newStatus || rawStatus).toLowerCase());
+                const detectedCod = (order.booked_cod_amount === null || order.booked_cod_amount === undefined)
+                  ? extractCourierCodAmount(data, order.price)
+                  : null;
                 
                 updatesToApply.push({ 
                   id: order.id, 
                   courier_status: String(rawStatus).substring(0, 100), 
                   delivery_status: newStatus, 
                   courier: courierName || order.courier,
-                  failed_attempt_increment: isAttemptFailure ? 1 : 0 
+                  failed_attempt_increment: isAttemptFailure ? 1 : 0,
+                  detectedCod
                 });
                 success = true;
                 logs.push({ type: 'Instaworld', tracking_number: order.tracking_number, status: 'Success', details: `Status: ${rawStatus}` });
@@ -200,7 +209,8 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
           END,
           courier = COALESCE(?, courier),
           status_date = datetime('now'), 
-          failed_attempts = failed_attempts + ? 
+          failed_attempts = failed_attempts + ?,
+          booked_cod_amount = COALESCE(booked_cod_amount, ?)
       WHERE id = ?
     `);
     const { broadcast } = require('../sse');
@@ -208,7 +218,7 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
       for (const u of items) {
         const prevOrder = getStatusStmt.get(u.id);
         const oldStatus = prevOrder ? prevOrder.delivery_status : null;
-        updateStmt.run(u.courier_status, u.delivery_status, u.delivery_status, u.courier, u.failed_attempt_increment || 0, u.id);
+        updateStmt.run(u.courier_status, u.delivery_status, u.delivery_status, u.courier, u.failed_attempt_increment || 0, u.detectedCod ?? null, u.id);
         const updatedOrder = getStatusStmt.get(u.id);
         if (updatedOrder && oldStatus && updatedOrder.delivery_status !== oldStatus) {
           logOrderStatusChange(db, u.id, oldStatus, updatedOrder.delivery_status, null, 'Auto Sync Tracking');

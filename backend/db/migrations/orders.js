@@ -1732,6 +1732,43 @@ module.exports = [
     } catch (e) {
       console.error('Migration #63 failed:', e.message);
     }
+  },
+
+  // 64. Safe Historical Backfill of booked_cod_amount (Prepaid active orders + recent 90d partial-COD payouts)
+  (db) => {
+    try {
+      // A. Active non-delivered orders already marked Paid on Shopify (prepaid before dispatch)
+      const r1 = db.prepare(`
+        UPDATE orders
+        SET booked_cod_amount = 0
+        WHERE booked_cod_amount IS NULL
+          AND COALESCE(price, 0) > 0.9
+          AND COALESCE(paid_amount, 0) < 0.9
+          AND LOWER(COALESCE(payment_status, '')) = 'paid'
+          AND LOWER(COALESCE(delivery_status, 'pending')) NOT IN ('delivered', 'cancelled', 'returned', 'return received', 'void', 'voided')
+      `).run();
+
+      // B. Recent (last 90 days) Delivered orders where courier already settled a partial COD amount (0 < paid_amount < price - 0.9)
+      const r2 = db.prepare(`
+        UPDATE orders
+        SET booked_cod_amount = ROUND(paid_amount, 2)
+        WHERE booked_cod_amount IS NULL
+          AND COALESCE(price, 0) > 0.9
+          AND COALESCE(paid_amount, 0) > 0
+          AND (COALESCE(price, 0) - COALESCE(paid_amount, 0)) > 0.9
+          AND LOWER(COALESCE(delivery_status, '')) = 'delivered'
+          AND (payment_status IS NULL OR payment_status NOT IN ('Payment Posted', 'Refunded', 'Returned'))
+          AND date(COALESCE(NULLIF(order_date, ''), created_timestamp)) >= date('now', '+5 hours', '-90 days')
+      `).run();
+
+      if (r1.changes > 0 || r2.changes > 0) {
+        console.log(`✅ [Migration #64] Backfilled booked_cod_amount on ${r1.changes} prepaid + ${r2.changes} partial-COD orders.`);
+      } else {
+        console.log('✅ [Migration #64] booked_cod_amount historical backfill verified (0 pending).');
+      }
+    } catch (e) {
+      console.error('Migration #64 failed:', e.message);
+    }
   }
 ];
 

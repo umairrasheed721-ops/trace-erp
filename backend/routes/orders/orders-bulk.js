@@ -1167,4 +1167,100 @@ router.get('/call-stats', (req, res) => {
   }
 });
 
+// POST /api/orders/backfill-booked-cod — Scan recent PostEx tracked orders (up to 60d) to auto-detect historical custom COD / Advance amounts
+router.post('/backfill-booked-cod', async (req, res) => {
+  try {
+    const storeId = Number(req.body?.store_id || req.query.store_id) || 1;
+    const days = Math.min(180, Math.max(7, Number(req.body?.days) || 60));
+    const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(storeId);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+    if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+      return res.json({ success: true, scanned: 0, detected: 0, message: 'Store is frozen — courier scan skipped.' });
+    }
+    if (!store.postex_token) {
+      return res.status(400).json({ success: false, error: 'PostEx API token not configured for this store.' });
+    }
+
+    const candidates = db.prepare(`
+      SELECT id, ref_number, tracking_number, price, paid_amount, delivery_status
+      FROM orders
+      WHERE store_id = ?
+        AND booked_cod_amount IS NULL
+        AND tracking_number IS NOT NULL AND TRIM(tracking_number) NOT IN ('', '—')
+        AND (LOWER(COALESCE(courier, '')) IN ('postex', 'post ex') OR courier IS NULL OR TRIM(courier) = '')
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('cancelled', 'returned', 'return received', 'void', 'voided')
+        AND COALESCE(price, 0) > 0.9
+        AND ABS(COALESCE(price, 0) - COALESCE(paid_amount, 0)) > 0.9
+        AND date(COALESCE(NULLIF(order_date, ''), created_timestamp)) >= date('now', '+5 hours', ?)
+      ORDER BY id DESC
+      LIMIT 250
+    `).all(storeId, `-${days} days`);
+
+    if (!candidates.length) {
+      return res.json({ success: true, scanned: 0, detected: 0, message: `All recent (${days}d) PostEx orders already checked.` });
+    }
+
+    const fetch = require('../../engines/fetch');
+    const { extractCourierCodAmount } = require('../../engines/tracking/statusMapper');
+    let rawUrl = store.postex_track_url;
+    if (!rawUrl || rawUrl.includes('v3/get-multiple')) {
+      rawUrl = 'https://api.postex.pk/services/integration/api/order/v1/track-order/';
+    }
+    const baseUrl = rawUrl.replace(/\/?$/, '/');
+
+    const updateStmt = db.prepare('UPDATE orders SET booked_cod_amount = COALESCE(booked_cod_amount, ?) WHERE id = ?');
+    const detectedList = [];
+    let scanned = 0;
+
+    // Safe 5-concurrent batches with explicit 5000ms timeout (Rule 21)
+    for (let i = 0; i < candidates.length; i += 5) {
+      const batch = candidates.slice(i, i + 5);
+      await Promise.allSettled(batch.map(async (ord) => {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          let r;
+          try {
+            r = await fetch(`${baseUrl}${encodeURIComponent(String(ord.tracking_number).trim())}`, {
+              method: 'GET',
+              headers: { token: store.postex_token, 'Content-Type': 'application/json' },
+              signal: controller.signal,
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+          if (!r || !r.ok) return;
+          scanned++;
+          const data = await r.json();
+          const detectedCod = extractCourierCodAmount(data, ord.price);
+          if (detectedCod !== null) {
+            updateStmt.run(detectedCod, ord.id);
+            detectedList.push({
+              id: ord.id,
+              ref_number: ord.ref_number,
+              price: ord.price,
+              booked_cod_amount: detectedCod,
+              advance_diff: Math.round((ord.price - detectedCod) * 100) / 100,
+            });
+          }
+        } catch (_) {}
+      }));
+    }
+
+    res.json({
+      success: true,
+      scanned,
+      totalCandidates: candidates.length,
+      detected: detectedList.length,
+      orders: detectedList,
+      message: detectedList.length > 0
+        ? `Detected ${detectedList.length} advance/custom-COD order(s) out of ${scanned} scanned.`
+        : `Scanned ${scanned} recent PostEx orders — no new unrecorded advances found.`,
+    });
+  } catch (err) {
+    console.error('[backfill-booked-cod] Error:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 module.exports = router;

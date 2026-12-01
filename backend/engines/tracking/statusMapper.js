@@ -89,6 +89,29 @@ function isFinalStatus(status) {
 
 const isDeadStatus = isFinalStatus;
 
+// Extract courier's booked COD amount from live tracking API payloads (PostEx invoicePayment, Instaworld/Leopards/TCS cod_amount).
+// Only returns a value when it differs from Shopify orderPrice by > 0.9 PKR (indicating advance / custom COD).
+function extractCourierCodAmount(payload, orderPrice) {
+  const price = Number(orderPrice) || 0;
+  if (!payload || price <= 0.9) return null;
+  const sources = [payload?.dist, payload?.data, payload];
+  const keys = ['invoicePayment', 'codAmount', 'cod_amount', 'booked_packet_collect_amount', 'collect_amount'];
+  for (const src of sources) {
+    if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+    for (const k of keys) {
+      const raw = src[k];
+      if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+        const num = Number(raw);
+        if (Number.isFinite(num) && num >= 0) {
+          const rounded = Math.round(num * 100) / 100;
+          return Math.abs(rounded - price) > 0.9 ? rounded : null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 module.exports = {
   DEAD_STATUSES,
   EARLY_STATUSES,
@@ -96,6 +119,7 @@ module.exports = {
   loadStatusMaps,
   applyMap,
   isFinalStatus,
-  isDeadStatus
+  isDeadStatus,
+  extractCourierCodAmount
 };
 
