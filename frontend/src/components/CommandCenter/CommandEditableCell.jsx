@@ -182,27 +182,34 @@ export const PaidAmountCell = React.memo(function PaidAmountCell({ order, onSave
     <div onClick={() => { setIsEditing(true); if (onInteraction) onInteraction(); }} style={{ cursor: 'pointer', fontWeight: 600 }}>
       <div>Rs {Math.round(paidAmt).toLocaleString()}</div>
       {showCustomCodHint && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2 }}>
-          <div
-            style={{ fontSize: '0.63rem', color: '#b45309', fontWeight: 700, lineHeight: 1.2 }}
-            title={`Booked COD Rs ${Math.round(bookedCod).toLocaleString()} vs Order Price Rs ${Math.round(orderPrice).toLocaleString()}. Cross-verify Rs ${Math.abs(advDiff).toLocaleString()} advance in bank, then verify below.`}
-          >
-            💵 COD Rs {Math.round(bookedCod).toLocaleString()}{advDiff > 0 ? ` · Adv ${advDiff.toLocaleString()}` : ''}
+        <div
+          style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 3, whiteSpace: 'normal', lineHeight: 1.25 }}
+          title={`Booked COD Rs ${Math.round(bookedCod).toLocaleString()} vs Order Price Rs ${Math.round(orderPrice).toLocaleString()}. Cross-verify Rs ${Math.abs(advDiff).toLocaleString()} advance in bank, then verify below.`}
+        >
+          <div style={{ fontSize: '0.64rem', color: '#92400e', fontWeight: 700, whiteSpace: 'nowrap' }}>
+            💵 COD Rs {Math.round(bookedCod).toLocaleString()}
           </div>
+          {advDiff > 0 && (
+            <div style={{ fontSize: '0.64rem', color: '#b45309', fontWeight: 800, whiteSpace: 'nowrap' }}>
+              🏦 Adv Rs {advDiff.toLocaleString()}
+            </div>
+          )}
           {typeof onOpenVerifyAdvance === 'function' && (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onOpenVerifyAdvance(order); }}
               style={{
                 alignSelf: 'flex-start',
-                padding: '1px 6px',
+                marginTop: 1,
+                padding: '2px 7px',
                 borderRadius: 5,
                 border: '1px solid rgba(16,185,129,0.45)',
                 background: 'rgba(16,185,129,0.14)',
                 color: '#059669',
-                fontSize: '0.61rem',
+                fontSize: '0.62rem',
                 fontWeight: 800,
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
               }}
               title="Verify bank advance receipt & mark full paid"
             >
