@@ -22,11 +22,14 @@ export default function ApiStatusBanner() {
 
   useEffect(() => {
     const interval = setInterval(checkStatus, 60000); // Check every 60s (paused when tab hidden)
-    checkStatus();
-    return () => clearInterval(interval);
+    const initialTimer = setTimeout(checkStatus, 2500); // Stagger initial ping so it never collides with page mount API burst
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, []);
 
-  const isHidden = status === 'online' && (latency < 3000 || latency === null);
+  const isHidden = status === 'online' && (latency < 4000 || latency === null);
 
   return (
     <div className={`api-status-banner ${status}`} style={{

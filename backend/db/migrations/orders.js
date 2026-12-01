@@ -1713,6 +1713,25 @@ module.exports = [
     } catch (e) {
       console.error('Migration #62 failed:', e.message);
     }
+  },
+
+  // 63. Performance Indexes for Operations Cockpit Dashboard & Shipper Advice (eliminates full scans & event-loop stalls)
+  (db) => {
+    try {
+      const stmts = [
+        'CREATE INDEX IF NOT EXISTS idx_returns_log_store_created ON returns_log(store_id, created_at)',
+        'CREATE INDEX IF NOT EXISTS idx_returns_log_order_id ON returns_log(order_id)',
+        'CREATE INDEX IF NOT EXISTS idx_po_items_store_sku ON purchase_order_items(store_id, sku)',
+        'CREATE INDEX IF NOT EXISTS idx_watchdog_store_tracking ON watchdog_results(store_id, tracking_number)',
+        'CREATE INDEX IF NOT EXISTS idx_orders_store_tracking ON orders(store_id, tracking_number)',
+      ];
+      for (const sql of stmts) {
+        try { db.exec(sql); } catch (_) {}
+      }
+      console.log('✅ [Migration #63] Dashboard & Shipper Advice composite indexes verified.');
+    } catch (e) {
+      console.error('Migration #63 failed:', e.message);
+    }
   }
 ];
 

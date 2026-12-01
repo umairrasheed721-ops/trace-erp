@@ -49,7 +49,7 @@ export default function Dashboard() {
     if (isManual) setRefreshing(true)
     else setLoading(true)
     try {
-      const res = await fetch(`/api/stores/${activeStoreId}/ops-dashboard?range=${encodeURIComponent(selectedRange)}`)
+      const res = await fetch(`/api/stores/${activeStoreId}/ops-dashboard?range=${encodeURIComponent(selectedRange)}${isManual ? '&refresh=1' : ''}`)
       if (!res.ok) throw new Error('Failed to load operations dashboard')
       const json = await res.json()
       setData(json)
