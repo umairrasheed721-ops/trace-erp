@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 import GhostSkuGuide from '../components/GhostSkuGuide'
 import CommittedOrdersModal from '../components/CommittedOrdersModal'
@@ -182,7 +183,11 @@ function ModalShell({ title, subtitle, onClose, maxWidth = 640, children }) {
 
 export default function PoLedgerManager() {
   const { token, addToast, activeStoreId } = useApp()
-  const [activeTab, setActiveTab] = useState('pos') // 'pos' | 'suppliers' | 'ledger' | 'inventory'
+  const location = useLocation()
+  const [activeTab, setActiveTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return ['pos', 'suppliers', 'ledger', 'inventory'].includes(t) ? t : 'pos'
+  }) // 'pos' | 'suppliers' | 'ledger' | 'inventory'
   const [loading, setLoading] = useState(false)
 
   // Core state
@@ -196,8 +201,9 @@ export default function PoLedgerManager() {
   const [invLedger, setInvLedger] = useState([])
 
   // Filters
-  const [invSearch, setInvSearch] = useState('')
-  const [invFilter, setInvFilter] = useState('all') // 'all' | 'in_stock' | 'out_of_stock' | 'backorder' | 'linked' | 'missing_id' | 'has_fifo'
+  const [invSearch, setInvSearch] = useState(() => new URLSearchParams(window.location.search).get('search') || '')
+  const [invFilter, setInvFilter] = useState(() => new URLSearchParams(window.location.search).get('invFilter') || 'all') // 'all' | 'po_missing' | 'in_stock' | 'out_of_stock' | 'backorder' | 'linked' | 'missing_id' | 'has_fifo'
+  const [poStatusFilter, setPoStatusFilter] = useState(() => new URLSearchParams(window.location.search).get('poStatus') || 'all') // 'all' | 'open' | 'draft' | 'ordered' | 'partial' | 'received' | 'cancelled'
   const [invViewMode, setInvViewMode] = useState('grouped') // 'grouped' | 'flat'
   const [expandedInvParents, setExpandedInvParents] = useState(() => new Set())
   const [selectedInvIds, setSelectedInvIds] = useState(() => new Set())
@@ -343,8 +349,25 @@ export default function PoLedgerManager() {
       setCommittedModal({ open: false, loading: false, data: null })
     }
     fetchCore()
-    fetchInventory('')
+    const initialSearch = storeChanged ? '' : (new URLSearchParams(window.location.search).get('search') || '')
+    fetchInventory(initialSearch, Boolean(initialSearch))
   }, [activeStoreId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync URL query parameters (Dashboard 1-to-1 drilldowns)
+  useEffect(() => {
+    const p = new URLSearchParams(location.search)
+    const tabParam = p.get('tab')
+    const invFilterParam = p.get('invFilter')
+    const poStatusParam = p.get('poStatus')
+    const searchParam = p.get('search')
+    if (!tabParam && !invFilterParam && !poStatusParam && searchParam === null) return
+    if (tabParam && ['pos', 'suppliers', 'ledger', 'inventory'].includes(tabParam)) setActiveTab(tabParam)
+    if (invFilterParam) setInvFilter(invFilterParam)
+    else if (tabParam === 'inventory') setInvFilter('all')
+    if (poStatusParam) setPoStatusFilter(poStatusParam)
+    else if (tabParam === 'pos') setPoStatusFilter('all')
+    if (searchParam !== null) setInvSearch(searchParam)
+  }, [location.search])
 
   useEffect(() => {
     fetchLedger()
@@ -1308,6 +1331,8 @@ export default function PoLedgerManager() {
       const comm = Number(item.committed_qty) || 0
       const onHand = item.on_hand_qty !== undefined && item.on_hand_qty !== null ? Number(item.on_hand_qty) : (qty + comm)
       const hasVarId = Boolean(String(item.shopify_variant_id || '').trim())
+      const isActive = !item.status || String(item.status).toLowerCase() === 'active'
+      if (invFilter === 'po_missing') return isActive && qty > 0 && !Number(item.has_po)
       if (invFilter === 'in_stock') return onHand > 0
       if (invFilter === 'out_of_stock') return onHand <= 0 && qty === 0
       if (invFilter === 'backorder') return qty < 0
@@ -1317,6 +1342,12 @@ export default function PoLedgerManager() {
       return true
     })
   }, [inventory, invFilter])
+
+  const filteredPos = useMemo(() => {
+    if (poStatusFilter === 'all') return pos
+    if (poStatusFilter === 'open') return pos.filter(p => ['draft', 'ordered', 'partial'].includes(String(p.status || '').toLowerCase()))
+    return pos.filter(p => String(p.status || '').toLowerCase() === poStatusFilter)
+  }, [pos, poStatusFilter])
 
   const groupedWarehouseInventory = useMemo(() => {
     // Detect shared prefix on legacy rows where variant_title is empty and parent_title contains " - "
@@ -1680,15 +1711,44 @@ export default function PoLedgerManager() {
               )}
             </div>
 
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              Partial receiving supported · Strict FIFO batch costing (oldest PO batch consumed first)
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <select
+                value={poStatusFilter}
+                onChange={e => setPoStatusFilter(e.target.value)}
+                style={{ ...inputStyle, width: 'auto', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+              >
+                <option value="all">PO Status: All ({pos.length})</option>
+                <option value="open">Open POs (Draft / Ordered / Partial)</option>
+                <option value="draft">Draft POs</option>
+                <option value="ordered">Ordered</option>
+                <option value="partial">Partial Received</option>
+                <option value="received">Received</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+              {poStatusFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setPoStatusFilter('all')}
+                  style={{
+                    padding: '5px 10px', borderRadius: 8, fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
+                    background: 'rgba(220,38,38,0.1)', color: '#dc2626', border: '1px solid rgba(220,38,38,0.28)',
+                  }}
+                >
+                  ✕ Clear Filter ({filteredPos.length})
+                </button>
+              )}
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Partial receiving supported · Strict FIFO batch costing
+              </span>
+            </div>
           </div>
 
           <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden' }}>
-            {pos.length === 0 ? (
+            {filteredPos.length === 0 ? (
               <div style={{ padding: '38px 20px', textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
-                No Purchase Orders yet. Start with <strong>1-Click Baseline PO</strong> for existing shelf stock, then create normal POs for new supplier shipments.
+                {poStatusFilter !== 'all'
+                  ? `No Purchase Orders match filter "${poStatusFilter.toUpperCase()}".`
+                  : <>No Purchase Orders yet. Start with <strong>1-Click Baseline PO</strong> for existing shelf stock, then create normal POs for new supplier shipments.</>}
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
@@ -1706,7 +1766,7 @@ export default function PoLedgerManager() {
                     </tr>
                   </thead>
                   <tbody>
-                    {pos.map(p => {
+                    {filteredPos.map(p => {
                       const st = PO_STATUS_BADGE[p.status] || PO_STATUS_BADGE.ordered
                       const canReceive = !p.is_baseline && ['ordered', 'partial'].includes(p.status)
                       const canPay = !p.is_baseline && Boolean(p.supplier_id) && p.status !== 'cancelled' && p.remaining_payable > 0
@@ -2326,6 +2386,7 @@ export default function PoLedgerManager() {
                 style={{ ...inputStyle, width: 'auto', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
               >
                 <option value="all">Filter: All ({inventory.length})</option>
+                <option value="po_missing">📒 PO Missing (In-Stock, No PO)</option>
                 <option value="in_stock">In Stock (&gt; 0)</option>
                 <option value="out_of_stock">Out of Stock (0)</option>
                 <option value="backorder">Backorder (&lt; 0)</option>
@@ -2333,6 +2394,14 @@ export default function PoLedgerManager() {
                 <option value="missing_id">Missing SKU / ID</option>
                 <option value="has_fifo">Active FIFO Batches</option>
               </select>
+              {invFilter !== 'all' && (
+                <span style={{
+                  padding: '4px 10px', borderRadius: 99, fontSize: 11.5, fontWeight: 800,
+                  background: 'rgba(245,158,11,0.14)', color: 'var(--text-primary)', border: '1px solid rgba(245,158,11,0.38)',
+                }}>
+                  🎯 {filteredWarehouseInventory.length.toLocaleString()} matching SKUs
+                </span>
+              )}
               <select
                 value={invViewMode}
                 onChange={e => setInvViewMode(e.target.value)}

@@ -103,6 +103,98 @@ const REFUSAL_KEYWORDS = [
   'rejected by customer'
 ];
 
+// Shared lightweight Shipper Advice classifier so Dashboard & /advice stay 100% 1-to-1 in parity
+function getShipperAdviceSummaryCounts(storeId) {
+  const sid = Number(storeId) || 1;
+  try {
+    const blacklistSet = new Set(
+      db.prepare('SELECT tracking_number FROM blacklist WHERE store_id = ?').all(sid).map(r => r.tracking_number)
+    );
+    const orders = db.prepare(`
+      SELECT id, ref_number, tracking_number, delivery_status, courier_status, notes, status_date, order_date, tracking_history
+      FROM orders
+      WHERE store_id = ?
+        AND tracking_number IS NOT NULL AND tracking_number != '' AND tracking_number != '—'
+        AND LOWER(COALESCE(courier_status, '')) NOT LIKE '%delivered%'
+        AND LOWER(COALESCE(courier_status, '')) NOT IN ('return received', 'returned', 'rto received', 'return received at hub', 'return received at warehouse')
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('delivered', 'return received', 'returned', 'cancelled')
+        AND datetime(COALESCE(status_date, order_date)) >= datetime('now', '-45 days')
+    `).all(sid);
+
+    let adviceRequired = 0;
+    let refusedVerification = 0;
+
+    for (const o of orders) {
+      if (
+        (o.tracking_number && blacklistSet.has(o.tracking_number)) ||
+        (o.ref_number && blacklistSet.has(o.ref_number)) ||
+        (o.id && blacklistSet.has(String(o.id)))
+      ) continue;
+
+      const courierStatusLower = (o.courier_status || '').toLowerCase().trim();
+      const notesLower = (o.notes || '').toLowerCase().trim();
+      const orderDateStr = (o.order_date || '').toLowerCase().trim();
+      if (
+        orderDateStr.includes('2024') || orderDateStr.includes('2023') || orderDateStr.includes('2022') ||
+        notesLower.includes('2024') || notesLower.includes('2023') || notesLower.includes('2022')
+      ) continue;
+
+      let latestHistStatusLower = '';
+      let fullHistFeedLower = '';
+      if (o.tracking_history) {
+        try {
+          const hist = typeof o.tracking_history === 'string' ? JSON.parse(o.tracking_history) : o.tracking_history;
+          if (Array.isArray(hist) && hist.length > 0) {
+            const messages = hist.map(h =>
+              h.transactionStatusMessage || h.statusMessage || h.message ||
+              h.transactionStatus || h.status || h.activity ||
+              h.description || h.remarks || ''
+            ).filter(Boolean);
+            fullHistFeedLower = messages.join(' ').toLowerCase().trim();
+            const last = hist[hist.length - 1];
+            const lastMsg = last.transactionStatusMessage || last.statusMessage || last.message ||
+              last.transactionStatus || last.status || last.activity ||
+              last.description || last.remarks || '';
+            latestHistStatusLower = lastMsg.toLowerCase().trim();
+          }
+        } catch (_) {}
+      }
+
+      const effectiveStatus = latestHistStatusLower || courierStatusLower;
+      const combinedHistoryFeed = `${courierStatusLower} ${effectiveStatus} ${fullHistFeedLower} ${notesLower}`;
+
+      const isReattemptSent = notesLower.includes('reattempt') || notesLower.includes('re-attempt') ||
+        courierStatusLower.includes('reattempt') || courierStatusLower.includes('re-attempt') ||
+        fullHistFeedLower.includes('reattempt') || fullHistFeedLower.includes('re-attempt') ||
+        combinedHistoryFeed.includes('reattempt') || combinedHistoryFeed.includes('re-attempt');
+
+      const isReturnRequested = notesLower.includes('return requested by merchant') ||
+        notesLower.includes('return:') || notesLower.includes('return requested') ||
+        combinedHistoryFeed.includes('return requested') || combinedHistoryFeed.includes('merchant requested return') ||
+        combinedHistoryFeed.includes('merchant request for return') || combinedHistoryFeed.includes('waiting for return') ||
+        combinedHistoryFeed.includes('return process initiated') || combinedHistoryFeed.includes('return in process') ||
+        combinedHistoryFeed.includes('return initiated') || combinedHistoryFeed.includes('return in transit') ||
+        combinedHistoryFeed.includes('return to shipper') || combinedHistoryFeed.includes('return to ') ||
+        combinedHistoryFeed.includes('rts');
+
+      if (isReattemptSent || isReturnRequested) continue;
+
+      const courierOnlyFeed = `${courierStatusLower} ${effectiveStatus}`;
+      if (REFUSAL_KEYWORDS.some(k => courierOnlyFeed.includes(k))) {
+        refusedVerification++;
+      } else if (ADVICE_COURIER_KEYWORDS.some(k => courierOnlyFeed.includes(k))) {
+        adviceRequired++;
+      }
+    }
+
+    return { advice_required: adviceRequired, refused_verification: refusedVerification };
+  } catch (_) {
+    return { advice_required: 0, refused_verification: 0 };
+  }
+}
+
+router.getShipperAdviceSummaryCounts = getShipperAdviceSummaryCounts;
+
 /**
  * GET /api/shipper-advice?store_id=1
  * ZERO ERP STATUS DEPENDENCY ENGINE:

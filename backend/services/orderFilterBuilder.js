@@ -13,15 +13,49 @@ function getOrderFilters(req) {
   if (status && status !== 'All Statuses' && status !== '') {
     const s = status.toUpperCase().trim();
     if (s.includes('ACTIVE PIPELINE')) {
-      whereClauses.push("o.tracking_number IS NOT NULL AND o.tracking_number != '' AND o.tracking_number != '—' AND LOWER(o.delivery_status) NOT IN ('delivered', 'return received', 'cancelled', 'returned', 'void', 'voided')");
+      whereClauses.push("o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—') AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered', 'return received', 'cancelled', 'returned', 'void', 'voided')");
     } else if (s.includes('UNBOOKED')) {
-      whereClauses.push("(o.tracking_number IS NULL OR o.tracking_number = '' OR o.tracking_number = '—') AND LOWER(o.delivery_status) NOT IN ('delivered', 'return received', 'cancelled', 'returned', 'void', 'voided')");
+      whereClauses.push("(o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—')) AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered', 'return received', 'cancelled', 'returned', 'void', 'voided')");
+    } else if (s.includes('[MISSING PARCEL 7D]')) {
+      whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) = 'returned' AND (julianday('now') - julianday(datetime(COALESCE(NULLIF(o.status_date,''), o.order_date)))) >= 7");
+    } else if (s.includes('[CONFIRMED TODAY]')) {
+      whereClauses.push("(LOWER(COALESCE(o.delivery_status,'')) = 'confirmed' OR (LOWER(COALESCE(o.tags,'')) LIKE '%ready to book%' AND LOWER(COALESCE(o.delivery_status,'pending')) IN ('pending',''))) AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')");
+    } else if (s.includes('[BOOKED TODAY]')) {
+      whereClauses.push("LOWER(COALESCE(o.delivery_status,'')) = 'booked' AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')");
+    } else if (s.includes('[DELIVERED TODAY]')) {
+      whereClauses.push("LOWER(COALESCE(o.delivery_status,'')) = 'delivered' AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')");
+    } else if (s.includes('[RESTOCKED TODAY]')) {
+      whereClauses.push("((LOWER(COALESCE(o.delivery_status,'')) = 'return received' AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')) OR o.id IN (SELECT order_id FROM returns_log WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours')))");
+    } else if (s.includes('[CANCELLED TODAY]')) {
+      whereClauses.push("LOWER(COALESCE(o.delivery_status,'')) IN ('cancelled','void','voided') AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')");
+    } else if (s.includes('[CANCELLED ALL]')) {
+      whereClauses.push("LOWER(COALESCE(o.delivery_status,'')) IN ('cancelled','void','voided')");
+    } else if (s.includes('[COURIER DISPATCHED]')) {
+      whereClauses.push("o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—') AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('cancelled', 'void', 'voided')");
+    } else if (s.includes('[COURIER DELIVERED]')) {
+      whereClauses.push("o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—') AND LOWER(COALESCE(o.delivery_status, '')) = 'delivered'");
+    } else if (s.includes('[COURIER RETURNED]')) {
+      whereClauses.push("o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—') AND LOWER(COALESCE(o.delivery_status, '')) IN ('returned', 'return received')");
+    } else if (s.includes('[COURIER MISSING]')) {
+      whereClauses.push("o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—') AND LOWER(COALESCE(o.delivery_status, '')) = 'returned'");
+    } else if (s.includes('[COURIER UNPAID]')) {
+      whereClauses.push("o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—') AND LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%' AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND (o.payment_status IS NULL OR o.payment_status NOT IN ('Payment Posted', 'Refunded', 'Returned'))");
+    } else if (s.includes('[CS CALLED TODAY]')) {
+      whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours'))");
+    } else if (s.includes('[CS CONFIRMED TODAY]')) {
+      whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours') AND outcome = 'confirmed')");
+    } else if (s.includes('[CS NO ANSWER TODAY]')) {
+      whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours') AND outcome = 'no_answer')");
+    } else if (s.includes('[CS CALLBACK TODAY]')) {
+      whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours') AND outcome = 'callback')");
+    } else if (s.includes('[CS CANCELLED TODAY]')) {
+      whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours') AND outcome = 'cancelled')");
     } else if (s.includes('[RETURNED]')) {
-      whereClauses.push("LOWER(o.delivery_status) IN ('return received', 'returned')");
+      whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) IN ('return received', 'returned')");
     } else if (s.includes('[STUCK PIPELINE]')) {
       whereClauses.push(`
-        o.tracking_number IS NOT NULL AND o.tracking_number != ''
-        AND LOWER(o.delivery_status) NOT IN ('delivered','return received','paid','pending','cancelled','returned','void','voided')
+        o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
+        AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','return received','paid','pending','cancelled','returned','void','voided')
         AND datetime(COALESCE(o.status_date, o.order_date)) < datetime('now', '-48 hours')
         AND o.tracking_number NOT IN (SELECT tracking_number FROM blacklist WHERE store_id = o.store_id)
       `);
@@ -32,6 +66,7 @@ function getOrderFilters(req) {
           FROM watchdog_results 
           WHERE store_id = o.store_id AND verdict LIKE '%FAKE%'
         )
+        AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered', 'returned', 'return received', 'cancelled')
       `);
     } else if (s.includes('[PAID]')) {
       whereClauses.push("o.paid_amount > 0 AND (o.payment_status IN ('Paid', 'Payment Posted') OR LOWER(o.delivery_status) = 'delivered')");
@@ -52,40 +87,50 @@ function getOrderFilters(req) {
     } else if (s.includes('[DISPATCHED]')) {
       whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) NOT IN ('pending', 'cancelled', 'booked')");
     } else if (s.includes('[REPLACEMENT ONLY]')) {
-      whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%replacement%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement-cleared%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement_cleared%'");
+      whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%replacement%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement-cleared%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement_cleared%' AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled'");
     } else if (s.includes('[OVERDUE REPLACEMENT]')) {
-      whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%replacement%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement-cleared%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement_cleared%' AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled' AND (julianday('now') - julianday(substr(o.order_date, 1, 10))) >= 7");
+      whereClauses.push("LOWER(COALESCE(o.tags, '')) LIKE '%replacement%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement-cleared%' AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement_cleared%' AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled' AND (julianday('now') - julianday(substr(COALESCE(NULLIF(o.order_date,''), o.created_timestamp), 1, 10))) >= 7");
     } else if (s.includes('READY TO BOOK')) {
-      whereClauses.push("(LOWER(o.delivery_status) = 'confirmed' OR (LOWER(COALESCE(o.tags, '')) LIKE '%ready to book%' AND LOWER(COALESCE(o.delivery_status, 'pending')) IN ('pending', ''))) AND (o.tracking_number IS NULL OR o.tracking_number = '' OR o.tracking_number = '—')");
+      whereClauses.push("(LOWER(COALESCE(o.delivery_status, '')) = 'confirmed' OR (LOWER(COALESCE(o.tags, '')) LIKE '%ready to book%' AND LOWER(COALESCE(o.delivery_status, 'pending')) IN ('pending', ''))) AND (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))");
     } else if (s.includes('NO TRACKING')) {
-      whereClauses.push("(o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—')) AND LOWER(o.delivery_status) != 'cancelled'");
+      whereClauses.push("(o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—')) AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled'");
     } else if (s.includes('UNPAID DELIVERED')) {
-      whereClauses.push("LOWER(o.delivery_status) LIKE '%delivered%' AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND (o.payment_status IS NULL OR (o.payment_status != 'Payment Posted' AND o.payment_status != 'Refunded' AND o.payment_status != 'Returned'))");
+      whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%' AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND (o.payment_status IS NULL OR (o.payment_status != 'Payment Posted' AND o.payment_status != 'Refunded' AND o.payment_status != 'Returned'))");
     } else if (s.includes('ADVANCE VERIFY')) {
       whereClauses.push("o.booked_cod_amount IS NOT NULL AND ABS(COALESCE(o.price, 0) - COALESCE(o.booked_cod_amount, 0)) > 0.9 AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('cancelled', 'returned', 'return received')");
     } else if (s.includes('UNFULFILLED TRACKED')) {
       whereClauses.push("o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—') AND LOWER(COALESCE(o.delivery_status, '')) != 'cancelled' AND LOWER(COALESCE(o.fulfillment_status, 'unfulfilled')) IN ('', 'unfulfilled', 'partial')");
     } else if (s.includes('MISSING COST')) {
-      whereClauses.push("LOWER(o.delivery_status) NOT IN ('cancelled', 'returned', 'return received', 'rto') AND (o.cost IS NULL OR o.cost = 0) AND o.items_count > 0");
+      whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) NOT IN ('cancelled', 'returned', 'return received', 'rto') AND (o.cost IS NULL OR o.cost <= 0) AND COALESCE(o.items_count, 0) > 0");
     } else if (s.includes('OVERDUE PAYOUT')) {
-      whereClauses.push("LOWER(o.delivery_status) LIKE '%delivered%' AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND (o.payment_status IS NULL OR (o.payment_status != 'Payment Posted' AND o.payment_status != 'Refunded' AND o.payment_status != 'Returned')) AND (julianday('now') - julianday(datetime(COALESCE(o.status_date, o.order_date)))) > 10");
+      whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%' AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9 AND (o.payment_status IS NULL OR (o.payment_status != 'Payment Posted' AND o.payment_status != 'Refunded' AND o.payment_status != 'Returned')) AND (julianday('now') - julianday(datetime(COALESCE(o.status_date, o.order_date)))) > 10");
     } else if (s.includes('MISSING CHARGES')) {
-      whereClauses.push("(o.courier_fee IS NULL OR o.courier_fee < 1) AND LOWER(o.delivery_status) NOT IN ('pending', 'cancelled') AND o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')");
+      whereClauses.push("(o.courier_fee IS NULL OR o.courier_fee < 1) AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('pending', 'cancelled') AND o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')");
     } else if (s.includes('[IN TRANSIT]') || s === 'TRANSIT' || s.includes('IN TRANSIT')) {
       whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) IN ('shipped', 'out for delivery', 'in transit', 'attempted', 'shipper advice', 'return initiated', 'return in transit', 'reattempt requested', 'undelivered', 'dispatched', 'refused', 'delivery under review', 'failed', 'rto')");
     } else {
       const statuses = status.split(',').map(st => st.trim().toLowerCase());
       if (statuses.length > 1) {
-        whereClauses.push(`LOWER(o.delivery_status) IN (${statuses.map(() => '?').join(',')})`);
+        whereClauses.push(`LOWER(COALESCE(o.delivery_status, 'pending')) IN (${statuses.map(() => '?').join(',')})`);
         statuses.forEach(st => queryParams.push(st));
+      } else if (statuses[0] === 'pending') {
+        whereClauses.push("LOWER(COALESCE(NULLIF(TRIM(o.delivery_status), ''), 'pending')) = 'pending'");
       } else {
-        whereClauses.push('LOWER(o.delivery_status) = ?');
+        whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) = ?");
         queryParams.push(statuses[0]);
       }
     }
   }
 
-  if (courier) { whereClauses.push('LOWER(o.courier) = ?'); queryParams.push(courier.toLowerCase()); }
+  if (courier) {
+    const cLow = courier.toLowerCase().trim();
+    if (cLow === 'unassigned') {
+      whereClauses.push("(o.courier IS NULL OR TRIM(o.courier) = '')");
+    } else {
+      whereClauses.push('LOWER(TRIM(o.courier)) = ?');
+      queryParams.push(cLow);
+    }
+  }
   if (start_date) { whereClauses.push("date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= ?"); queryParams.push(start_date); }
   if (end_date) { whereClauses.push("date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) <= ?"); queryParams.push(end_date); }
   
@@ -184,8 +229,13 @@ function getOrderFilters(req) {
     queryParams.push(`%${req.query.tag.trim().toLowerCase()}%`);
   }
 
-  // Column-specific filters
-  ['ref_number', 'customer_name', 'city', 'phone', 'email', 'courier', 'tracking_number', 'notes', 'tags'].forEach(field => {
+  if (req.query.cs_agent && req.query.cs_agent.trim()) {
+    whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours') AND LOWER(TRIM(agent_name)) = ?)");
+    queryParams.push(req.query.cs_agent.trim().toLowerCase());
+  }
+
+  // Column-specific filters (courier is already handled accurately above including 'Unassigned')
+  ['ref_number', 'customer_name', 'city', 'phone', 'email', 'tracking_number', 'notes', 'tags'].forEach(field => {
     if (req.query[field]) {
       const val = req.query[field].toLowerCase().trim();
       const terms = (field === 'phone')

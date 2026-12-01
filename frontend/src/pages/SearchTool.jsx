@@ -25,8 +25,17 @@ import usePersistentState from '../hooks/usePersistentState'
 
 const DATE_PRESETS = ['Today','Yesterday','This Week','Last 7 Days','Last 30 Days','This Month','Last Month','This Year','Last Year','2025','2024','2023','All Time','Custom Range']
 const SORT_OPTIONS = ['Default','Newest First','Oldest First','Highest Price','Lowest Price']
-const SPECIAL_MODES = ['[ACTIVE PIPELINE]','[IN TRANSIT]','[STUCK PIPELINE]','[RETURNED]','[PAID]','[SURPLUS PAYOUT]','[ADVANCE VERIFY]','[UNFULFILLED TRACKED]','[READY TO BOOK]','[GHOST PIPELINE]','[NEEDS ADJUSTMENT]','[MISSING COST]','[AUDIT: MISSING CHARGES]','[WATCHDOG FRAUD]','[NO TRACKING]','[UNPAID DELIVERED]']
+const SPECIAL_MODES = [
+  '[ACTIVE PIPELINE]','[IN TRANSIT]','[STUCK PIPELINE]','[UNBOOKED]','[RETURNED]','[MISSING PARCEL 7D]',
+  '[PAID]','[SURPLUS PAYOUT]','[ADVANCE VERIFY]','[UNFULFILLED TRACKED]','[READY TO BOOK]',
+  '[REPLACEMENT ONLY]','[OVERDUE REPLACEMENT]','[OVERDUE PAYOUT]','[CANCELLED ALL]',
+  '[GHOST PIPELINE]','[NEEDS ADJUSTMENT]','[MISSING COST]','[AUDIT: MISSING CHARGES]','[WATCHDOG FRAUD]','[NO TRACKING]','[UNPAID DELIVERED]',
+  '[CONFIRMED TODAY]','[BOOKED TODAY]','[DELIVERED TODAY]','[RESTOCKED TODAY]','[CANCELLED TODAY]',
+  '[COURIER DISPATCHED]','[COURIER DELIVERED]','[COURIER RETURNED]','[COURIER MISSING]','[COURIER UNPAID]',
+  '[CS CALLED TODAY]','[CS CONFIRMED TODAY]','[CS NO ANSWER TODAY]','[CS CALLBACK TODAY]','[CS CANCELLED TODAY]'
+]
 const STATUS_OPTIONS = ['All Statuses',...SPECIAL_MODES,'Pending','Delivered','Return Received','Cancelled','Returned','Booked','Shipper Advice','Undelivered','Refused','Attempted']
+const EMPTY_COL_FILTERS = { ref_number: '', customer_name: '', tags: '', city: '', phone: '', status: '', courier: '', tracking_number: '', notes: '' }
 
 function useDebounce(value, delay) {
   const [debouncedValue, setDebouncedValue] = useState(value)
@@ -178,9 +187,11 @@ export default function SearchTool() {
     });
   }, [allOrders, sortKey, sortDir, sortMode]);
 
-  const [colFilters, setColFilters] = useState({
-    ref_number: '', customer_name: '', tags: '', city: '', phone: '', status: '', courier: '', tracking_number: '', notes: ''
-  })
+  const [colFilters, setColFilters] = useState(() => ({
+    ...EMPTY_COL_FILTERS,
+    ...(location.state?.colFilters || {}),
+  }))
+  const [csAgent, setCsAgent] = useState(() => location.state?.csAgent || '')
   const debouncedColFilters = useDebounce(colFilters, 500)
 
   /**
@@ -213,10 +224,12 @@ export default function SearchTool() {
     const customEndVal = options.customEnd !== undefined ? options.customEnd : customEnd;
     const keywordVal = options.keyword !== undefined ? options.keyword : keyword;
     const colFiltersVal = options.colFilters !== undefined ? options.colFilters : colFilters;
+    const csAgentVal = options.csAgent !== undefined ? options.csAgent : csAgent;
+    const pageVal = options.page !== undefined ? options.page : page;
 
     const queryStatus = statusVal === 'All Statuses' ? '' : statusVal;
     
-    // In clear mode, force-use keywordVal directly (which is '') to avoid debounced state delay
+    // In clear/programmatic mode, force-use keywordVal directly to avoid debounced state delay
     const currentKeyword = (wasProgrammatic || isClearingRef.current || options.clearKeyword) ? keywordVal : debouncedKeyword;
     const kw = currentKeyword ? currentKeyword.trim().replace(/^#/, '') : '';
     
@@ -224,11 +237,14 @@ export default function SearchTool() {
     const startDate = dateRange?.start ? formatYMD(dateRange.start) : '';
     const endDate = dateRange?.end ? formatYMD(dateRange.end) : '';
 
-    const activeColFilters = (isClearingRef.current || options.clearColFilters) ? colFiltersVal : debouncedColFilters;
-    const colFilterParams = Object.entries(activeColFilters)
-      .filter(([_, v]) => v && v.trim())
-      .map(([k, v]) => `&${k}=${encodeURIComponent(v.trim())}`)
+    const activeColFilters = (wasProgrammatic || isClearingRef.current || options.clearColFilters || options.colFilters !== undefined) ? colFiltersVal : debouncedColFilters;
+    const colFilterParams = Object.entries(activeColFilters || {})
+      .filter(([_, v]) => v && String(v).trim())
+      .map(([k, v]) => `&${k}=${encodeURIComponent(String(v).trim())}`)
       .join('');
+    const csAgentParam = csAgentVal && String(csAgentVal).trim()
+      ? `&cs_agent=${encodeURIComponent(String(csAgentVal).trim())}`
+      : '';
 
     const backendSortMap = {
       'ref_number': 'ref_number',
@@ -258,7 +274,7 @@ export default function SearchTool() {
     const sCol = backendSortMap[sortKey] || 'created_timestamp';
 
     const globalSearchParam = isGlobal ? '&global_search=true' : '';
-    const urlWithoutTimestamp = `/api/orders?store_id=${storeId}&limit=${limit}&page=${page}&status=${encodeURIComponent(queryStatus||'')}&search=${encodeURIComponent(kw)}&start_date=${startDate}&end_date=${endDate}&sort=${sCol}&sort_dir=${sortDir}${colFilterParams}${globalSearchParam}`;
+    const urlWithoutTimestamp = `/api/orders?store_id=${storeId}&limit=${limit}&page=${pageVal}&status=${encodeURIComponent(queryStatus||'')}&search=${encodeURIComponent(kw)}&start_date=${startDate}&end_date=${endDate}&sort=${sCol}&sort_dir=${sortDir}${colFilterParams}${csAgentParam}${globalSearchParam}`;
 
     if (!isRefresh && !wasProgrammatic && urlWithoutTimestamp === lastFetchedUrlRef.current) {
       console.log('📡 [SearchTool] Skipping redundant fetch for URL:', urlWithoutTimestamp);
@@ -286,7 +302,7 @@ export default function SearchTool() {
     const tableWrapper = document.querySelector('.table-wrapper');
     const currentScrollLeft = tableWrapper ? tableWrapper.scrollLeft : 0;
 
-    const url = `/api/orders?store_id=${storeId}&limit=${limit}&page=${page}&status=${encodeURIComponent(queryStatus||'')}&search=${encodeURIComponent(kw)}&start_date=${startDate}&end_date=${endDate}&sort=${sCol}&sort_dir=${sortDir}${colFilterParams}${globalSearchParam}&t=${Date.now()}`;
+    const url = `/api/orders?store_id=${storeId}&limit=${limit}&page=${pageVal}&status=${encodeURIComponent(queryStatus||'')}&search=${encodeURIComponent(kw)}&start_date=${startDate}&end_date=${endDate}&sort=${sCol}&sort_dir=${sortDir}${colFilterParams}${csAgentParam}${globalSearchParam}&t=${Date.now()}`;
 
     console.log('📡 [SearchTool] fetchOrders executing query. isRefresh:', isRefresh, 'wasProgrammatic:', wasProgrammatic, 'keyword:', kw, 'isSilent:', isSilent);
     
@@ -337,7 +353,7 @@ export default function SearchTool() {
       }
     }
   }, [
-    activeStoreId, status, debouncedKeyword, preset, customStart, customEnd, colFilters, debouncedColFilters,
+    activeStoreId, status, debouncedKeyword, preset, customStart, customEnd, colFilters, debouncedColFilters, csAgent,
     sortKey, sortDir, limit, page, setAllOrders, setTotalCount, setDebugWhere, setLoading, addToast, keyword, token
   ]);
 
@@ -1136,10 +1152,8 @@ export default function SearchTool() {
     setStatus('All Statuses');
     setCustomStart('');
     setCustomEnd('');
-    const emptyColFilters = {
-      ref_number: '', customer_name: '', city: '', phone: '', status: '', courier: '', tracking_number: '', notes: ''
-    };
-    setColFilters(emptyColFilters);
+    setColFilters({ ...EMPTY_COL_FILTERS });
+    setCsAgent('');
     setActiveAgingBucket(null);
     setKeyword('');
     setPage(1);
@@ -1154,7 +1168,9 @@ export default function SearchTool() {
       customStart: '',
       customEnd: '',
       keyword: '',
-      colFilters: emptyColFilters,
+      colFilters: { ...EMPTY_COL_FILTERS },
+      csAgent: '',
+      page: 1,
       isRefresh: true,
       wasProgrammatic: true,
       clearKeyword: true,
@@ -1171,14 +1187,13 @@ export default function SearchTool() {
     lastResetTsRef.current = resetTs;
     isClearingRef.current = true;
 
-    const emptyColFilters = {
-      ref_number: '', customer_name: '', tags: '', city: '', phone: '', status: '', courier: '', tracking_number: '', notes: ''
-    };
+    const emptyColFilters = { ...EMPTY_COL_FILTERS };
     setPreset('This Month');
     setStatus('Pending');
     setCustomStart('');
     setCustomEnd('');
     setColFilters(emptyColFilters);
+    setCsAgent('');
     setActiveAgingBucket(null);
     setKeyword('');
     setPage(1);
@@ -1192,6 +1207,8 @@ export default function SearchTool() {
       customEnd: '',
       keyword: '',
       colFilters: emptyColFilters,
+      csAgent: '',
+      page: 1,
       isRefresh: true,
       wasProgrammatic: true,
       clearKeyword: true,
@@ -1408,23 +1425,42 @@ export default function SearchTool() {
       lastProcessedUrlQueryRef.current = '';
       if (location.state && !location.state.resetToDefault && location.state !== lastProcessedStateRef.current) {
         lastProcessedStateRef.current = location.state;
-        const { preset: p, customStart: cs, customEnd: ce, status: s, keyword: kw, colFilters: cf } = location.state;
-        const hasDrilldownFields = p !== undefined || cs !== undefined || ce !== undefined || s !== undefined || kw !== undefined || cf !== undefined;
+        const { preset: p, customStart: cs, customEnd: ce, status: s, keyword: kw, colFilters: cf, csAgent: ca, fromDashboard } = location.state;
+        const hasDrilldownFields = p !== undefined || cs !== undefined || ce !== undefined || s !== undefined || kw !== undefined || cf !== undefined || ca !== undefined;
         if (hasDrilldownFields) {
-          if (p !== undefined) setPreset(p);
-          if (cs !== undefined) setCustomStart(cs);
-          if (ce !== undefined) setCustomEnd(ce);
-          if (s !== undefined) setStatus(s);
-          if (kw !== undefined) setKeyword(kw);
-          if (cf !== undefined) setColFilters(cf);
+          const nextPreset = p !== undefined ? p : (fromDashboard ? 'All Time' : undefined);
+          const nextStart = cs !== undefined ? cs : (fromDashboard ? '' : undefined);
+          const nextEnd = ce !== undefined ? ce : (fromDashboard ? '' : undefined);
+          const nextStatus = s !== undefined ? s : (fromDashboard ? 'All Statuses' : undefined);
+          const nextKw = kw !== undefined ? kw : (fromDashboard ? '' : undefined);
+          const nextColFilters = cf !== undefined ? { ...EMPTY_COL_FILTERS, ...cf } : (fromDashboard ? { ...EMPTY_COL_FILTERS } : undefined);
+          const nextCsAgent = ca !== undefined ? ca : (fromDashboard ? '' : undefined);
 
-          const overrides = { isRefresh: true, wasProgrammatic: true };
-          if (p !== undefined) overrides.preset = p;
-          if (cs !== undefined) overrides.customStart = cs;
-          if (ce !== undefined) overrides.customEnd = ce;
-          if (s !== undefined) overrides.status = s;
-          if (kw !== undefined) overrides.keyword = kw;
-          if (cf !== undefined) overrides.colFilters = cf;
+          if (nextPreset !== undefined) setPreset(nextPreset);
+          if (nextStart !== undefined) setCustomStart(nextStart);
+          if (nextEnd !== undefined) setCustomEnd(nextEnd);
+          if (nextStatus !== undefined) setStatus(nextStatus);
+          if (nextKw !== undefined) {
+            setKeyword(nextKw);
+            if (searchInputRef.current) searchInputRef.current.value = nextKw;
+          }
+          if (nextColFilters !== undefined) setColFilters(nextColFilters);
+          if (nextCsAgent !== undefined) setCsAgent(nextCsAgent);
+          if (fromDashboard) {
+            setActiveAgingBucket(null);
+            setGlobalSearch(false);
+            setPage(1);
+          }
+
+          const overrides = { isRefresh: true, wasProgrammatic: true, page: 1 };
+          if (nextPreset !== undefined) overrides.preset = nextPreset;
+          if (nextStart !== undefined) overrides.customStart = nextStart;
+          if (nextEnd !== undefined) overrides.customEnd = nextEnd;
+          if (nextStatus !== undefined) overrides.status = nextStatus;
+          if (nextKw !== undefined) { overrides.keyword = nextKw; overrides.clearKeyword = true; }
+          if (nextColFilters !== undefined) { overrides.colFilters = nextColFilters; overrides.clearColFilters = true; }
+          if (nextCsAgent !== undefined) overrides.csAgent = nextCsAgent;
+          if (fromDashboard) overrides.globalSearch = false;
           fetchOrders(overrides);
         }
       }
@@ -1527,7 +1563,7 @@ export default function SearchTool() {
     }
 
     // Guard against unchanged search config (prevents redundant re-fetching on parent re-renders/copy toasts)
-    const searchConfig = JSON.stringify({ activeStoreId, status, debouncedKeyword, preset, customStart, customEnd, page, debouncedColFilters, sortKey, sortDir });
+    const searchConfig = JSON.stringify({ activeStoreId, status, debouncedKeyword, preset, customStart, customEnd, page, debouncedColFilters, csAgent, sortKey, sortDir });
     const isUnchanged = lastSearchRef.current === searchConfig;
     if (isUnchanged && !isClearingFetch && !isProgrammaticRef.current) {
       console.log('📡 [SearchTool] Skipping redundant fetch watcher effect execution: searchConfig unchanged');
@@ -1551,7 +1587,7 @@ export default function SearchTool() {
       if (fetchTimeoutId) clearTimeout(fetchTimeoutId);
     };
   }, [
-    activeStoreId, status, debouncedKeyword, preset, customStart, customEnd, page, debouncedColFilters,
+    activeStoreId, status, debouncedKeyword, preset, customStart, customEnd, page, debouncedColFilters, csAgent,
     sortMode, refreshTrigger, fetchOrders
   ]);
 
@@ -2028,6 +2064,46 @@ export default function SearchTool() {
             toggleKPIs={toggleKPIs}
             onClear={handleClear}
           />
+        </div>
+      )}
+
+      {(colFilters.courier || csAgent) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10, alignItems: 'center' }}>
+          {colFilters.courier && (
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 99,
+              fontSize: '0.76rem', fontWeight: 800, background: 'rgba(59,130,246,0.14)',
+              color: 'var(--text-primary)', border: '1px solid rgba(59,130,246,0.38)',
+            }}>
+              🚚 Courier: {colFilters.courier}
+              <button
+                type="button"
+                onClick={() => {
+                  const next = { ...colFilters, courier: '' };
+                  setColFilters(next);
+                  fetchOrders({ colFilters: next, clearColFilters: true, wasProgrammatic: true, isRefresh: true, page: 1 });
+                }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 900, padding: '0 2px' }}
+              >✕</button>
+            </span>
+          )}
+          {csAgent && (
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 99,
+              fontSize: '0.76rem', fontWeight: 800, background: 'rgba(16,185,129,0.14)',
+              color: 'var(--text-primary)', border: '1px solid rgba(16,185,129,0.38)',
+            }}>
+              👤 CS Agent: {csAgent}
+              <button
+                type="button"
+                onClick={() => {
+                  setCsAgent('');
+                  fetchOrders({ csAgent: '', wasProgrammatic: true, isRefresh: true, page: 1 });
+                }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 900, padding: '0 2px' }}
+              >✕</button>
+            </span>
+          )}
         </div>
       )}
 

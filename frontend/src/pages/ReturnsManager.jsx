@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 import ReturnsGuidePanel from '../components/Returns/ReturnsGuidePanel'
 import ExchangeWorkspace from '../components/Returns/ExchangeWorkspace'
@@ -53,7 +53,11 @@ const fmtRs = (n) => `Rs ${Math.round(parseFloat(n || 0)).toLocaleString()}`
 export default function ReturnsManager() {
   const { activeStoreId, addToast } = useApp()
   const navigate = useNavigate()
-  const [activeTab, setActiveTab] = useState('queue') // 'queue' | 'exchange' | 'history' | 'guide'
+  const location = useLocation()
+  const [activeTab, setActiveTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return ['queue', 'exchange', 'history'].includes(t) ? t : 'queue'
+  }) // 'queue' | 'exchange' | 'history' | 'guide'
   const [trackingInput, setTrackingInput] = useState('')
   const [restockShopify, setRestockShopify] = useState(true)
   const [isProcessing, setIsProcessing] = useState(false)
@@ -87,9 +91,20 @@ export default function ReturnsManager() {
   const [clearingTagId, setClearingTagId] = useState(null)
   const [refundingShipping, setRefundingShipping] = useState(false)
 
-  const [datePreset, setDatePreset] = useState('7')
+  const [datePreset, setDatePreset] = useState(() => {
+    const d = new URLSearchParams(window.location.search).get('days')
+    return d || '7'
+  })
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
+
+  useEffect(() => {
+    const p = new URLSearchParams(location.search)
+    const t = p.get('tab')
+    const d = p.get('days')
+    if (t && ['queue', 'exchange', 'history'].includes(t)) setActiveTab(t)
+    if (d) setDatePreset(d)
+  }, [location.search])
 
   const buildRangeQuery = () => {
     let q = `store_id=${activeStoreId}&days=${datePreset}`

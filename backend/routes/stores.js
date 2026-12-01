@@ -799,14 +799,34 @@ router.get('/:id/ops-dashboard', (req, res) => {
   const storeId = Number(req.params.id) || 1;
   const range = String(req.query.range || '30d').toLowerCase();
 
-  let perfDateSql = '';
+  // Exact PKT (UTC+5) date helper so Dashboard & Command Center share 100% identical start/end boundaries
+  const pktDateShift = (daysAgo = 0) =>
+    new Date(Date.now() + 5 * 60 * 60 * 1000 - daysAgo * 86400000).toISOString().slice(0, 10);
+
+  const d0 = pktDateShift(0);
+  const d1 = pktDateShift(1);
+  const d2 = pktDateShift(2);
+  const d3 = pktDateShift(3);
+  const d4 = pktDateShift(4);
+  const d5 = pktDateShift(5);
+
+  let rangeStart = '';
+  let rangeEnd = '';
   if (range === 'today') {
-    perfDateSql = "AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= date('now', '+5 hours')";
+    rangeStart = d0;
+    rangeEnd = d0;
   } else if (range === '7d') {
-    perfDateSql = "AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= date('now', '+5 hours', '-7 days')";
+    rangeStart = pktDateShift(7);
+    rangeEnd = d0;
   } else if (range === '30d') {
-    perfDateSql = "AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= date('now', '+5 hours', '-30 days')";
+    rangeStart = pktDateShift(30);
+    rangeEnd = d0;
   }
+
+  const perfDateSql = (rangeStart && rangeEnd)
+    ? "AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= ? AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) <= ?"
+    : '';
+  const perfDateParams = (rangeStart && rangeEnd) ? [rangeStart, rangeEnd] : [];
 
   try {
     // 1. Live Operational Risk & Bottleneck Alerts (ALWAYS real-time backlog — 100% parity with orderFilterBuilder.js)
@@ -821,7 +841,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
         ROUND(SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned'
             THEN COALESCE(o.cost, 0) ELSE 0 END), 0) AS missing_parcels_cost,
 
-        -- Dispatch / Tracking Gaps (separate from Missing Parcels)
+        -- Dispatch / Tracking Gaps (100% parity with [UNBOOKED] & [UNFULFILLED TRACKED])
         SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
                   AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
             THEN 1 ELSE 0 END) AS unbooked_no_tracking,
@@ -830,25 +850,14 @@ router.get('/:id/ops-dashboard', (req, res) => {
                   AND LOWER(COALESCE(o.fulfillment_status, 'unfulfilled')) IN ('', 'unfulfilled', 'partial')
             THEN 1 ELSE 0 END) AS unfulfilled_tracked,
 
-        -- Stuck Parcel (>48h in transit) & Shipper Advice Required
+        -- Stuck Parcel (>48h in transit — 100% parity with [STUCK PIPELINE])
         SUM(CASE WHEN o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
                   AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','return received','paid','pending','cancelled','returned','void','voided')
                   AND datetime(COALESCE(o.status_date, o.order_date)) < datetime('now', '-48 hours')
                   AND o.tracking_number NOT IN (SELECT tracking_number FROM blacklist WHERE store_id = o.store_id)
             THEN 1 ELSE 0 END) AS stuck_parcels,
-        SUM(CASE WHEN o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
-                  AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','return received','cancelled','returned','void','voided')
-                  AND (
-                    LOWER(COALESCE(o.courier_status, '')) LIKE '%attempt%'
-                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%undeliver%'
-                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%refus%'
-                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%advice%'
-                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%review%'
-                    OR LOWER(COALESCE(o.courier_status, '')) LIKE '%incomplete%'
-                  )
-            THEN 1 ELSE 0 END) AS shipper_advice_needed,
 
-        -- Replacement Orders (Open + Overdue >= 7 days)
+        -- Replacement Orders (100% parity with [REPLACEMENT ONLY] & [OVERDUE REPLACEMENT])
         SUM(CASE WHEN LOWER(COALESCE(o.tags, '')) LIKE '%replacement%'
                   AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement-cleared%'
                   AND LOWER(COALESCE(o.tags, '')) NOT LIKE '%replacement_cleared%'
@@ -861,7 +870,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
                   AND (julianday('now') - julianday(substr(COALESCE(NULLIF(o.order_date,''), o.created_timestamp), 1, 10))) >= 7
             THEN 1 ELSE 0 END) AS overdue_replacements,
 
-        -- Payment Delays (Delivered COD Unpaid > 0.9 PKR tolerance + Overdue > 10 days + Advance Verify + Missing Courier Fee)
+        -- Payment Delays (0.9 PKR variance tolerance — 100% parity with [UNPAID DELIVERED], [OVERDUE PAYOUT], [ADVANCE VERIFY], [AUDIT: MISSING CHARGES])
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%'
                   AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9
                   AND (o.payment_status IS NULL OR o.payment_status NOT IN ('Payment Posted', 'Refunded', 'Returned'))
@@ -885,7 +894,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
                   AND o.tracking_number IS NOT NULL AND TRIM(o.tracking_number) NOT IN ('', '—')
             THEN 1 ELSE 0 END) AS missing_courier_charges,
 
-        -- Order Cost & Dispatch Readiness
+        -- Order Cost & Dispatch Readiness (100% parity with [MISSING COST] & [READY TO BOOK])
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('cancelled', 'returned', 'return received', 'rto')
                   AND (o.cost IS NULL OR o.cost <= 0) AND COALESCE(o.items_count, 0) > 0
             THEN 1 ELSE 0 END) AS zero_cost_orders,
@@ -894,59 +903,69 @@ router.get('/:id/ops-dashboard', (req, res) => {
                   AND (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
             THEN 1 ELSE 0 END) AS ready_to_book,
 
-        -- Pending Backlog Aging Buckets (Unbooked active orders)
+        -- Pending Backlog Aging Buckets (EXACT PKT date partitions matching Command Center [UNBOOKED] + Custom Range)
         SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
                   AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
-                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) <= 0
+                  AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= ?
             THEN 1 ELSE 0 END) AS age_d0,
         SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
                   AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
-                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) = 1
+                  AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) = ?
             THEN 1 ELSE 0 END) AS age_d1,
         SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
                   AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
-                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) = 2
+                  AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) = ?
             THEN 1 ELSE 0 END) AS age_d2,
         SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
                   AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
-                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) BETWEEN 3 AND 4
+                  AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= ?
+                  AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) <= ?
             THEN 1 ELSE 0 END) AS age_d3_4,
         SUM(CASE WHEN (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
                   AND LOWER(COALESCE(o.delivery_status, 'pending')) NOT IN ('delivered','return received','returned','cancelled','void','voided')
-                  AND CAST(julianday(date('now', '+5 hours')) - julianday(date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp))) AS INTEGER) >= 5
+                  AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) <= ?
             THEN 1 ELSE 0 END) AS age_d5_plus
       FROM orders o
       WHERE o.store_id = ?
-    `).get(storeId) || {};
+    `).get(d0, d1, d2, d4, d3, d5, storeId) || {};
 
-    // Watchdog fake-attempt fraud count
+    // Exact Shipper Advice parity with /api/shipper-advice?month=all
+    let shipperAdviceSummary = { advice_required: 0, refused_verification: 0 };
+    try {
+      const shipperAdviceRouter = require('./shipper-advice');
+      if (typeof shipperAdviceRouter.getShipperAdviceSummaryCounts === 'function') {
+        shipperAdviceSummary = shipperAdviceRouter.getShipperAdviceSummaryCounts(storeId);
+      }
+    } catch (_) {}
+
+    // Watchdog fake-attempt fraud count (100% parity with [WATCHDOG FRAUD])
     let watchdogFraud = 0;
     try {
       watchdogFraud = db.prepare(`
-        SELECT COUNT(DISTINCT o.id) AS cnt
+        SELECT COUNT(*) AS cnt
         FROM orders o
-        JOIN watchdog_results w ON w.tracking_number = o.tracking_number AND w.store_id = o.store_id
-        WHERE o.store_id = ? AND w.verdict LIKE '%FAKE%'
+        WHERE o.store_id = ?
+          AND o.tracking_number IN (
+            SELECT tracking_number FROM watchdog_results WHERE store_id = o.store_id AND verdict LIKE '%FAKE%'
+          )
           AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered', 'returned', 'return received', 'cancelled')
       `).get(storeId)?.cnt || 0;
     } catch (_) {}
 
-    // 2. Range-Filtered Operations & Fulfillment Performance Funnel
+    // 2. Range-Filtered Operations & Fulfillment Performance Funnel (100% parity with Command Center status filters)
     const perf = db.prepare(`
       SELECT
         COUNT(*) AS total_orders,
-        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, 'pending')) IN ('pending', 'confirmed', '')
-                  AND (o.tracking_number IS NULL OR TRIM(o.tracking_number) IN ('', '—'))
-            THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN LOWER(COALESCE(NULLIF(TRIM(o.delivery_status), ''), 'pending')) = 'pending' THEN 1 ELSE 0 END) AS pending,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'booked' THEN 1 ELSE 0 END) AS booked,
-        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('in transit','shipped','out for delivery','attempted','shipper advice','return initiated','return in transit','undelivered','dispatched','refused')
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('shipped', 'out for delivery', 'in transit', 'attempted', 'shipper advice', 'return initiated', 'return in transit', 'reattempt requested', 'undelivered', 'dispatched', 'refused', 'delivery under review', 'failed', 'rto')
             THEN 1 ELSE 0 END) AS in_transit,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'delivered' THEN 1 ELSE 0 END) AS delivered,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('returned', 'return received') THEN 1 ELSE 0 END) AS returned,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('cancelled', 'void', 'voided') THEN 1 ELSE 0 END) AS cancelled
       FROM orders o
       WHERE o.store_id = ? ${perfDateSql}
-    `).get(storeId) || {};
+    `).get(storeId, ...perfDateParams) || {};
 
     const deliveredN = Number(perf.delivered) || 0;
     const returnedN = Number(perf.returned) || 0;
@@ -954,7 +973,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
     const totalN = Number(perf.total_orders) || 0;
     const dispatchedN = totalN - (Number(perf.pending) || 0) - (Number(perf.cancelled) || 0);
 
-    // 3. Courier Performance Breakdown (Range-filtered)
+    // 3. Courier Performance Breakdown (Range-filtered — 100% parity with [COURIER *] & [ACTIVE PIPELINE] & [STUCK PIPELINE])
     const couriers = db.prepare(`
       SELECT
         COALESCE(NULLIF(TRIM(o.courier), ''), 'Unassigned') AS courier,
@@ -962,9 +981,10 @@ router.get('/:id/ops-dashboard', (req, res) => {
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'delivered' THEN 1 ELSE 0 END) AS delivered,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('returned', 'return received') THEN 1 ELSE 0 END) AS returned,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned' THEN 1 ELSE 0 END) AS missing_parcels,
-        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','returned','return received','cancelled','void','voided','pending') THEN 1 ELSE 0 END) AS in_transit,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','returned','return received','cancelled','void','voided') THEN 1 ELSE 0 END) AS in_transit,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) NOT IN ('delivered','return received','paid','pending','cancelled','returned','void','voided')
                   AND datetime(COALESCE(o.status_date, o.order_date)) < datetime('now', '-48 hours')
+                  AND o.tracking_number NOT IN (SELECT tracking_number FROM blacklist WHERE store_id = o.store_id)
             THEN 1 ELSE 0 END) AS stuck,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) LIKE '%delivered%'
                   AND ABS(COALESCE(o.price, 0) - COALESCE(o.paid_amount, 0)) > 0.9
@@ -978,7 +998,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
       GROUP BY COALESCE(NULLIF(TRIM(o.courier), ''), 'Unassigned')
       ORDER BY total DESC
       LIMIT 10
-    `).all(storeId).map(c => {
+    `).all(storeId, ...perfDateParams).map(c => {
       const done = (Number(c.delivered) || 0) + (Number(c.returned) || 0);
       return {
         courier: c.courier,
@@ -994,37 +1014,32 @@ router.get('/:id/ops-dashboard', (req, res) => {
       };
     });
 
-    // 3b. Today's Live Operational Pulse (PKT: New Orders · Confirmed · Booked · Delivered · Restocked · Cancelled)
-    const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    // 3b. Today's Live Operational Pulse (PKT — 100% parity with [* TODAY] modes in orderFilterBuilder.js)
+    const todayPkt = d0;
     const pulseRow = db.prepare(`
       SELECT
-        SUM(CASE WHEN substr(COALESCE(NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ? THEN 1 ELSE 0 END) AS new_orders,
+        SUM(CASE WHEN date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= ?
+                  AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) <= ? THEN 1 ELSE 0 END) AS new_orders,
         SUM(CASE WHEN (LOWER(COALESCE(o.delivery_status,'')) = 'confirmed'
                   OR (LOWER(COALESCE(o.tags,'')) LIKE '%ready to book%' AND LOWER(COALESCE(o.delivery_status,'pending')) IN ('pending','')))
-                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')
             THEN 1 ELSE 0 END) AS confirmed,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status,'')) = 'booked'
-                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')
             THEN 1 ELSE 0 END) AS booked,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status,'')) = 'delivered'
-                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')
             THEN 1 ELSE 0 END) AS delivered,
-        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status,'')) = 'return received'
-                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+        SUM(CASE WHEN (LOWER(COALESCE(o.delivery_status,'')) = 'return received'
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours'))
+                  OR o.id IN (SELECT order_id FROM returns_log WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours'))
             THEN 1 ELSE 0 END) AS restocked,
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status,'')) IN ('cancelled','void','voided')
-                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = ?
+                  AND substr(COALESCE(NULLIF(o.status_date,''), NULLIF(o.order_date,''), o.created_timestamp), 1, 10) = date('now', '+5 hours')
             THEN 1 ELSE 0 END) AS cancelled
       FROM orders o
       WHERE o.store_id = ?
-    `).get(todayPkt, todayPkt, todayPkt, todayPkt, todayPkt, todayPkt, storeId) || {};
-
-    let restockedLogToday = 0;
-    try {
-      restockedLogToday = db.prepare(`
-        SELECT COUNT(*) AS cnt FROM returns_log WHERE store_id = ? AND substr(created_at, 1, 10) = ?
-      `).get(storeId, todayPkt)?.cnt || 0;
-    } catch (_) {}
+    `).get(todayPkt, todayPkt, storeId) || {};
 
     const todayPulse = {
       date: todayPkt,
@@ -1032,11 +1047,11 @@ router.get('/:id/ops-dashboard', (req, res) => {
       confirmed: Number(pulseRow.confirmed) || 0,
       booked: Number(pulseRow.booked) || 0,
       delivered: Number(pulseRow.delivered) || 0,
-      restocked: Math.max(Number(pulseRow.restocked) || 0, Number(restockedLogToday) || 0),
+      restocked: Number(pulseRow.restocked) || 0,
       cancelled: Number(pulseRow.cancelled) || 0,
     };
 
-    // 4. Catalog, Inventory, SKU Missing, Continue Selling & PO Missing Health
+    // 4. Catalog, Inventory, SKU Missing, Continue Selling & PO Missing Health (100% parity with CostManager & PoLedgerManager)
     let catalog = {
       sku_missing: 0,
       zero_cost_catalog: 0,
@@ -1054,15 +1069,17 @@ router.get('/:id/ops-dashboard', (req, res) => {
       const catRow = db.prepare(`
         SELECT
           SUM(CASE WHEN (sku IS NULL OR TRIM(sku) = '') THEN 1 ELSE 0 END) AS sku_missing,
-          SUM(CASE WHEN COALESCE(unit_cost, 0) <= 0 THEN 1 ELSE 0 END) AS zero_cost_catalog,
+          SUM(CASE WHEN (COALESCE(unit_cost, 0) + COALESCE(packaging_cost, 0)) <= 0 THEN 1 ELSE 0 END) AS zero_cost_catalog,
           SUM(CASE WHEN LOWER(COALESCE(inventory_policy, '')) = 'continue' AND COALESCE(inventory_qty, 0) <= 0 THEN 1 ELSE 0 END) AS continue_selling_zero,
           SUM(CASE WHEN LOWER(COALESCE(inventory_policy, '')) = 'continue' THEN 1 ELSE 0 END) AS continue_selling_total,
           SUM(CASE WHEN COALESCE(inventory_qty, 0) < 0 THEN 1 ELSE 0 END) AS negative_stock,
-          SUM(CASE WHEN shopify_cost IS NOT NULL AND shopify_cost > 0 AND ABS(COALESCE(shopify_cost, 0) - COALESCE(unit_cost, 0)) > 0.5 THEN 1 ELSE 0 END) AS price_drift,
+          SUM(CASE WHEN COALESCE(unit_cost, 0) > 0 AND COALESCE(shopify_cost, 0) > 0 AND ABS(shopify_cost - unit_cost) >= 1 THEN 1 ELSE 0 END) AS price_drift,
           SUM(CASE WHEN COALESCE(inventory_qty, 0) > 0
                     AND NOT EXISTS (
                       SELECT 1 FROM purchase_order_items poi
+                      JOIN purchase_orders po ON po.id = poi.po_id
                       WHERE poi.store_id = product_master_costs.store_id
+                        AND po.status != 'cancelled'
                         AND (poi.product_cost_id = product_master_costs.id
                              OR (poi.sku IS NOT NULL AND poi.sku != '' AND poi.sku = product_master_costs.sku))
                     )
@@ -1105,7 +1122,9 @@ router.get('/:id/ops-dashboard', (req, res) => {
           AND COALESCE(inventory_qty, 0) > 0
           AND NOT EXISTS (
             SELECT 1 FROM purchase_order_items poi
+            JOIN purchase_orders po ON po.id = poi.po_id
             WHERE poi.store_id = product_master_costs.store_id
+              AND po.status != 'cancelled'
               AND (poi.product_cost_id = product_master_costs.id
                    OR (poi.sku IS NOT NULL AND poi.sku != '' AND poi.sku = product_master_costs.sku))
           )
@@ -1131,32 +1150,34 @@ router.get('/:id/ops-dashboard', (req, res) => {
       };
     } catch (_) {}
 
-    // 5. CS Calling Performance Today (PKT) from cs_call_logs
+    // 5. CS Calling Performance Today (PKT — COUNT(DISTINCT order_id) matching [CS * TODAY] in Command Center 1-to-1)
     let csToday = { total_calls: 0, confirmed: 0, no_answer: 0, callback: 0, cancelled: 0, confirm_rate: 0, agents: [] };
     try {
       const csRow = db.prepare(`
         SELECT
-          COUNT(*) AS total_calls,
-          SUM(CASE WHEN outcome = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
-          SUM(CASE WHEN outcome = 'no_answer' THEN 1 ELSE 0 END) AS no_answer,
-          SUM(CASE WHEN outcome = 'callback' THEN 1 ELSE 0 END) AS callback,
-          SUM(CASE WHEN outcome = 'cancelled' THEN 1 ELSE 0 END) AS cancelled
-        FROM cs_call_logs
-        WHERE store_id = ? AND substr(created_at, 1, 10) = ?
-      `).get(storeId, todayPkt) || {};
+          COUNT(DISTINCT cl.order_id) AS total_calls,
+          COUNT(DISTINCT CASE WHEN cl.outcome = 'confirmed' THEN cl.order_id END) AS confirmed,
+          COUNT(DISTINCT CASE WHEN cl.outcome = 'no_answer' THEN cl.order_id END) AS no_answer,
+          COUNT(DISTINCT CASE WHEN cl.outcome = 'callback' THEN cl.order_id END) AS callback,
+          COUNT(DISTINCT CASE WHEN cl.outcome = 'cancelled' THEN cl.order_id END) AS cancelled
+        FROM cs_call_logs cl
+        JOIN orders o ON o.id = cl.order_id AND o.store_id = cl.store_id
+        WHERE cl.store_id = ? AND substr(cl.created_at, 1, 10) = date('now', '+5 hours')
+      `).get(storeId) || {};
 
       const agents = db.prepare(`
         SELECT
-          agent_name,
-          COUNT(*) AS total,
-          SUM(CASE WHEN outcome = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
-          SUM(CASE WHEN outcome = 'cancelled' THEN 1 ELSE 0 END) AS cancelled
-        FROM cs_call_logs
-        WHERE store_id = ? AND substr(created_at, 1, 10) = ?
-        GROUP BY agent_name
+          cl.agent_name,
+          COUNT(DISTINCT cl.order_id) AS total,
+          COUNT(DISTINCT CASE WHEN cl.outcome = 'confirmed' THEN cl.order_id END) AS confirmed,
+          COUNT(DISTINCT CASE WHEN cl.outcome = 'cancelled' THEN cl.order_id END) AS cancelled
+        FROM cs_call_logs cl
+        JOIN orders o ON o.id = cl.order_id AND o.store_id = cl.store_id
+        WHERE cl.store_id = ? AND substr(cl.created_at, 1, 10) = date('now', '+5 hours')
+        GROUP BY cl.agent_name
         ORDER BY total DESC
         LIMIT 6
-      `).all(storeId, todayPkt);
+      `).all(storeId);
 
       const tot = Number(csRow.total_calls) || 0;
       const conf = Number(csRow.confirmed) || 0;
@@ -1177,6 +1198,8 @@ router.get('/:id/ops-dashboard', (req, res) => {
     res.json({
       success: true,
       range,
+      rangeStart,
+      rangeEnd,
       store: storeMeta,
       todayPulse,
       alerts: {
@@ -1187,7 +1210,8 @@ router.get('/:id/ops-dashboard', (req, res) => {
         unfulfilled_tracked: Number(alerts.unfulfilled_tracked) || 0,
         returns_pending_restock: Number(alerts.missing_parcels) || 0,
         stuck_parcels: Number(alerts.stuck_parcels) || 0,
-        shipper_advice_needed: Number(alerts.shipper_advice_needed) || 0,
+        shipper_advice_needed: Number(shipperAdviceSummary.advice_required) || 0,
+        refused_verification: Number(shipperAdviceSummary.refused_verification) || 0,
         watchdog_fraud: Number(watchdogFraud) || 0,
         open_replacements: Number(alerts.open_replacements) || 0,
         overdue_replacements: Number(alerts.overdue_replacements) || 0,
@@ -1200,11 +1224,11 @@ router.get('/:id/ops-dashboard', (req, res) => {
         ready_to_book: Number(alerts.ready_to_book) || 0,
       },
       aging: [
-        { label: 'Today (D0)', count: Number(alerts.age_d0) || 0, tone: 'ok' },
-        { label: 'Day 1', count: Number(alerts.age_d1) || 0, tone: 'ok' },
-        { label: 'Day 2', count: Number(alerts.age_d2) || 0, tone: 'warn' },
-        { label: 'Day 3–4', count: Number(alerts.age_d3_4) || 0, tone: 'warn' },
-        { label: 'Day 5+ Overdue', count: Number(alerts.age_d5_plus) || 0, tone: 'danger' },
+        { label: 'Today (D0)', count: Number(alerts.age_d0) || 0, tone: 'ok', startDate: d0, endDate: '' },
+        { label: 'Day 1', count: Number(alerts.age_d1) || 0, tone: 'ok', startDate: d1, endDate: d1 },
+        { label: 'Day 2', count: Number(alerts.age_d2) || 0, tone: 'warn', startDate: d2, endDate: d2 },
+        { label: 'Day 3–4', count: Number(alerts.age_d3_4) || 0, tone: 'warn', startDate: d4, endDate: d3 },
+        { label: 'Day 5+ Overdue', count: Number(alerts.age_d5_plus) || 0, tone: 'danger', startDate: '', endDate: d5 },
       ],
       performance: {
         total_orders: totalN,

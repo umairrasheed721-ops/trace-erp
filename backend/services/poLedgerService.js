@@ -1864,7 +1864,13 @@ function getWarehouseStock(storeId, search = '') {
              FROM purchase_order_items i
              JOIN purchase_orders po ON po.id = i.po_id
              WHERE i.store_id = p.store_id AND i.product_cost_id = p.id AND po.status != 'cancelled' AND COALESCE(i.remaining_qty, 0) > 0
-           ), 0) AS fifo_batch_value
+           ), 0) AS fifo_batch_value,
+           EXISTS (
+             SELECT 1 FROM purchase_order_items poi
+             JOIN purchase_orders po ON po.id = poi.po_id
+             WHERE poi.store_id = p.store_id AND po.status != 'cancelled'
+               AND (poi.product_cost_id = p.id OR (poi.sku IS NOT NULL AND poi.sku != '' AND poi.sku = p.sku))
+           ) AS has_po
     FROM product_master_costs p
     WHERE p.store_id = ? AND LOWER(COALESCE(p.status, 'active')) != 'archived'
   `;

@@ -69,9 +69,14 @@ export default function Dashboard() {
   const openSearch = (status, extra = {}) => {
     navigate('/search', {
       state: {
+        fromDashboard: true,
         status: status || 'All Statuses',
         preset: extra.preset || 'All Time',
-        ...(extra.keyword ? { keyword: extra.keyword } : {}),
+        customStart: extra.customStart || '',
+        customEnd: extra.customEnd || '',
+        keyword: extra.keyword || '',
+        colFilters: extra.colFilters || {},
+        csAgent: extra.csAgent || '',
       },
     })
   }
@@ -114,17 +119,21 @@ export default function Dashboard() {
     return 'Good evening'
   }
 
-  // ⚡ Today's Live Operational Pulse Bar (PKT)
+  const rangeArgs = (range !== 'all' && data?.rangeStart && data?.rangeEnd)
+    ? { preset: 'Custom Range', customStart: data.rangeStart, customEnd: data.rangeEnd }
+    : { preset: 'All Time' }
+
+  // ⚡ Today's Live Operational Pulse Bar (PKT — 100% 1-to-1 parity with Command Center)
   const pulseItems = [
-    { id: 'new',       icon: '🆕', label: 'New Orders', val: pulse.new_orders || 0, tone: 'info',    onClick: () => openSearch('All Statuses', { preset: 'Today' }) },
-    { id: 'confirmed', icon: '✅', label: 'Confirmed',  val: pulse.confirmed || 0,  tone: 'blue',    onClick: () => openSearch('[READY TO BOOK]', { preset: 'Today' }) },
-    { id: 'booked',    icon: '🏷️', label: 'Booked',     val: pulse.booked || 0,     tone: 'warn',    onClick: () => openSearch('Booked', { preset: 'Today' }) },
-    { id: 'delivered', icon: '📦', label: 'Delivered',  val: pulse.delivered || 0,  tone: 'ok',      onClick: () => openSearch('Delivered', { preset: 'Today' }) },
-    { id: 'restocked', icon: '♻️', label: 'Restocked',  val: pulse.restocked || 0,  tone: 'ok',      onClick: () => navigate('/returns') },
-    { id: 'cancelled', icon: '❌', label: 'Cancelled',  val: pulse.cancelled || 0,  tone: 'danger',  onClick: () => openSearch('Cancelled', { preset: 'Today' }) },
+    { id: 'new',       icon: '🆕', label: 'New Orders', val: pulse.new_orders || 0, tone: 'info',   onClick: () => openSearch('All Statuses', pulse.date ? { preset: 'Custom Range', customStart: pulse.date, customEnd: pulse.date } : { preset: 'Today' }) },
+    { id: 'confirmed', icon: '✅', label: 'Confirmed',  val: pulse.confirmed || 0,  tone: 'blue',   onClick: () => openSearch('[CONFIRMED TODAY]') },
+    { id: 'booked',    icon: '🏷️', label: 'Booked',     val: pulse.booked || 0,     tone: 'warn',   onClick: () => openSearch('[BOOKED TODAY]') },
+    { id: 'delivered', icon: '📦', label: 'Delivered',  val: pulse.delivered || 0,  tone: 'ok',     onClick: () => openSearch('[DELIVERED TODAY]') },
+    { id: 'restocked', icon: '♻️', label: 'Restocked',  val: pulse.restocked || 0,  tone: 'ok',     onClick: () => openSearch('[RESTOCKED TODAY]') },
+    { id: 'cancelled', icon: '❌', label: 'Cancelled',  val: pulse.cancelled || 0,  tone: 'danger', onClick: () => openSearch('[CANCELLED TODAY]') },
   ]
 
-  // 🚨 8 High-Contrast Operations & Risk Radar Cards (Exact PNL Parity on Missing Parcels)
+  // 🚨 8 High-Contrast Operations & Risk Radar Cards (100% 1-to-1 Parity with Target Modules)
   const riskCards = [
     {
       id: 'missing_parcel',
@@ -137,8 +146,8 @@ export default function Dashboard() {
       tone: (alerts.missing_parcels_7d || 0) > 0 ? 'danger' : ((alerts.missing_parcels || 0) > 0 ? 'warn' : 'ok'),
       onClick: () => openSearch('Returned'),
       chips: [
-        { label: `Aged ≥7d Claim Risk: ${alerts.missing_parcels_7d || 0}`, tone: (alerts.missing_parcels_7d || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('Returned') },
-        { label: `Scan Restock →`, tone: 'blue', onClick: () => navigate('/returns') },
+        { label: `Aged ≥7d Claim Risk: ${alerts.missing_parcels_7d || 0}`, tone: (alerts.missing_parcels_7d || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[MISSING PARCEL 7D]') },
+        { label: `Scan Restock →`, tone: 'blue', onClick: () => navigate('/returns?tab=queue&days=all') },
       ],
     },
     {
@@ -150,7 +159,10 @@ export default function Dashboard() {
       tone: (alerts.stuck_parcels || 0) > 0 || (alerts.watchdog_fraud || 0) > 0 ? 'danger' : 'ok',
       onClick: () => openSearch('[STUCK PIPELINE]'),
       chips: [
-        { label: `Shipper Advice: ${alerts.shipper_advice_needed || 0}`, tone: (alerts.shipper_advice_needed || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/advice') },
+        { label: `Shipper Advice: ${alerts.shipper_advice_needed || 0}`, tone: (alerts.shipper_advice_needed || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/advice?tab=advice_required') },
+        ...((alerts.refused_verification || 0) > 0
+          ? [{ label: `Refused: ${alerts.refused_verification}`, tone: 'danger', onClick: () => navigate('/advice?tab=refused_verification') }]
+          : []),
         { label: `Watchdog Fake: ${alerts.watchdog_fraud || 0}`, tone: (alerts.watchdog_fraud || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[WATCHDOG FRAUD]') },
       ],
     },
@@ -189,10 +201,10 @@ export default function Dashboard() {
       primary: catalog.po_missing_skus || 0,
       primaryLabel: 'In-stock SKUs without any PO',
       tone: (catalog.po_missing_skus || 0) > 0 ? 'warn' : 'ok',
-      onClick: () => navigate('/po-ledger'),
+      onClick: () => navigate('/po-ledger?tab=inventory&invFilter=po_missing'),
       chips: [
-        { label: `Open POs: ${catalog.open_pos || 0}`, tone: 'neutral', onClick: () => navigate('/po-ledger') },
-        { label: `Draft POs: ${catalog.draft_pos || 0}`, tone: (catalog.draft_pos || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/po-ledger') },
+        { label: `Open POs: ${catalog.open_pos || 0}`, tone: (catalog.open_pos || 0) > 0 ? 'blue' : 'neutral', onClick: () => navigate('/po-ledger?tab=pos&poStatus=open') },
+        { label: `Draft POs: ${catalog.draft_pos || 0}`, tone: (catalog.draft_pos || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/po-ledger?tab=pos&poStatus=draft') },
       ],
     },
     {
@@ -202,10 +214,10 @@ export default function Dashboard() {
       primary: catalog.continue_selling_zero || 0,
       primaryLabel: 'Selling at ≤ 0 stock (oversell risk)',
       tone: (catalog.continue_selling_zero || 0) > 0 ? 'danger' : 'ok',
-      onClick: () => navigate('/costing'),
+      onClick: () => navigate('/costing?tab=continue_selling&status=active&stock=zero_or_neg'),
       chips: [
-        { label: `All Continue SKUs: ${catalog.continue_selling_total || 0}`, tone: 'neutral', onClick: () => navigate('/costing') },
-        { label: `Negative Stock: ${catalog.negative_stock || 0}`, tone: (catalog.negative_stock || 0) > 0 ? 'danger' : 'neutral', onClick: () => navigate('/costing') },
+        { label: `All Continue SKUs: ${catalog.continue_selling_total || 0}`, tone: 'neutral', onClick: () => navigate('/costing?tab=continue_selling&status=active') },
+        { label: `Negative Stock: ${catalog.negative_stock || 0}`, tone: (catalog.negative_stock || 0) > 0 ? 'danger' : 'neutral', onClick: () => navigate('/costing?tab=catalog&status=active&stock=negative') },
       ],
     },
     {
@@ -215,11 +227,11 @@ export default function Dashboard() {
       primary: catalog.sku_missing || 0,
       primaryLabel: 'Active variants missing SKU',
       tone: (catalog.sku_missing || 0) > 0 || (alerts.zero_cost_orders || 0) > 0 ? 'danger' : 'ok',
-      onClick: () => navigate('/costing'),
+      onClick: () => navigate('/costing?tab=sku_checker&sku_sub=missing&status=active'),
       chips: [
         { label: `0-Cost Orders: ${alerts.zero_cost_orders || 0}`, tone: (alerts.zero_cost_orders || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[MISSING COST]') },
-        { label: `0-Cost SKUs: ${catalog.zero_cost_catalog || 0}`, tone: (catalog.zero_cost_catalog || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/costing') },
-        { label: `Price Drift: ${catalog.price_drift || 0}`, tone: (catalog.price_drift || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/costing?tab=drift') },
+        { label: `0-Cost SKUs: ${catalog.zero_cost_catalog || 0}`, tone: (catalog.zero_cost_catalog || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/costing?tab=catalog&status=active&zero_cost=1') },
+        { label: `Price Drift: ${catalog.price_drift || 0}`, tone: (catalog.price_drift || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/costing?tab=drift&status=active') },
       ],
     },
     {
@@ -231,7 +243,7 @@ export default function Dashboard() {
       tone: (alerts.unbooked_no_tracking || 0) > 0 || (alerts.unfulfilled_tracked || 0) > 0 ? 'info' : 'ok',
       onClick: () => openSearch('[READY TO BOOK]'),
       chips: [
-        { label: `Unbooked / No Track: ${alerts.unbooked_no_tracking || 0}`, tone: (alerts.unbooked_no_tracking || 0) > 0 ? 'warn' : 'neutral', onClick: () => openSearch('[NO TRACKING]') },
+        { label: `Unbooked / No Track: ${alerts.unbooked_no_tracking || 0}`, tone: (alerts.unbooked_no_tracking || 0) > 0 ? 'warn' : 'neutral', onClick: () => openSearch('[UNBOOKED]') },
         { label: `Unfulfilled Tracked: ${alerts.unfulfilled_tracked || 0}`, tone: (alerts.unfulfilled_tracked || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[UNFULFILLED TRACKED]') },
       ],
     },
@@ -536,23 +548,28 @@ export default function Dashboard() {
                 <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
                   📊 Fulfillment &amp; Delivery Performance ({RANGE_OPTIONS.find(r => r.id === range)?.label})
                 </span>
-                <span style={{
-                  fontSize: '0.74rem', fontWeight: 800, padding: '2px 9px', borderRadius: 99,
-                  background: P.neutral.chipBg, color: P.neutral.chipText, border: `1px solid ${P.neutral.chipBorder}`,
-                }}>
-                  {(perf.total_orders || 0).toLocaleString()} Orders
-                </span>
+                <button
+                  type="button"
+                  onClick={() => openSearch('All Statuses', rangeArgs)}
+                  title="View all orders in this date range"
+                  style={{
+                    fontSize: '0.74rem', fontWeight: 800, padding: '3px 10px', borderRadius: 99, cursor: 'pointer',
+                    background: P.info.chipBg, color: P.info.chipText, border: `1px solid ${P.info.chipBorder}`,
+                  }}
+                >
+                  {(perf.total_orders || 0).toLocaleString()} Orders →
+                </button>
               </div>
 
               <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                   {[
-                    { label: 'Pending',    val: perf.pending || 0,    pal: P.info,    onClick: () => openSearch('Pending') },
-                    { label: 'Booked',     val: perf.booked || 0,     pal: P.blue,    onClick: () => openSearch('Booked') },
-                    { label: 'In Transit', val: perf.in_transit || 0, pal: P.warn,    onClick: () => openSearch('[IN TRANSIT]') },
-                    { label: 'Delivered',  val: perf.delivered || 0,  pal: P.ok,      onClick: () => openSearch('Delivered') },
-                    { label: 'Returned',   val: perf.returned || 0,   pal: P.danger,  onClick: () => openSearch('[RETURNED]') },
-                    { label: 'Cancelled',  val: perf.cancelled || 0,  pal: P.neutral, onClick: () => openSearch('Cancelled') },
+                    { label: 'Pending',    val: perf.pending || 0,    pal: P.info,    onClick: () => openSearch('Pending', rangeArgs) },
+                    { label: 'Booked',     val: perf.booked || 0,     pal: P.blue,    onClick: () => openSearch('Booked', rangeArgs) },
+                    { label: 'In Transit', val: perf.in_transit || 0, pal: P.warn,    onClick: () => openSearch('[IN TRANSIT]', rangeArgs) },
+                    { label: 'Delivered',  val: perf.delivered || 0,  pal: P.ok,      onClick: () => openSearch('Delivered', rangeArgs) },
+                    { label: 'Returned',   val: perf.returned || 0,   pal: P.danger,  onClick: () => openSearch('[RETURNED]', rangeArgs) },
+                    { label: 'Cancelled',  val: perf.cancelled || 0,  pal: P.neutral, onClick: () => openSearch('[CANCELLED ALL]', rangeArgs) },
                   ].map(m => (
                     <button
                       key={m.label}
@@ -563,7 +580,10 @@ export default function Dashboard() {
                         background: 'var(--bg-elevated)',
                         border: '1px solid var(--border-bright)',
                         borderLeft: `3px solid ${m.pal.bar}`,
+                        transition: 'transform 0.14s, box-shadow 0.14s',
                       }}
+                      onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = P.cardShadow }}
+                      onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'none' }}
                     >
                       <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>{m.label}</div>
                       <div className="tabular-nums" style={{ fontSize: '1.25rem', fontWeight: 900, color: m.pal.num, marginTop: 2 }}>{m.val.toLocaleString()}</div>
@@ -572,9 +592,9 @@ export default function Dashboard() {
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <StatBar icon="✅" label="Delivery Rate (of concluded)" value={perf.delivery_rate || 0} color={P.ok.bar} textColor={P.ok.num} />
-                  <StatBar icon="↩️" label="RTO Rate (of concluded)" value={perf.rto_rate || 0} color={P.danger.bar} textColor={P.danger.num} />
-                  <StatBar icon="🚫" label="Cancellation Rate (of total)" value={perf.cancel_rate || 0} color={P.neutral.bar} textColor={P.neutral.num} />
+                  <StatBar icon="✅" label="Delivery Rate (of concluded)" value={perf.delivery_rate || 0} color={P.ok.bar} textColor={P.ok.num} onClick={() => openSearch('Delivered', rangeArgs)} />
+                  <StatBar icon="↩️" label="RTO Rate (of concluded)" value={perf.rto_rate || 0} color={P.danger.bar} textColor={P.danger.num} onClick={() => openSearch('[RETURNED]', rangeArgs)} />
+                  <StatBar icon="🚫" label="Cancellation Rate (of total)" value={perf.cancel_rate || 0} color={P.neutral.bar} textColor={P.neutral.num} onClick={() => openSearch('[CANCELLED ALL]', rangeArgs)} />
                 </div>
               </div>
             </div>
@@ -587,21 +607,21 @@ export default function Dashboard() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => openSearch('Pending')}
+                  onClick={() => openSearch('[UNBOOKED]')}
                   style={{
                     padding: '4px 10px', borderRadius: 8, cursor: 'pointer',
                     background: P.info.chipBg, color: P.info.chipText, border: `1px solid ${P.info.chipBorder}`,
                     fontSize: '0.73rem', fontWeight: 800,
                   }}
                 >
-                  Open Pending Queue →
+                  Open Unbooked Queue ({alerts.unbooked_no_tracking || 0}) →
                 </button>
               </div>
 
               <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <div>
                   <div style={{ fontSize: '0.73rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: 8 }}>
-                    Unbooked Orders Age Breakdown
+                    Unbooked Orders Age Breakdown (Click any bucket)
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 7 }}>
                     {aging.map(b => {
@@ -610,12 +630,19 @@ export default function Dashboard() {
                         <button
                           key={b.label}
                           type="button"
-                          onClick={() => openSearch('[UNBOOKED]')}
+                          onClick={() => openSearch('[UNBOOKED]', {
+                            preset: 'Custom Range',
+                            customStart: b.startDate || '',
+                            customEnd: b.endDate || '',
+                          })}
                           style={{
                             padding: '10px 6px', borderRadius: 10, cursor: 'pointer', textAlign: 'center',
                             background: b.count > 0 && b.tone === 'danger' ? pal.chipBg : 'var(--bg-elevated)',
                             border: `1px solid ${b.count > 0 ? pal.chipBorder : 'var(--border-bright)'}`,
+                            transition: 'transform 0.14s',
                           }}
+                          onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)' }}
+                          onMouseLeave={e => { e.currentTarget.style.transform = 'none' }}
                         >
                           <div className="tabular-nums" style={{ fontSize: '1.2rem', fontWeight: 900, color: pal.num }}>{b.count}</div>
                           <div style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-secondary)', marginTop: 2 }}>{b.label}</div>
@@ -625,7 +652,7 @@ export default function Dashboard() {
                   </div>
                 </div>
 
-                {/* CS Power Dialer Today Scorecard */}
+                {/* CS Power Dialer Today Scorecard (100% Clickable) */}
                 <div style={{
                   padding: '13px 14px', borderRadius: 12,
                   background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)',
@@ -634,36 +661,56 @@ export default function Dashboard() {
                     <span style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                       📞 CS Calling Performance (Today PKT)
                     </span>
-                    <span style={{
-                      fontSize: '0.73rem', fontWeight: 800, padding: '2px 9px', borderRadius: 99,
-                      background: P.ok.chipBg, color: P.ok.chipText, border: `1px solid ${P.ok.chipBorder}`,
-                    }}>
+                    <button
+                      type="button"
+                      onClick={() => openSearch('[CS CONFIRMED TODAY]')}
+                      style={{
+                        fontSize: '0.73rem', fontWeight: 800, padding: '2px 9px', borderRadius: 99, cursor: 'pointer',
+                        background: P.ok.chipBg, color: P.ok.chipText, border: `1px solid ${P.ok.chipBorder}`,
+                      }}
+                    >
                       {csToday.confirm_rate || 0}% Confirm Rate
-                    </span>
+                    </button>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, textAlign: 'center' }}>
                     {[
-                      { l: 'Dialed',    v: csToday.total_calls || 0, c: 'var(--text-primary)' },
-                      { l: 'Confirmed', v: csToday.confirmed || 0,   c: P.ok.num },
-                      { l: 'No Ans',    v: csToday.no_answer || 0,   c: P.warn.num },
-                      { l: 'Callback',  v: csToday.callback || 0,    c: P.blue.num },
-                      { l: 'Cancel',    v: csToday.cancelled || 0,   c: P.danger.num },
+                      { l: 'Dialed',    v: csToday.total_calls || 0, c: 'var(--text-primary)', mode: '[CS CALLED TODAY]' },
+                      { l: 'Confirmed', v: csToday.confirmed || 0,   c: P.ok.num,              mode: '[CS CONFIRMED TODAY]' },
+                      { l: 'No Ans',    v: csToday.no_answer || 0,   c: P.warn.num,            mode: '[CS NO ANSWER TODAY]' },
+                      { l: 'Callback',  v: csToday.callback || 0,    c: P.blue.num,            mode: '[CS CALLBACK TODAY]' },
+                      { l: 'Cancel',    v: csToday.cancelled || 0,   c: P.danger.num,          mode: '[CS CANCELLED TODAY]' },
                     ].map(x => (
-                      <div key={x.l} style={{ padding: '7px 4px', borderRadius: 8, background: 'var(--bg-surface)', border: '1px solid var(--border-bright)' }}>
+                      <button
+                        key={x.l}
+                        type="button"
+                        onClick={() => openSearch(x.mode)}
+                        style={{
+                          padding: '7px 4px', borderRadius: 8, cursor: 'pointer',
+                          background: 'var(--bg-surface)', border: '1px solid var(--border-bright)',
+                          transition: 'transform 0.14s',
+                        }}
+                        onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)' }}
+                        onMouseLeave={e => { e.currentTarget.style.transform = 'none' }}
+                      >
                         <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: x.c }}>{x.v}</div>
                         <div style={{ fontSize: '0.66rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{x.l}</div>
-                      </div>
+                      </button>
                     ))}
                   </div>
                   {Array.isArray(csToday.agents) && csToday.agents.length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
                       {csToday.agents.map(a => (
-                        <span key={a.agent_name} style={{
-                          fontSize: '0.72rem', fontWeight: 700, padding: '3px 9px', borderRadius: 99,
-                          background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', color: 'var(--text-primary)',
-                        }}>
-                          👤 {a.agent_name}: <strong>{a.total}</strong> calls ({a.confirmed} ✓)
-                        </span>
+                        <button
+                          key={a.agent_name}
+                          type="button"
+                          onClick={() => openSearch('[CS CALLED TODAY]', { csAgent: a.agent_name })}
+                          style={{
+                            fontSize: '0.72rem', fontWeight: 700, padding: '3px 9px', borderRadius: 99, cursor: 'pointer',
+                            background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', color: 'var(--text-primary)',
+                          }}
+                        >
+                          👤 {a.agent_name}: <strong>{a.total}</strong> orders ({a.confirmed} ✓) →
+                        </button>
                       ))}
                     </div>
                   )}
@@ -672,14 +719,14 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* ─── SECTION 3: COURIER PERFORMANCE COMPARISON TABLE ─── */}
+          {/* ─── SECTION 3: COURIER PERFORMANCE COMPARISON TABLE (100% CLICKABLE) ─── */}
           <div style={{ ...panelStyle, marginBottom: 18 }}>
             <div style={panelHeaderStyle}>
               <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
                 🚚 Courier Operations Performance ({RANGE_OPTIONS.find(r => r.id === range)?.label})
               </span>
               <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                Delivery%, RTO%, Missing Parcels, Stuck &amp; Unpaid COD per Courier
+                Click any courier or number to open exact orders
               </span>
             </div>
 
@@ -702,17 +749,50 @@ export default function Dashboard() {
                   <tbody>
                     {couriers.map(c => {
                       const delPal = c.delivery_rate >= 75 ? P.ok : (c.delivery_rate >= 55 ? P.warn : P.danger)
+                      const cArgs = { ...rangeArgs, colFilters: { courier: c.courier } }
+                      const cellBtn = (color) => ({
+                        background: 'none', border: 'none', padding: '2px 6px', borderRadius: 6,
+                        cursor: 'pointer', fontWeight: 800, fontSize: '0.82rem', color,
+                        textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 3,
+                      })
                       return (
                         <tr key={c.courier} style={{ borderBottom: '1px solid var(--border)' }}>
-                          <td style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--text-primary)' }}>{c.courier}</td>
-                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--text-primary)' }}>{c.total.toLocaleString()}</td>
-                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 800, color: P.ok.num }}>{c.delivered.toLocaleString()}</td>
-                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 800, color: P.warn.num }}>{c.in_transit.toLocaleString()}</td>
-                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 800, color: P.danger.num }}>{c.returned.toLocaleString()}</td>
                           <td style={{ padding: '10px 14px' }}>
                             <button
                               type="button"
-                              onClick={() => openSearch('Returned', { keyword: `courier:${c.courier}` })}
+                              onClick={() => openSearch('[COURIER DISPATCHED]', cArgs)}
+                              style={{
+                                background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                                fontWeight: 800, fontSize: '0.84rem', color: 'var(--text-primary)', textAlign: 'left',
+                              }}
+                            >
+                              {c.courier} →
+                            </button>
+                          </td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px' }}>
+                            <button type="button" onClick={() => openSearch('[COURIER DISPATCHED]', cArgs)} style={cellBtn('var(--text-primary)')}>
+                              {c.total.toLocaleString()}
+                            </button>
+                          </td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px' }}>
+                            <button type="button" onClick={() => openSearch('[COURIER DELIVERED]', cArgs)} style={cellBtn(P.ok.num)}>
+                              {c.delivered.toLocaleString()}
+                            </button>
+                          </td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px' }}>
+                            <button type="button" onClick={() => openSearch('[ACTIVE PIPELINE]', cArgs)} style={cellBtn(P.warn.num)}>
+                              {c.in_transit.toLocaleString()}
+                            </button>
+                          </td>
+                          <td className="tabular-nums" style={{ padding: '10px 14px' }}>
+                            <button type="button" onClick={() => openSearch('[COURIER RETURNED]', cArgs)} style={cellBtn(P.danger.num)}>
+                              {c.returned.toLocaleString()}
+                            </button>
+                          </td>
+                          <td style={{ padding: '10px 14px' }}>
+                            <button
+                              type="button"
+                              onClick={() => openSearch('[COURIER MISSING]', cArgs)}
                               style={{
                                 padding: '3px 9px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.75rem',
                                 border: `1px solid ${c.missing_parcels > 0 ? P.danger.chipBorder : 'var(--border)'}`,
@@ -724,20 +804,26 @@ export default function Dashboard() {
                             </button>
                           </td>
                           <td style={{ padding: '10px 14px' }}>
-                            <span style={{
-                              padding: '3px 9px', borderRadius: 99, fontWeight: 800, fontSize: '0.75rem',
-                              background: delPal.chipBg, color: delPal.chipText, border: `1px solid ${delPal.chipBorder}`,
-                            }}>
+                            <button
+                              type="button"
+                              onClick={() => openSearch('[COURIER DELIVERED]', cArgs)}
+                              style={{
+                                padding: '3px 9px', borderRadius: 99, fontWeight: 800, fontSize: '0.75rem', cursor: 'pointer',
+                                background: delPal.chipBg, color: delPal.chipText, border: `1px solid ${delPal.chipBorder}`,
+                              }}
+                            >
                               {c.delivery_rate}%
-                            </span>
+                            </button>
                           </td>
-                          <td className="tabular-nums" style={{ padding: '10px 14px', fontWeight: 800, color: c.rto_rate >= 25 ? P.danger.num : 'var(--text-primary)' }}>
-                            {c.rto_rate}%
+                          <td className="tabular-nums" style={{ padding: '10px 14px' }}>
+                            <button type="button" onClick={() => openSearch('[COURIER RETURNED]', cArgs)} style={cellBtn(c.rto_rate >= 25 ? P.danger.num : 'var(--text-primary)')}>
+                              {c.rto_rate}%
+                            </button>
                           </td>
                           <td style={{ padding: '10px 14px' }}>
                             <button
                               type="button"
-                              onClick={() => openSearch('[STUCK PIPELINE]', { keyword: `courier:${c.courier}` })}
+                              onClick={() => openSearch('[STUCK PIPELINE]', cArgs)}
                               style={{
                                 padding: '3px 9px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.75rem',
                                 border: `1px solid ${c.stuck > 0 ? P.danger.chipBorder : 'var(--border)'}`,
@@ -751,7 +837,7 @@ export default function Dashboard() {
                           <td style={{ padding: '10px 14px' }}>
                             <button
                               type="button"
-                              onClick={() => openSearch('[UNPAID DELIVERED]', { keyword: `courier:${c.courier}` })}
+                              onClick={() => openSearch('[COURIER UNPAID]', cArgs)}
                               style={{
                                 padding: '3px 9px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.75rem',
                                 border: `1px solid ${c.unpaid_delivered > 0 ? P.warn.chipBorder : 'var(--border)'}`,
@@ -774,7 +860,7 @@ export default function Dashboard() {
           {/* ─── SECTION 4: INVENTORY WATCHLIST + QUICK OPS LAUNCHPAD ─── */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 14 }}>
 
-            {/* Live SKU / Continue Selling / PO Missing Action Watchlist */}
+            {/* Live SKU / Continue Selling / PO Missing Action Watchlist (Every Row Clickable!) */}
             <div style={panelStyle}>
               <div style={{ ...panelHeaderStyle, flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
@@ -811,15 +897,26 @@ export default function Dashboard() {
                 ) : (
                   watchItems.map(item => {
                     const qtyPal = (Number(item.inventory_qty) || 0) <= 0 ? P.danger : P.blue
+                    const qText = encodeURIComponent(item.sku || item.parent_title || '')
+                    const itemUrl = watchTab === 'po_missing'
+                      ? `/po-ledger?tab=inventory&invFilter=po_missing&search=${qText}`
+                      : watchTab === 'continue_selling'
+                        ? `/costing?tab=continue_selling&status=active&stock=zero_or_neg&search=${qText}`
+                        : `/costing?tab=sku_checker&sku_sub=missing&status=active&search=${encodeURIComponent(item.parent_title || '')}`
                     return (
-                      <div
+                      <button
                         key={item.id}
+                        type="button"
+                        onClick={() => navigate(itemUrl)}
                         style={{
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                          width: '100%', textAlign: 'left', cursor: 'pointer',
                           padding: '9px 12px', borderRadius: 9,
                           background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)',
-                          fontSize: '0.8rem',
+                          fontSize: '0.8rem', transition: 'transform 0.14s, box-shadow 0.14s',
                         }}
+                        onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = P.cardShadow }}
+                        onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'none' }}
                       >
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 800, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -827,7 +924,7 @@ export default function Dashboard() {
                             {item.variant_title && item.variant_title !== 'Default Title' ? ` — ${item.variant_title}` : ''}
                           </div>
                           <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', fontFamily: 'monospace' }}>
-                            SKU: {item.sku ? item.sku : 'MISSING'}
+                            SKU: {item.sku ? item.sku : 'MISSING'} · Click to fix →
                           </div>
                         </div>
                         <span style={{
@@ -836,18 +933,28 @@ export default function Dashboard() {
                         }}>
                           Qty: {item.inventory_qty ?? 0}
                         </span>
-                      </div>
+                      </button>
                     )
                   })
                 )}
 
                 <button
                   type="button"
-                  onClick={() => navigate(watchTab === 'po_missing' ? '/po-ledger' : '/costing')}
+                  onClick={() => navigate(
+                    watchTab === 'po_missing'
+                      ? '/po-ledger?tab=inventory&invFilter=po_missing'
+                      : watchTab === 'continue_selling'
+                        ? '/costing?tab=continue_selling&status=active&stock=zero_or_neg'
+                        : '/costing?tab=sku_checker&sku_sub=missing&status=active'
+                  )}
                   className="btn btn-secondary btn-sm"
                   style={{ alignSelf: 'flex-end', marginTop: 4, fontWeight: 800, color: 'var(--text-primary)' }}
                 >
-                  {watchTab === 'po_missing' ? 'Open PO & Ledger →' : 'Fix in Costing & Watchdog →'}
+                  {watchTab === 'po_missing'
+                    ? `View All ${catalog.po_missing_skus || 0} PO Missing in PO & Ledger →`
+                    : watchTab === 'continue_selling'
+                      ? `View All ${catalog.continue_selling_zero || 0} Continue ≤0 in Costing →`
+                      : `View All ${catalog.sku_missing || 0} Missing SKUs in SKU Checker →`}
                 </button>
               </div>
             </div>
@@ -898,10 +1005,17 @@ export default function Dashboard() {
   )
 }
 
-function StatBar({ icon, label, value, color, textColor }) {
+function StatBar({ icon, label, value, color, textColor, onClick }) {
   const pct = Math.max(0, Math.min(100, Number(value) || 0))
   return (
-    <div>
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 'none',
+        padding: '3px 2px', cursor: onClick ? 'pointer' : 'default', borderRadius: 6,
+      }}
+    >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
         <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-primary)' }}>
           {icon} {label}
@@ -911,6 +1025,6 @@ function StatBar({ icon, label, value, color, textColor }) {
       <div style={{ height: 8, borderRadius: 99, background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', overflow: 'hidden' }}>
         <div style={{ height: '100%', width: `${pct}%`, background: color, borderRadius: 99, transition: 'width 0.35s ease' }} />
       </div>
-    </div>
+    </button>
   )
 }

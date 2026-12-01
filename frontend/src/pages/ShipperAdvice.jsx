@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
+import { useLocation } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 import { copyOrderPhotoCard as copyOrderPhotoCardUtil } from '../utils/orderSummaryCard'
 
@@ -240,8 +241,19 @@ function AddressPortalPopover({ order, triggerEl, isPinned, onClose, onMouseEnte
 
 export default function ShipperAdvice() {
   const { activeStoreId, addToast } = useApp()
+  const location = useLocation()
   const [loading, setLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState('advice_required')
+  const [activeTab, setActiveTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return ['advice_required', 'stuck_parcels', 'refused_verification', 'reattempts', 'returns', 'priority_parcels', 'history'].includes(t) ? t : 'advice_required'
+  })
+
+  useEffect(() => {
+    const t = new URLSearchParams(location.search).get('tab')
+    if (t && ['advice_required', 'stuck_parcels', 'refused_verification', 'reattempts', 'returns', 'priority_parcels', 'history'].includes(t)) {
+      setActiveTab(t)
+    }
+  }, [location.search])
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCourier, setSelectedCourier] = useState('all')
   const [selectedMonth, setSelectedMonth] = useState('all')

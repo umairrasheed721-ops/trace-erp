@@ -297,11 +297,23 @@ export default function CostManager() {
     }
   }, [activeStoreId, fetchSyncStatus])
 
-  // Parse query parameters on mount & sync search queries across tabs
+  // Parse query parameters on mount & sync search/filter queries across tabs (1-to-1 Dashboard drilldowns)
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const searchParam = params.get('search')
     const tabParam = params.get('tab')
+    const statusParam = params.get('status')
+    const stockParam = params.get('stock')
+    const missingSkuParam = params.get('missing_sku')
+    const zeroCostParam = params.get('zero_cost')
+    const skuSubParam = params.get('sku_sub')
+    const auditParam = params.get('audit')
+    const hasAnyParam = Boolean(
+      tabParam || statusParam || stockParam || missingSkuParam || zeroCostParam || skuSubParam || auditParam || searchParam !== null
+    )
+
+    if (!hasAnyParam) return
+
     if (tabParam) {
       if (['active', 'draft', 'unlisted', 'archived'].includes(tabParam)) {
         setActiveTab('catalog')
@@ -310,10 +322,26 @@ export default function CostManager() {
         setActiveTab(tabParam)
       }
     }
-    if (searchParam !== null && searchParam !== undefined) {
-      setSearch(searchParam)
-      setGhostSearch(searchParam)
+    if (statusParam) {
+      setFilterStatus(statusParam)
+    } else if (!['active', 'draft', 'unlisted', 'archived'].includes(tabParam || '')) {
+      setFilterStatus('all')
     }
+    setFilterStock(stockParam || 'all')
+    setFilterMissingSku(missingSkuParam === '1' || missingSkuParam === 'true')
+    setFilterZeroCost(zeroCostParam === '1' || zeroCostParam === 'true')
+    setFilterPartialOnly(false)
+    setFilterMargin('all')
+    if (skuSubParam && ['duplicates', 'missing'].includes(skuSubParam)) {
+      setSkuSubTab(skuSubParam)
+    }
+    if (auditParam && ['all', 'missing', 'zero', 'orders'].includes(auditParam)) {
+      setAuditFilter(auditParam)
+    }
+    const kw = searchParam !== null ? searchParam : ''
+    setSearch(kw)
+    setGhostSearch(kw)
+    setAliasSearch(kw)
   }, [location.search])
 
   // Auto-expand matching parent products when search is active
@@ -576,11 +604,13 @@ export default function CostManager() {
   const allGrouped = useMemo(() => {
     return Object.values(grouped).filter(p => {
       if (!matchesProductSearch(p, search)) return false
-      if (filterStatus !== 'all' && ((p.variants[0]?.status || 'active').toLowerCase() !== filterStatus)) return false
+      if (filterStatus !== 'all' && !p.variants.some(v => ((v.status || 'active').toLowerCase() === filterStatus))) return false
       if (filterMissingSku && !p.variants.some(v => !v.sku || !String(v.sku).trim())) return false
       if (filterPartialOnly && !p.isPartiallyVerified) return false
       if (filterStock === 'in_stock' && p.totalQty <= 0) return false
       if (filterStock === 'out_of_stock' && p.totalQty > 0) return false
+      if (filterStock === 'zero_or_neg' && !p.variants.some(v => (Number(v.inventory_qty) || 0) <= 0)) return false
+      if (filterStock === 'negative' && !p.variants.some(v => (Number(v.inventory_qty) || 0) < 0)) return false
       if (filterZeroCost && !p.variants.some(v => ((v.unit_cost || 0) + (v.packaging_cost || 0)) <= 0)) return false
       return true
     })
@@ -613,13 +643,39 @@ export default function CostManager() {
       pending: sorted.filter(p => p.hasPending),
       drift: sorted.filter(p => p.hasDrift || p.variants.some(v => v.unit_cost > 0 && v.shopify_cost > 0 && Math.abs(v.shopify_cost - v.unit_cost) >= 1)),
       verified: sorted.filter(p => p.isFullyVerified),
-      continue_selling: sorted.filter(p => p.variants.some(v => v.inventory_policy === 'continue')),
+      continue_selling: sorted.filter(p => p.variants.some(v => {
+        if ((v.inventory_policy || '').toLowerCase() !== 'continue') return false
+        if (filterStatus !== 'all' && ((v.status || 'active').toLowerCase() !== filterStatus)) return false
+        if (filterStock === 'zero_or_neg' && (Number(v.inventory_qty) || 0) > 0) return false
+        if (filterStock === 'negative' && (Number(v.inventory_qty) || 0) >= 0) return false
+        return true
+      })),
     }
-  }, [sorted])
+  }, [sorted, filterStatus, filterStock])
 
   const currentList = useMemo(() => {
     return lists[activeTab] || []
   }, [lists, activeTab])
+
+  // Exact variant-level match count for the current catalog tab & active filters (1-to-1 parity with Operations Dashboard)
+  const matchingVariantCount = useMemo(() => {
+    let count = 0
+    for (const p of currentList) {
+      for (const v of p.variants) {
+        if (filterStatus !== 'all' && ((v.status || 'active').toLowerCase() !== filterStatus)) continue
+        if (activeTab === 'continue_selling' && (v.inventory_policy || '').toLowerCase() !== 'continue') continue
+        if (activeTab === 'drift' && !((v.unit_cost || 0) > 0 && (v.shopify_cost || 0) > 0 && Math.abs((v.shopify_cost || 0) - (v.unit_cost || 0)) >= 1)) continue
+        if (filterMissingSku && v.sku && String(v.sku).trim() !== '') continue
+        if (filterZeroCost && ((v.unit_cost || 0) + (v.packaging_cost || 0)) > 0) continue
+        if (filterStock === 'in_stock' && (Number(v.inventory_qty) || 0) <= 0) continue
+        if (filterStock === 'out_of_stock' && (Number(v.inventory_qty) || 0) > 0) continue
+        if (filterStock === 'zero_or_neg' && (Number(v.inventory_qty) || 0) > 0) continue
+        if (filterStock === 'negative' && (Number(v.inventory_qty) || 0) >= 0) continue
+        count++
+      }
+    }
+    return count
+  }, [currentList, activeTab, filterStatus, filterMissingSku, filterZeroCost, filterStock])
 
   // Auto-expand matching parents (up to 8) when user searches a specific SKU/variant or narrow query
   useEffect(() => {
@@ -747,6 +803,7 @@ export default function CostManager() {
     const missingSkus = []
     
     costs.forEach(c => {
+      if (filterStatus !== 'all' && ((c.status || 'active').toLowerCase() !== filterStatus)) return;
       const sku = c.sku ? c.sku.trim() : '';
       if (!sku) {
         missingSkus.push(c);
@@ -771,6 +828,8 @@ export default function CostManager() {
     const matchVariantRow = (v) => {
       if (filterStock === 'in_stock' && (v.inventory_qty || 0) <= 0) return false
       if (filterStock === 'out_of_stock' && (v.inventory_qty || 0) > 0) return false
+      if (filterStock === 'zero_or_neg' && (v.inventory_qty || 0) > 0) return false
+      if (filterStock === 'negative' && (v.inventory_qty || 0) >= 0) return false
       if (filterZeroCost && ((v.unit_cost || 0) + (v.packaging_cost || 0)) > 0 && (v.shopify_cost || 0) > 0) return false
       if (!q) return true
       const hay = `${v.parent_title || ''} ${v.variant_title || ''} ${v.sku || ''} ${v.shopify_variant_id || ''} ${v.shopify_cost || ''} ${v.unit_cost || ''}`.toLowerCase()
@@ -792,7 +851,7 @@ export default function CostManager() {
       duplicates: filteredDuplicates,
       missingSkus: filteredMissingSkus
     };
-  }, [costs, search, filterMissingSku, filterStock, filterZeroCost]);
+  }, [costs, search, filterStatus, filterMissingSku, filterStock, filterZeroCost]);
 
   // --- Handlers ---
   const handleSyncShopify = async () => {
@@ -1696,6 +1755,22 @@ export default function CostManager() {
                   </>
                 )}
 
+                {!isCatalogTab && activeTab === 'sku_checker' && (
+                  <select
+                    className="form-input"
+                    value={filterStatus}
+                    onChange={e => setFilterStatus(e.target.value)}
+                    style={compactSelectStyle(filterStatus !== 'all', '#2563eb')}
+                    title="Filter SKU Checker by Shopify Product Status"
+                  >
+                    <option value="all">Status: All</option>
+                    <option value="active">🟢 Active</option>
+                    <option value="draft">📝 Draft</option>
+                    <option value="unlisted">🚫 Unlisted</option>
+                    <option value="archived">📦 Archived</option>
+                  </select>
+                )}
+
                 {!isCatalogTab && hasActiveFilters && (
                   <button
                     type="button"
@@ -1721,8 +1796,16 @@ export default function CostManager() {
                     <button type="button" onClick={() => setFilterMissingSku(v => !v)} style={chipStyle(filterMissingSku, '#dc2626')}>❌ Missing SKU</button>
                     <button type="button" onClick={() => setFilterPartialOnly(v => !v)} style={chipStyle(filterPartialOnly, '#d97706')}>⚠️ Partial Costed</button>
                     <button type="button" onClick={() => setFilterStock(s => s === 'in_stock' ? 'all' : 'in_stock')} style={chipStyle(filterStock === 'in_stock', '#059669')}>📦 In Stock</button>
+                    <button type="button" onClick={() => setFilterStock(s => s === 'zero_or_neg' ? 'all' : 'zero_or_neg')} style={chipStyle(filterStock === 'zero_or_neg', '#b45309')}>📉 Stock ≤ 0</button>
+                    <button type="button" onClick={() => setFilterStock(s => s === 'negative' ? 'all' : 'negative')} style={chipStyle(filterStock === 'negative', '#dc2626')}>🚨 Negative (&lt;0)</button>
                     <button type="button" onClick={() => setFilterStock(s => s === 'out_of_stock' ? 'all' : 'out_of_stock')} style={chipStyle(filterStock === 'out_of_stock', '#475569')}>🚫 Out of Stock</button>
                     <button type="button" onClick={() => setFilterZeroCost(v => !v)} style={chipStyle(filterZeroCost, '#ea580c')}>💸 Zero Cost (Rs 0)</button>
+                    <span style={{
+                      marginLeft: 4, padding: '3px 9px', borderRadius: 99, fontSize: '0.72rem', fontWeight: 800,
+                      background: 'rgba(99,102,241,0.12)', color: 'var(--text-primary)', border: '1px solid rgba(99,102,241,0.32)',
+                    }}>
+                      🎯 {matchingVariantCount.toLocaleString()} matching variants ({currentList.length} products)
+                    </span>
                   </div>
 
                   {hasActiveFilters && (

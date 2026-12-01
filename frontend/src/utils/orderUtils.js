@@ -140,10 +140,18 @@ export function getDateRange(preset, customStart, customEnd) {
     return { start: s, end: e }
   }
   if (preset === 'All Time') return null
-  if (preset === 'Custom Range' && customStart) {
-    const s = new Date(customStart); s.setHours(0,0,0,0)
-    const e = customEnd ? new Date(customEnd) : new Date(s)
-    e.setHours(23,59,59,999)
+  if (preset === 'Custom Range' && (customStart || customEnd)) {
+    const parseLocalYMD = (str) => {
+      if (!str) return null
+      const m = String(str).trim().match(/^(\d{4})-(\d{2})-(\d{2})/)
+      if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+      const d = new Date(str)
+      return isNaN(d.getTime()) ? null : d
+    }
+    const s = parseLocalYMD(customStart)
+    if (s) s.setHours(0, 0, 0, 0)
+    const e = parseLocalYMD(customEnd) || (s && !customEnd && customStart === customEnd ? new Date(s) : null)
+    if (e) e.setHours(23, 59, 59, 999)
     return { start: s, end: e }
   }
   return null
