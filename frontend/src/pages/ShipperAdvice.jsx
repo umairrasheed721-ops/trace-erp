@@ -1167,22 +1167,22 @@ export default function ShipperAdvice() {
   const displayOrders = useMemo(() => {
     const filtered = stageOrders.filter(o => {
       if (selectedCourier !== 'all') {
-        const c = (o.courier || 'postex').toLowerCase()
-        if (!c.includes(selectedCourier.toLowerCase())) return false
+        const c = String(o.courier || 'postex').toLowerCase()
+        if (!c.includes(String(selectedCourier).toLowerCase())) return false
       }
       if (selectedReason !== 'all') {
         if ((o.ndr_reason?.code || 'advice') !== selectedReason) return false
       }
       if (!searchQuery.trim()) return true
-      const q = searchQuery.toLowerCase().trim()
+      const q = String(searchQuery).toLowerCase().trim()
       return (
-        (o.tracking_number || '').toLowerCase().includes(q) ||
-        (o.ref_number || '').toLowerCase().includes(q) ||
+        String(o.tracking_number || '').toLowerCase().includes(q) ||
+        String(o.ref_number || '').toLowerCase().includes(q) ||
         `#${o.ref_number || ''}`.toLowerCase().includes(q) ||
-        (o.customer_name || '').toLowerCase().includes(q) ||
-        (o.phone || '').toLowerCase().includes(q) ||
-        (o.city || '').toLowerCase().includes(q) ||
-        (o.courier || '').toLowerCase().includes(q)
+        String(o.customer_name || '').toLowerCase().includes(q) ||
+        String(o.phone || '').toLowerCase().includes(q) ||
+        String(o.city || '').toLowerCase().includes(q) ||
+        String(o.courier || '').toLowerCase().includes(q)
       )
     })
 
@@ -1574,9 +1574,15 @@ export default function ShipperAdvice() {
           }}
         >
           <option value="all">🚚 All Couriers</option>
-          {courierDropdownOptions.map(c => (
-            <option key={c} value={c.toLowerCase()}>{c}</option>
-          ))}
+          {courierDropdownOptions.map((c, idx) => {
+            const cName = typeof c === 'string' ? c : String(c?.name || 'PostEx')
+            const cCount = (typeof c === 'object' && c !== null && c.count != null) ? ` (${c.count})` : ''
+            return (
+              <option key={`${cName}-${idx}`} value={cName.toLowerCase()}>
+                {cName}{cCount}
+              </option>
+            )
+          })}
         </select>
 
         <select
@@ -1796,7 +1802,7 @@ export default function ShipperAdvice() {
                 const isFakeWatchdog = Boolean(order.watchdog_verdict && String(order.watchdog_verdict).toUpperCase().includes('FAKE'))
                 const isRefusedRow = activeTab === 'refused_verification' || order.advice_category === 'refused_verification'
                 const isStuckRow = activeTab === 'stuck_parcels' || order.advice_category === 'stuck_parcels'
-                const waAlreadySent = Boolean(order.notes && order.notes.toLowerCase().includes('wa alert sent'))
+                const waAlreadySent = Boolean(order.notes && String(order.notes).toLowerCase().includes('wa alert sent'))
                 const stageMeta = getOrderCategoryMeta(order)
                 const cleanTel = String(order.phone || '').replace(/[^\d+]/g, '')
 
@@ -2649,12 +2655,13 @@ export default function ShipperAdvice() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontWeight: 700, color: P.text }}>
                           <span>{pa.remarks || pa.shipperAdvice || pa.advice || pa.status || 'Shipper Advice Recorded'}</span>
                           <span style={{ fontSize: '0.7rem', color: P.textMuted, whiteSpace: 'nowrap' }}>
-                            {formatOrderDate(pa.createdDate || pa.entryDate || pa.date || pa.updatedAt, true) || ''}
+                            {formatOrderDate(pa.remarksDate || pa.createdDate || pa.entryDate || pa.date || pa.updatedAt, false) || ''}
                           </span>
                         </div>
-                        {(pa.statusName || pa.status) && (
-                          <div style={{ fontSize: '0.72rem', color: P.green, marginTop: 2, fontWeight: 700 }}>
-                            Action: {pa.statusName || pa.status}
+                        {(pa.statusName || pa.status || pa.username) && (
+                          <div style={{ fontSize: '0.72rem', color: P.green, marginTop: 3, fontWeight: 700, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                            {(pa.statusName || pa.status) && <span>Action: {pa.statusName || pa.status}</span>}
+                            {pa.username && <span style={{ color: P.textMuted }}>👤 {pa.username}</span>}
                           </div>
                         )}
                       </div>

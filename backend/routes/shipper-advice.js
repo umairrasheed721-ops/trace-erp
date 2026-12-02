@@ -572,6 +572,21 @@ router.get('/', (req, res) => {
       .sort((a, b) => b[1] - a[1])
       .map(([name, count]) => ({ name, count }));
 
+    let ignoredDistinctCount = blacklistSet.size;
+    try {
+      const igRow = db.prepare(`
+        SELECT COUNT(*) AS cnt FROM (
+          SELECT 1
+          FROM blacklist b
+          LEFT JOIN orders o ON o.store_id = b.store_id
+            AND (o.tracking_number = b.tracking_number OR o.ref_number = b.tracking_number OR CAST(o.id AS TEXT) = b.tracking_number)
+          WHERE b.store_id = ?
+          GROUP BY COALESCE(CAST(o.id AS TEXT), b.tracking_number)
+        )
+      `).get(store_id);
+      if (igRow && typeof igRow.cnt === 'number') ignoredDistinctCount = igRow.cnt;
+    } catch (_) {}
+
     res.json({
       success: true,
       available_months: availableMonths,
@@ -591,7 +606,7 @@ router.get('/', (req, res) => {
         returns_requested: returnsRequested.length,
         refused_verification: refusedVerification.length,
         priority_parcels: priorityParcels.length,
-        ignored_blacklisted: blacklistSet.size,
+        ignored_blacklisted: ignoredDistinctCount,
         history: historyItems.length,
         history_resolved: historyResolvedCount,
         history_ignored: historyIgnoredCount,

@@ -177,15 +177,21 @@ router.get('/confirm-order/:token', (req, res) => {
 
 // --- 🐞 PUBLIC CRASH REPORTING ---
 router.post('/crash-report', (req, res) => {
-  const { error, info, url } = req.body;
-  
-  logAction({
-    action: 'FRONTEND_CRASH',
-    level: 'ERROR',
-    details: { url, error: error?.substring(0, 500) },
-    snapshot: info
-  });
-
+  try {
+    const { error, info, url } = req.body || {};
+    console.error('🐞 [FRONTEND_CRASH]', url || '', String(error || '').substring(0, 500));
+    try {
+      const { logAction } = require('../utils/logger');
+      if (typeof logAction === 'function') {
+        logAction({
+          action: 'FRONTEND_CRASH',
+          level: 'ERROR',
+          details: { url, error: String(error || '').substring(0, 500) },
+          snapshot: info
+        });
+      }
+    } catch (_) {}
+  } catch (_) {}
   res.json({ success: true });
 });
 
