@@ -1,7 +1,7 @@
 const fetch = require('../fetch');
 const { db } = require('../../db');
 const { postexBreaker } = require('../circuit_breaker');
-const { DEAD_STATUSES, EARLY_STATUSES, ATTEMPT_FAILURE_STATUSES, loadStatusMaps, applyMap, extractCourierCodAmount } = require('./statusMapper');
+const { DEAD_STATUSES, EARLY_STATUSES, ATTEMPT_FAILURE_STATUSES, loadStatusMaps, applyMap, extractCourierCodAmount, countRealFailedAttempts } = require('./statusMapper');
 const { auditPostExOrder } = require('../watchdog');
 
 const CONCURRENT = 5;
@@ -236,11 +236,12 @@ async function syncPostEx(store, syncType = 'FULL', onProgress) {
           finalMappedStatus = isInReturnState ? 'Return In Transit' : null;
         }
 
+        const realAttempts = countRealFailedAttempts(trackingHistoryJson, rawStatus);
         updatesToApply.push({
           id,
           courier_status: rawStatus,
           erp_status: (!isProtected && finalMappedStatus) ? finalMappedStatus : null,
-          failed_attempt_increment: (!isProtected && isAttemptFailure) ? 1 : 0,
+          failed_attempts: realAttempts,
           status_date: statusDate,
           tracking_history: trackingHistoryJson,
           watchdogResult,
@@ -271,7 +272,7 @@ async function syncPostEx(store, syncType = 'FULL', onProgress) {
           ELSE delivery_status 
         END,
         status_date = CASE WHEN ? IS NOT NULL THEN ? ELSE status_date END,
-        failed_attempts = failed_attempts + ?,
+        failed_attempts = ?,
         tracking_history = ?,
         booked_cod_amount = COALESCE(booked_cod_amount, ?)
     WHERE id = ?
@@ -286,7 +287,7 @@ async function syncPostEx(store, syncType = 'FULL', onProgress) {
     for (const u of items) {
       const prevOrder = getStatusStmt.get(u.id);
       const oldStatus = prevOrder ? prevOrder.delivery_status : null;
-      updateStmt.run(u.courier_status, u.erp_status, u.erp_status, u.status_date, u.status_date, u.failed_attempt_increment || 0, u.tracking_history, u.detectedCod ?? null, u.id);
+      updateStmt.run(u.courier_status, u.erp_status, u.erp_status, u.status_date, u.status_date, u.failed_attempts || 0, u.tracking_history, u.detectedCod ?? null, u.id);
       const updatedOrder = getStatusStmt.get(u.id);
       if (updatedOrder && oldStatus && updatedOrder.delivery_status !== oldStatus) {
         logOrderStatusChange(db, u.id, oldStatus, updatedOrder.delivery_status, null, 'PostEx Sync');

@@ -1,7 +1,7 @@
 const { db } = require('../../db');
 const { instaworldFetch } = require('../instaworld_http');
 const { instaworldBreaker } = require('../circuit_breaker');
-const { DEAD_STATUSES, EARLY_STATUSES, ATTEMPT_FAILURE_STATUSES, loadStatusMaps, applyMap, extractCourierCodAmount } = require('./statusMapper');
+const { DEAD_STATUSES, EARLY_STATUSES, ATTEMPT_FAILURE_STATUSES, loadStatusMaps, applyMap, extractCourierCodAmount, countRealFailedAttempts } = require('./statusMapper');
 
 const CONCURRENT = 5;
 const BASE_SLEEP_MS = 600;
@@ -266,12 +266,13 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
           finalStatus = isInReturnState ? 'Return In Transit' : null;
         }
 
+        const realAttempts = countRealFailedAttempts(r.trackingHistoryJson, r.rawStatus);
         updatesToApply.push({
           id: r.order.id,
           courier_status: r.rawStatus,
           erp_status: (!isProtected && finalStatus) ? finalStatus : null,
           courier: r.courierName || 'Instaworld',
-          failed_attempt_increment: (!isProtected && isAttemptFailure) ? 1 : 0,
+          failed_attempts: realAttempts,
           status_date: r.statusDate,
           tracking_history: r.trackingHistoryJson,
           watchdogResult: r.watchdogResult,
@@ -302,7 +303,7 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
           ELSE delivery_status 
         END,
         status_date = CASE WHEN ? IS NOT NULL THEN ? ELSE status_date END,
-        failed_attempts = failed_attempts + ?,
+        failed_attempts = ?,
         tracking_history = COALESCE(?, tracking_history),
         booked_cod_amount = COALESCE(booked_cod_amount, ?)
     WHERE id = ?
@@ -319,7 +320,7 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
     for (const u of items) {
       const prevOrder = getStatusStmt.get(u.id);
       const oldStatus = prevOrder ? prevOrder.delivery_status : null;
-      updateStmt.run(u.courier_status||null, u.courier||null, u.erp_status, u.erp_status, u.status_date, u.status_date, u.failed_attempt_increment||0, u.tracking_history||null, u.detectedCod ?? null, u.id);
+      updateStmt.run(u.courier_status||null, u.courier||null, u.erp_status, u.erp_status, u.status_date, u.status_date, u.failed_attempts||0, u.tracking_history||null, u.detectedCod ?? null, u.id);
       const updatedOrder = getStatusStmt.get(u.id);
       if (updatedOrder && oldStatus && updatedOrder.delivery_status !== oldStatus) {
         logOrderStatusChange(db, u.id, oldStatus, updatedOrder.delivery_status, null, 'Instaworld Sync');

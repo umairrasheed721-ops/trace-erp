@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
 const { broadcast } = require('../sse');
+const { countRealFailedAttempts } = require('../engines/tracking/statusMapper');
 
 // Helper: Parse flexible date helper for Pakistani API date formats (DD/MM/YYYY hh:mm AM/PM, ISO, etc.)
 function parseFlexibleDate(dateVal) {
@@ -436,8 +437,10 @@ router.get('/', (req, res) => {
       const postexSynced = notesLower.includes('postex portal synced') || notesLower.includes('postex portal updated');
       const isPriority = Number(o.is_priority) === 1 || notesLower.includes('[priority]');
 
+      const realFailedAttempts = countRealFailedAttempts(o.tracking_history, histInfo.latestHistStatus || o.courier_status);
       const itemWithStuck = {
         ...o,
+        failed_attempts: realFailedAttempts,
         days_stuck: daysStuck,
         hours_stuck: hoursStuck,
         latest_scan_status: histInfo.latestHistStatus || o.courier_status || o.delivery_status || '',
@@ -529,6 +532,7 @@ router.get('/', (req, res) => {
       const notesLow = (o.notes || '').toLowerCase();
       return {
         ...o,
+        failed_attempts: countRealFailedAttempts(o.tracking_history, histInfo.latestHistStatus || o.courier_status),
         days_stuck: daysSinceAction,
         hours_since_action: hoursSinceAction,
         days_since_action: daysSinceAction,
@@ -1328,6 +1332,7 @@ router.post('/sync-live', async (req, res) => {
             ELSE delivery_status
           END,
           status_date = COALESCE(?, status_date),
+          failed_attempts = ?,
           tracking_history = COALESCE(?, tracking_history),
           booked_cod_amount = COALESCE(booked_cod_amount, ?)
       WHERE id = ?
@@ -1397,11 +1402,13 @@ router.post('/sync-live', async (req, res) => {
         const isProtected = DEAD_STATUSES.includes(String(ord.delivery_status || '').toLowerCase());
         const mappedStatus = (!isProtected && effStatus) ? applyMap(statusMap, isPx ? 'PostEx' : (ord.courier || 'Instaworld'), effStatus) : null;
 
+        const realAttempts = countRealFailedAttempts(hist, effStatus);
         updateStmt.run(
           effStatus || null,
           mappedStatus,
           mappedStatus,
           latestDateSql,
+          realAttempts,
           Array.isArray(hist) && hist.length > 0 ? JSON.stringify(hist) : null,
           detectedCod,
           ord.id

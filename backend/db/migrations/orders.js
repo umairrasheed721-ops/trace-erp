@@ -1769,6 +1769,39 @@ module.exports = [
     } catch (e) {
       console.error('Migration #64 failed:', e.message);
     }
+  },
+
+  // 65. Auto-Heal Inflated failed_attempts (legacy cron polled +1 every 30 min -> recompute real distinct attempts from tracking_history)
+  (db) => {
+    try {
+      const { countRealFailedAttempts } = require('../../engines/tracking/statusMapper');
+      const inflated = db.prepare(`
+        SELECT id, tracking_history, courier_status, failed_attempts
+        FROM orders
+        WHERE COALESCE(failed_attempts, 0) > 5
+      `).all();
+
+      if (inflated.length > 0) {
+        const upd = db.prepare('UPDATE orders SET failed_attempts = ? WHERE id = ?');
+        const healAll = db.transaction((rows) => {
+          let changed = 0;
+          for (const r of rows) {
+            const real = countRealFailedAttempts(r.tracking_history, r.courier_status);
+            if (real !== r.failed_attempts) {
+              upd.run(real, r.id);
+              changed++;
+            }
+          }
+          return changed;
+        });
+        const healed = healAll(inflated);
+        console.log(`✅ [Migration #65] Auto-healed inflated failed_attempts on ${healed}/${inflated.length} orders from real tracking_history.`);
+      } else {
+        console.log('✅ [Migration #65] failed_attempts accuracy verified (0 inflated rows).');
+      }
+    } catch (e) {
+      console.error('Migration #65 failed:', e.message);
+    }
   }
 ];
 

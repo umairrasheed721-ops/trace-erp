@@ -112,6 +112,79 @@ function extractCourierCodAmount(payload, orderPrice) {
   return null;
 }
 
+// Count REAL distinct delivery failure attempts from tracking_history (idempotent — never inflates on repeated sync polls).
+// Deduplicates multiple scans on the same calendar day (e.g. "Attempted" + "Delivery Under Review" 2 mins apart = 1 attempt).
+const FAILED_ATTEMPT_PATTERNS = [
+  'attempted', 'attempt', 'refused', 'refusal', 'not answer', 'not available',
+  'cna', 'unreachable', 'undelivered', 'delivery failed', 'unable to deliver',
+  'door closed', 'office closed', 'shop closed', 'incomplete address', 'wrong address',
+  'consignee not', 'delivery under review', 'shipper advice', 'call not answer',
+  'powered off', 'switched off', 'no response', 'reschedule', 'hold on consignee'
+];
+
+function extractDateKeyForAttempt(ev) {
+  const raw = ev?.transactionStatusDate || ev?.statusDate || ev?.entryDate || ev?.createdDate ||
+    ev?.transactionDate || ev?.dateTime || ev?.date_time || ev?.created_at || ev?.date ||
+    ev?.timestamp || ev?.time || ev?.createdAt || ev?.updatedAt || '';
+  const str = String(raw || '').trim();
+  if (!str) return null;
+  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  const pak = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (pak) return `${pak[3]}-${pak[2].padStart(2, '0')}-${pak[1].padStart(2, '0')}`;
+  const d = new Date(str);
+  if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  return null;
+}
+
+function countRealFailedAttempts(trackingHistory, fallbackStatus = '') {
+  let arr = [];
+  if (Array.isArray(trackingHistory)) {
+    arr = trackingHistory;
+  } else if (typeof trackingHistory === 'string' && trackingHistory.trim()) {
+    try {
+      const parsed = JSON.parse(trackingHistory);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch (_) {}
+  }
+
+  const isFailedMsg = (msg) => {
+    const low = String(msg || '').toLowerCase();
+    if (!low) return false;
+    if (low.includes('reattempt') || low.includes('re-attempt') || low.includes('booked') || low.includes('picked up')) return false;
+    return FAILED_ATTEMPT_PATTERNS.some(p => low.includes(p));
+  };
+
+  if (arr.length > 0) {
+    const datedKeys = new Set();
+    let undatedCount = 0;
+    let prevUndatedMsg = '';
+    for (const ev of arr) {
+      if (!ev || typeof ev !== 'object') continue;
+      const msg = String(
+        ev.transactionStatusMessage || ev.statusMessage || ev.message ||
+        ev.transactionStatus || ev.status || ev.activity ||
+        ev.description || ev.Description || ev.remarks || ''
+      ).trim();
+      if (!isFailedMsg(msg)) continue;
+      const dayKey = extractDateKeyForAttempt(ev);
+      if (dayKey) {
+        datedKeys.add(dayKey);
+      } else {
+        const norm = msg.toLowerCase();
+        if (norm !== prevUndatedMsg) {
+          undatedCount++;
+          prevUndatedMsg = norm;
+        }
+      }
+    }
+    const total = datedKeys.size + undatedCount;
+    if (total > 0) return Math.min(total, 15);
+  }
+
+  return isFailedMsg(fallbackStatus) ? 1 : 0;
+}
+
 module.exports = {
   DEAD_STATUSES,
   EARLY_STATUSES,
@@ -120,6 +193,7 @@ module.exports = {
   applyMap,
   isFinalStatus,
   isDeadStatus,
-  extractCourierCodAmount
+  extractCourierCodAmount,
+  countRealFailedAttempts
 };
 
