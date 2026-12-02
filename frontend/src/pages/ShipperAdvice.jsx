@@ -1839,7 +1839,7 @@ export default function ShipperAdvice() {
                 <th style={{ padding: '12px 12px', minWidth: 185 }}>Products</th>
                 <th style={{ padding: '12px 12px', minWidth: 270 }}>Courier Remark & Diagnostics</th>
                 <th style={{ padding: '12px 12px', width: 92, whiteSpace: 'nowrap' }}>COD</th>
-                <th style={{ padding: '12px 14px', textAlign: 'right', minWidth: 245, width: 255 }}>Actions</th>
+                <th style={{ padding: '12px 14px', textAlign: 'right', minWidth: 320, width: 335 }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -2148,24 +2148,58 @@ export default function ShipperAdvice() {
                         )}
                       </div>
 
-                      {/* Rider Contact Tag */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                      {/* Rider Contact Tag + Inline 1-Click Rider Quick Pills */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
                         {order.rider_contact ? (
-                          <span style={{
-                            fontSize: '0.71rem', fontWeight: 700, padding: '2px 7px', borderRadius: 6,
-                            background: P.amberBg, color: P.amber, border: `1px solid ${P.amberBorder}`,
-                            display: 'inline-flex', alignItems: 'center', gap: 4,
-                          }}>
-                            👤 Rider: {order.rider_contact}
+                          <>
+                            <span style={{
+                              fontSize: '0.71rem', fontWeight: 700, padding: '2px 7px', borderRadius: 6,
+                              background: P.amberBg, color: P.amber, border: `1px solid ${P.amberBorder}`,
+                              display: 'inline-flex', alignItems: 'center', gap: 4,
+                            }}>
+                              👤 Rider: {order.rider_contact}
+                              <button
+                                type="button"
+                                onClick={() => { setRiderModalOrder(order); setRiderInputContact(order.rider_contact || '') }}
+                                style={{ background: 'none', border: 'none', color: P.amber, cursor: 'pointer', padding: 0, fontSize: '0.72rem' }}
+                                title="Edit Rider Contact"
+                              >
+                                ✏️
+                              </button>
+                            </span>
+                            <a
+                              href={`tel:${order.rider_contact.replace(/\D/g, '')}`}
+                              style={{
+                                padding: '2px 6px', borderRadius: 6, fontSize: '0.68rem', fontWeight: 700,
+                                background: P.amberBg, color: P.amber, border: `1px solid ${P.amberBorder}`, textDecoration: 'none',
+                              }}
+                              title="Call Rider directly"
+                            >
+                              📞 Rider
+                            </a>
                             <button
                               type="button"
-                              onClick={() => { setRiderModalOrder(order); setRiderInputContact(order.rider_contact || '') }}
-                              style={{ background: 'none', border: 'none', color: P.amber, cursor: 'pointer', padding: 0, fontSize: '0.72rem' }}
-                              title="Edit Rider Contact"
+                              onClick={() => triggerRiderWhatsApp(order)}
+                              style={{
+                                padding: '2px 6px', borderRadius: 6, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer',
+                                background: P.waBg, color: P.wa, border: `1px solid ${P.waBorder}`,
+                              }}
+                              title="WhatsApp Rider"
                             >
-                              ✏️
+                              💬 WA Rider
                             </button>
-                          </span>
+                            <button
+                              type="button"
+                              onClick={() => triggerConnectCustomerRider(order)}
+                              style={{
+                                padding: '2px 6px', borderRadius: 6, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer',
+                                background: P.skyBg, color: P.sky, border: `1px solid ${P.skyBorder}`,
+                              }}
+                              title="Send Rider info to Customer on WhatsApp"
+                            >
+                              📲 Connect
+                            </button>
+                          </>
                         ) : (
                           <button
                             type="button"
@@ -2206,17 +2240,17 @@ export default function ShipperAdvice() {
                       </div>
                     </td>
 
-                    {/* Clean Context-Aware Actions Column */}
+                    {/* Direct 1-Click Quick Action Pills (Zero Hidden Steps) */}
                     <td style={{ padding: '12px 14px', verticalAlign: 'top', textAlign: 'right' }}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
-                        {/* Row 1: 2 Primary Context-Aware Buttons */}
-                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                        {/* Row 1: Primary 1-Click Actions (Reattempt · WA Alert/Verify · Direct Chat) */}
+                        <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                           {isRefusedRow ? (
                             <button
                               type="button"
                               onClick={() => openReattemptModal(order, 'Fake refusal attempt reported by customer. Customer confirmed ready to receive parcel.')}
                               style={{
-                                padding: '6px 11px', borderRadius: 8, fontSize: '0.75rem', fontWeight: 800,
+                                padding: '5px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 800,
                                 background: '#ea580c', color: '#fff', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap',
                               }}
                             >
@@ -2228,76 +2262,31 @@ export default function ShipperAdvice() {
                               onClick={() => openReattemptModal(order, 'Customer verified & ready to receive parcel today')}
                               className="btn btn-primary"
                               style={{
-                                padding: '6px 12px', borderRadius: 8, fontSize: '0.75rem', fontWeight: 800, whiteSpace: 'nowrap',
+                                padding: '5px 11px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 800, whiteSpace: 'nowrap',
                               }}
                             >
                               ⚡ Reattempt
                             </button>
                           )}
 
-                          {order.postex_failed ? (
-                            <button
-                              type="button"
-                              onClick={() => triggerGroupShare(order)}
-                              style={{
-                                padding: '6px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap',
-                                background: P.skyBg, color: P.sky, border: `1px solid ${P.skyBorder}`,
-                              }}
-                              title="PostEx Portal rejected — escalate in Courier CS WhatsApp Group"
-                            >
-                              👥 WA Group
-                            </button>
-                          ) : activeTab === 'awaiting_customer' ? (
-                            <button
-                              type="button"
-                              onClick={() => triggerViewChat(order)}
-                              style={{
-                                padding: '6px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap',
-                                background: P.waBg, color: P.wa, border: `1px solid ${P.waBorder}`,
-                              }}
-                              title="Open WhatsApp chat to check customer reply"
-                            >
-                              💬 View Reply
-                            </button>
-                          ) : isRefusedRow ? (
+                          {isRefusedRow ? (
                             <button
                               type="button"
                               onClick={() => triggerRefusalWhatsAppAlert(order)}
                               style={{
-                                padding: '6px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+                                padding: '5px 9px', borderRadius: 8, fontSize: '0.73rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
                                 background: P.orangeBg, color: P.orange, border: `1px solid ${P.orangeBorder}`,
                               }}
+                              title="Send Refusal Verification WhatsApp to Customer"
                             >
                               📱 WA Verify
-                            </button>
-                          ) : isStuckRow ? (
-                            <button
-                              type="button"
-                              onClick={() => triggerStuckShare(order)}
-                              style={{
-                                padding: '6px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
-                                background: P.amberBg, color: P.amber, border: `1px solid ${P.amberBorder}`,
-                              }}
-                            >
-                              📦 Stuck WA
-                            </button>
-                          ) : (order.action_status === 'ignored' || order.sla_breached) ? (
-                            <button
-                              type="button"
-                              onClick={() => triggerEscalateShare(order)}
-                              style={{
-                                padding: '6px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap',
-                                background: P.redBg, color: P.red, border: `1px solid ${P.redBorder}`,
-                              }}
-                            >
-                              🔥 Escalate
                             </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => triggerWhatsAppAlert(order)}
                               style={{
-                                padding: '6px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+                                padding: '5px 9px', borderRadius: 8, fontSize: '0.73rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
                                 background: P.waBg, color: P.wa, border: `1px solid ${P.waBorder}`,
                               }}
                               title={waAlreadySent ? 'WA Alert already sent — click to re-send' : 'Send WhatsApp alert to customer'}
@@ -2305,34 +2294,108 @@ export default function ShipperAdvice() {
                               {waAlreadySent ? '✅ WA Sent' : '💬 WA Alert'}
                             </button>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() => triggerViewChat(order)}
+                            style={{
+                              padding: '5px 9px', borderRadius: 8, fontSize: '0.73rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+                              background: P.greenBg, color: P.green, border: `1px solid ${P.greenBorder}`,
+                            }}
+                            title="Open direct WhatsApp chat to view customer replies"
+                          >
+                            💬 Chat
+                          </button>
                         </div>
 
-                        {/* Row 2: 3 Compact Utility Actions (Call · Journey · More Menu) */}
-                        <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
+                        {/* Row 2: 1-Click Operational Quick Pills (Journey · Group · Stuck/Escalate · Return · Call · Ignore · More) */}
+                        <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => openHistoryModal(order)}
+                            style={{
+                              padding: '4px 8px', borderRadius: 7, fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer',
+                              background: P.brandBg, color: P.brand, border: `1px solid ${P.brandBorder}`, whiteSpace: 'nowrap',
+                            }}
+                            title="Live Courier Tracking Timeline & PostEx Portal Saved Advice"
+                          >
+                            📜 Journey
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => triggerGroupShare(order)}
+                            style={{
+                              padding: '4px 8px', borderRadius: 7, fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer',
+                              background: P.skyBg, color: P.sky, border: `1px solid ${P.skyBorder}`, whiteSpace: 'nowrap',
+                            }}
+                            title="Share to Courier CS Support Group on WhatsApp"
+                          >
+                            👥 Group
+                          </button>
+
+                          {(order.action_status === 'ignored' || order.sla_breached) ? (
+                            <button
+                              type="button"
+                              onClick={() => triggerEscalateShare(order)}
+                              style={{
+                                padding: '4px 8px', borderRadius: 7, fontSize: '0.71rem', fontWeight: 800, cursor: 'pointer',
+                                background: P.redBg, color: P.red, border: `1px solid ${P.redBorder}`, whiteSpace: 'nowrap',
+                              }}
+                              title="Send Urgent Area Manager Escalation on WhatsApp"
+                            >
+                              🔥 Escalate
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => triggerStuckShare(order)}
+                              style={{
+                                padding: '4px 8px', borderRadius: 7, fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer',
+                                background: P.amberBg, color: P.amber, border: `1px solid ${P.amberBorder}`, whiteSpace: 'nowrap',
+                              }}
+                              title="Report Stuck Parcel on WhatsApp"
+                            >
+                              📦 Stuck
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => { setReturnModalOrder(order); setReturnReason('Customer refused delivery after confirmation call') }}
+                            style={{
+                              padding: '4px 8px', borderRadius: 7, fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer',
+                              background: P.redBg, color: P.red, border: `1px solid ${P.redBorder}`, whiteSpace: 'nowrap',
+                            }}
+                            title="Request Return (PostEx Portal statusId: 1)"
+                          >
+                            ↩️ Return
+                          </button>
+
                           {cleanTel && (
                             <a
                               href={`tel:${cleanTel}`}
                               style={{
-                                padding: '4px 8px', borderRadius: 7, fontSize: '0.72rem', fontWeight: 700,
+                                padding: '4px 7px', borderRadius: 7, fontSize: '0.71rem', fontWeight: 700,
                                 background: P.subtle, color: P.textSec, border: `1px solid ${P.border}`,
                                 textDecoration: 'none', whiteSpace: 'nowrap',
                               }}
                               title={`Call ${order.customer_name || 'Customer'}: ${order.phone}`}
                             >
-                              📞 Call
+                              📞
                             </a>
                           )}
 
                           <button
                             type="button"
-                            onClick={() => openHistoryModal(order)}
+                            onClick={() => handleIgnore(order)}
                             style={{
-                              padding: '4px 9px', borderRadius: 7, fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer',
-                              background: P.brandBg, color: P.brand, border: `1px solid ${P.brandBorder}`, whiteSpace: 'nowrap',
+                              padding: '4px 7px', borderRadius: 7, fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer',
+                              background: P.subtle, color: P.textMuted, border: `1px solid ${P.border}`,
                             }}
-                            title="View Live Courier Tracking Timeline & PostEx Portal Saved Advice"
+                            title="Hide / Ignore parcel from feed (restorable from Ignored drawer)"
                           >
-                            📜 Journey
+                            🙈
                           </button>
 
                           <button
@@ -2343,14 +2406,14 @@ export default function ShipperAdvice() {
                               else setActionMenu({ order, triggerEl: e.currentTarget })
                             }}
                             style={{
-                              padding: '4px 9px', borderRadius: 7, fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer',
+                              padding: '4px 7px', borderRadius: 7, fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer',
                               background: actionMenu?.order?.id === order.id ? P.brandBg : P.subtle,
                               color: actionMenu?.order?.id === order.id ? P.brand : P.textSec,
                               border: `1px solid ${actionMenu?.order?.id === order.id ? P.brandBorder : P.border}`,
                             }}
-                            title="More actions (WA Chat, Group, Return, Rider, Ignore)"
+                            title="Extra options (Area Manager Escalation, Rider Contact, Copy Photo Card)"
                           >
-                            ⋯ More
+                            ⋯
                           </button>
                         </div>
                       </div>
