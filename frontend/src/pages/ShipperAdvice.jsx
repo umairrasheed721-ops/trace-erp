@@ -444,12 +444,12 @@ export default function ShipperAdvice() {
   const [syncingLive, setSyncingLive] = useState(false)
   const [activeTab, setActiveTab] = useState(() => {
     const t = new URLSearchParams(window.location.search).get('tab')
-    return ['advice_required', 'stuck_parcels', 'refused_verification', 'reattempts', 'returns', 'priority_parcels', 'history'].includes(t) ? t : 'advice_required'
+    return ['advice_required', 'awaiting_customer', 'stuck_parcels', 'refused_verification', 'reattempts', 'returns', 'priority_parcels', 'history'].includes(t) ? t : 'advice_required'
   })
 
   useEffect(() => {
     const t = new URLSearchParams(location.search).get('tab')
-    if (t && ['advice_required', 'stuck_parcels', 'refused_verification', 'reattempts', 'returns', 'priority_parcels', 'history'].includes(t)) {
+    if (t && ['advice_required', 'awaiting_customer', 'stuck_parcels', 'refused_verification', 'reattempts', 'returns', 'priority_parcels', 'history'].includes(t)) {
       setActiveTab(t)
     }
   }, [location.search])
@@ -473,7 +473,9 @@ export default function ShipperAdvice() {
 
   // Feed lists
   const [adviceRequired, setAdviceRequired] = useState([])
+  const [awaitingCustomer, setAwaitingCustomer] = useState([])
   const [stuckParcels, setStuckParcels] = useState([])
+  const [stuckSubTab, setStuckSubTab] = useState('all') // 'all' | 'transit' | 'unpicked'
   const [refusedVerification, setRefusedVerification] = useState([])
   const [reattemptsSent, setReattemptsSent] = useState([])
   const [returnsRequested, setReturnsRequested] = useState([])
@@ -482,7 +484,10 @@ export default function ShipperAdvice() {
   const [historySubTab, setHistorySubTab] = useState('all')
   const [counts, setCounts] = useState({
     advice_required: 0,
+    awaiting_customer: 0,
     stuck_parcels: 0,
+    stuck_unpicked: 0,
+    stuck_transit: 0,
     refused_verification: 0,
     reattempts_sent: 0,
     returns_requested: 0,
@@ -490,6 +495,7 @@ export default function ShipperAdvice() {
     ignored_blacklisted: 0,
     history: 0,
     history_resolved: 0,
+    history_returned: 0,
     history_ignored: 0,
     history_pending: 0,
     total: 0,
@@ -572,6 +578,7 @@ export default function ShipperAdvice() {
       const data = await res.json()
 
       setAdviceRequired(data.advice_required || [])
+      setAwaitingCustomer(data.awaiting_customer || [])
       setStuckParcels(data.stuck_parcels || [])
       setRefusedVerification(data.refused_verification || [])
       setReattemptsSent(data.reattempts_sent || [])
@@ -588,9 +595,9 @@ export default function ShipperAdvice() {
         setFinancialImpact(data.financial_impact)
       }
       setCounts(data.counts || {
-        advice_required: 0, stuck_parcels: 0, refused_verification: 0, reattempts_sent: 0,
-        returns_requested: 0, priority_parcels: 0, ignored_blacklisted: 0,
-        history: 0, history_resolved: 0, history_ignored: 0, history_pending: 0, total: 0
+        advice_required: 0, awaiting_customer: 0, stuck_parcels: 0, stuck_unpicked: 0, stuck_transit: 0,
+        refused_verification: 0, reattempts_sent: 0, returns_requested: 0, priority_parcels: 0, ignored_blacklisted: 0,
+        history: 0, history_resolved: 0, history_returned: 0, history_ignored: 0, history_pending: 0, total: 0
       })
     } catch (err) {
       if (!isSilent) addToast(`❌ ${err.message}`, 'error')
@@ -1099,7 +1106,9 @@ export default function ShipperAdvice() {
   const getOrderCategoryMeta = (order) => {
     const cat = order.stage_badge ? null : (order.advice_category || activeTab)
     if (order.stage_badge === '🚨 Advice Required' || cat === 'advice_required') {
-      return { label: '🚨 Advice Required', color: P.orange, bg: P.orangeBg, border: P.orangeBorder }
+      return { label: '🚨 Action Needed', color: P.orange, bg: P.orangeBg, border: P.orangeBorder }
+    } else if (order.stage_badge === '⏳ Awaiting Customer' || cat === 'awaiting_customer') {
+      return { label: '⏳ Awaiting Customer', color: P.sky, bg: P.skyBg, border: P.skyBorder }
     } else if (order.stage_badge === '📦 Stuck Parcel' || cat === 'stuck_parcels') {
       return { label: '📦 Stuck Parcel', color: P.purple, bg: P.purpleBg, border: P.purpleBorder }
     } else if (order.stage_badge === '🛑 Refusal Verification' || cat === 'refused_verification') {
@@ -1122,10 +1131,11 @@ export default function ShipperAdvice() {
     return [
       ...priorityParcels.map(o => ({ ...o, stage_badge: '⭐ Priority Parcel' })),
       ...adviceRequired.map(o => ({ ...o, stage_badge: '🚨 Advice Required' })),
-      ...stuckParcels.map(o => ({ ...o, stage_badge: '📦 Stuck Parcel' })),
+      ...awaitingCustomer.map(o => ({ ...o, stage_badge: '⏳ Awaiting Customer' })),
       ...refusedVerification.map(o => ({ ...o, stage_badge: '🛑 Refusal Verification' })),
       ...reattemptsSent.map(o => ({ ...o, stage_badge: '🔄 Reattempt Sent' })),
       ...returnsRequested.map(o => ({ ...o, stage_badge: '📦 Return Requested' })),
+      ...stuckParcels.map(o => ({ ...o, stage_badge: '📦 Stuck Parcel' })),
       ...historyList.map(o => ({ ...o, stage_badge: '📜 Actioned History' })),
     ].filter(o => {
       const key = o.id || o.tracking_number
@@ -1133,13 +1143,18 @@ export default function ShipperAdvice() {
       seen.add(key)
       return true
     })
-  }, [priorityParcels, adviceRequired, stuckParcels, refusedVerification, reattemptsSent, returnsRequested, historyList])
+  }, [priorityParcels, adviceRequired, awaitingCustomer, stuckParcels, refusedVerification, reattemptsSent, returnsRequested, historyList])
 
   // Stage Base List
   const stageOrders = useMemo(() => {
     if (searchQuery.trim().length > 0) return allCategorizedOrders
     if (activeTab === 'advice_required') return adviceRequired
-    if (activeTab === 'stuck_parcels') return stuckParcels
+    if (activeTab === 'awaiting_customer') return awaitingCustomer
+    if (activeTab === 'stuck_parcels') {
+      if (stuckSubTab === 'unpicked') return stuckParcels.filter(o => o.stuck_type === 'unpicked')
+      if (stuckSubTab === 'transit') return stuckParcels.filter(o => o.stuck_type !== 'unpicked')
+      return stuckParcels
+    }
     if (activeTab === 'refused_verification') return refusedVerification
     if (activeTab === 'priority_parcels') return priorityParcels
     if (activeTab === 'reattempts') return reattemptsSent
@@ -1148,10 +1163,11 @@ export default function ShipperAdvice() {
       if (historySubTab === 'ignored') return historyList.filter(o => o.action_status === 'ignored')
       if (historySubTab === 'pending') return historyList.filter(o => o.action_status === 'pending')
       if (historySubTab === 'resolved') return historyList.filter(o => o.action_status === 'resolved')
+      if (historySubTab === 'returned') return historyList.filter(o => o.action_status === 'returned')
       return historyList
     }
     return []
-  }, [searchQuery, allCategorizedOrders, activeTab, adviceRequired, stuckParcels, refusedVerification, priorityParcels, reattemptsSent, returnsRequested, historyList, historySubTab])
+  }, [searchQuery, allCategorizedOrders, activeTab, adviceRequired, awaitingCustomer, stuckParcels, stuckSubTab, refusedVerification, priorityParcels, reattemptsSent, returnsRequested, historyList, historySubTab])
 
   // Reason pill counts on current stage
   const reasonCounts = useMemo(() => {
@@ -1603,11 +1619,12 @@ export default function ShipperAdvice() {
       {/* Category Stage Tabs */}
       <div style={{ display: 'flex', gap: 6, marginBottom: 12, borderBottom: `1px solid ${P.border}`, paddingBottom: 10, flexWrap: 'wrap' }}>
         {[
-          { key: 'advice_required', label: `🚨 Advice Required (${counts.advice_required || 0})`, accent: P.orange },
-          { key: 'stuck_parcels', label: `📦 Stuck Parcels (${counts.stuck_parcels || 0})`, accent: P.purple },
+          { key: 'advice_required', label: `🚨 Action Needed (${counts.advice_required || 0})`, accent: P.orange },
+          { key: 'awaiting_customer', label: `⏳ Awaiting Customer (${counts.awaiting_customer || 0})`, accent: P.sky },
           { key: 'refused_verification', label: `🛑 Refused Verify (${counts.refused_verification || 0})`, accent: P.red },
           { key: 'reattempts', label: `🔄 Reattempts Sent (${counts.reattempts_sent || 0})`, accent: P.brand },
           { key: 'returns', label: `↩️ Returns Req (${counts.returns_requested || 0})`, accent: P.red },
+          { key: 'stuck_parcels', label: `📦 Stuck Radar >48h (${counts.stuck_parcels || 0})`, accent: P.purple },
           { key: 'priority_parcels', label: `⭐ Priority (${counts.priority_parcels || 0})`, accent: P.amber },
           { key: 'history', label: `📜 Actioned History (${counts.history || 0})`, accent: P.sky },
         ].map(tab => {
@@ -1666,18 +1683,51 @@ export default function ShipperAdvice() {
         })}
       </div>
 
+      {/* Stuck Radar Sub-Filters (Unpicked Booked vs Hub/Transit Stuck) */}
+      {activeTab === 'stuck_parcels' && !searchQuery.trim() && (
+        <div style={{
+          display: 'flex', gap: 8, marginBottom: 14, background: P.subtle,
+          padding: '8px 12px', borderRadius: 10, border: `1px solid ${P.border}`, flexWrap: 'wrap', alignItems: 'center'
+        }}>
+          <span style={{ fontSize: '0.73rem', fontWeight: 800, color: P.textMuted, textTransform: 'uppercase' }}>Stuck Type:</span>
+          {[
+            { k: 'all', label: `All Stuck (${counts.stuck_parcels || 0})`, col: P.purple },
+            { k: 'transit', label: `🚚 Hub / Transit Stuck (${counts.stuck_transit || 0})`, col: P.orange },
+            { k: 'unpicked', label: `🏷️ Unpicked / Booked >48h (${counts.stuck_unpicked || 0})`, col: P.amber },
+          ].map(st => {
+            const on = stuckSubTab === st.k
+            return (
+              <button
+                key={st.k}
+                type="button"
+                onClick={() => setStuckSubTab(st.k)}
+                style={{
+                  borderRadius: 14, padding: '4px 11px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer',
+                  border: `1px solid ${on ? st.col : P.border}`,
+                  background: on ? st.col : P.surface,
+                  color: on ? '#fff' : st.col,
+                }}
+              >
+                {st.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
       {/* Actioned History Sub-Filters */}
       {activeTab === 'history' && !searchQuery.trim() && (
         <div style={{
           display: 'flex', gap: 8, marginBottom: 14, background: P.subtle,
           padding: '8px 12px', borderRadius: 10, border: `1px solid ${P.border}`, flexWrap: 'wrap', alignItems: 'center'
         }}>
-          <span style={{ fontSize: '0.73rem', fontWeight: 800, color: P.textMuted, textTransform: 'uppercase' }}>SLA Status:</span>
+          <span style={{ fontSize: '0.73rem', fontWeight: 800, color: P.textMuted, textTransform: 'uppercase' }}>Outcome / SLA:</span>
           {[
             { k: 'all', label: `All (${counts.history || 0})`, col: P.brand },
-            { k: 'ignored', label: `🚨 Courier Ignored (${counts.history_ignored || 0})`, col: P.red },
+            { k: 'ignored', label: `🔥 SLA Breached >24h (${counts.history_ignored || 0})`, col: P.red },
             { k: 'pending', label: `⏳ SLA Pending <24h (${counts.history_pending || 0})`, col: P.sky },
             { k: 'resolved', label: `✅ Delivered / Recovered (${counts.history_resolved || 0})`, col: P.green },
+            { k: 'returned', label: `↩️ Returned / RTO (${counts.history_returned || 0})`, col: P.orange },
           ].map(st => {
             const on = historySubTab === st.k
             return (
@@ -1982,6 +2032,51 @@ export default function ShipperAdvice() {
                           </span>
                         )}
 
+                        {order.reentered_after_action && (
+                          <span
+                            title="Courier recorded a NEW failed delivery scan after your previous Reattempt — requires fresh action!"
+                            style={{
+                              padding: '2px 8px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 800,
+                              background: '#ea580c', color: '#fff',
+                            }}
+                          >
+                            🔁 New Failed Scan After Reattempt
+                          </span>
+                        )}
+
+                        {order.postex_failed && (
+                          <span
+                            title={order.postex_error || 'PostEx API rejected shipper advice — escalate manually in Courier WA Group'}
+                            style={{
+                              padding: '2px 8px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 800,
+                              background: P.redBg, color: P.red, border: `1px solid ${P.redBorder}`,
+                            }}
+                          >
+                            ⚠️ PostEx Rejected{order.postex_error ? `: ${order.postex_error.slice(0, 32)}` : ' — Escalate WA'}
+                          </span>
+                        )}
+
+                        {order.sla_breached && activeTab !== 'history' && (
+                          <span
+                            title={`No courier scan movement for ${order.hours_since_action || 24}h since your action`}
+                            style={{
+                              padding: '2px 8px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 800,
+                              background: '#dc2626', color: '#fff',
+                            }}
+                          >
+                            🔥 Courier SLA &gt;24h ({order.days_since_action || 1}d)
+                          </span>
+                        )}
+
+                        {order.stuck_type === 'unpicked' && activeTab === 'stuck_parcels' && (
+                          <span style={{
+                            padding: '2px 7px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 800,
+                            background: P.amberBg, color: P.amber, border: `1px solid ${P.amberBorder}`,
+                          }}>
+                            🏷️ Unpicked (Booked)
+                          </span>
+                        )}
+
                         {order.postex_synced && (
                           <span style={{
                             padding: '2px 7px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 800,
@@ -2033,6 +2128,14 @@ export default function ShipperAdvice() {
                             background: P.greenBg, color: P.green, border: `1px solid ${P.greenBorder}`,
                           }}>
                             ✅ Delivered / Recovered
+                          </span>
+                        )}
+                        {order.action_status === 'returned' && (
+                          <span style={{
+                            padding: '2px 7px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 800,
+                            background: P.orangeBg, color: P.orange, border: `1px solid ${P.orangeBorder}`,
+                          }}>
+                            ↩️ Returned (RTO)
                           </span>
                         )}
                         {order.action_status === 'pending' && activeTab === 'history' && (
@@ -2132,7 +2235,31 @@ export default function ShipperAdvice() {
                             </button>
                           )}
 
-                          {isRefusedRow ? (
+                          {order.postex_failed ? (
+                            <button
+                              type="button"
+                              onClick={() => triggerGroupShare(order)}
+                              style={{
+                                padding: '6px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap',
+                                background: P.skyBg, color: P.sky, border: `1px solid ${P.skyBorder}`,
+                              }}
+                              title="PostEx Portal rejected — escalate in Courier CS WhatsApp Group"
+                            >
+                              👥 WA Group
+                            </button>
+                          ) : activeTab === 'awaiting_customer' ? (
+                            <button
+                              type="button"
+                              onClick={() => triggerViewChat(order)}
+                              style={{
+                                padding: '6px 10px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap',
+                                background: P.waBg, color: P.wa, border: `1px solid ${P.waBorder}`,
+                              }}
+                              title="Open WhatsApp chat to check customer reply"
+                            >
+                              💬 View Reply
+                            </button>
+                          ) : isRefusedRow ? (
                             <button
                               type="button"
                               onClick={() => triggerRefusalWhatsAppAlert(order)}
@@ -2154,7 +2281,7 @@ export default function ShipperAdvice() {
                             >
                               📦 Stuck WA
                             </button>
-                          ) : order.action_status === 'ignored' ? (
+                          ) : (order.action_status === 'ignored' || order.sla_breached) ? (
                             <button
                               type="button"
                               onClick={() => triggerEscalateShare(order)}

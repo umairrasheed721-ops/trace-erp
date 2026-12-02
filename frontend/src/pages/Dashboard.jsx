@@ -160,8 +160,14 @@ export default function Dashboard() {
       onClick: () => openSearch('[STUCK PIPELINE]'),
       chips: [
         { label: `Shipper Advice: ${alerts.shipper_advice_needed || 0}`, tone: (alerts.shipper_advice_needed || 0) > 0 ? 'warn' : 'neutral', onClick: () => navigate('/advice?tab=advice_required') },
+        ...((alerts.awaiting_customer_reply || 0) > 0
+          ? [{ label: `Awaiting Reply: ${alerts.awaiting_customer_reply}`, tone: 'blue', onClick: () => navigate('/advice?tab=awaiting_customer') }]
+          : []),
         ...((alerts.refused_verification || 0) > 0
           ? [{ label: `Refused: ${alerts.refused_verification}`, tone: 'danger', onClick: () => navigate('/advice?tab=refused_verification') }]
+          : []),
+        ...((alerts.advice_stuck_parcels || 0) > 0
+          ? [{ label: `Stuck Radar: ${alerts.advice_stuck_parcels}`, tone: 'warn', onClick: () => navigate('/advice?tab=stuck_parcels') }]
           : []),
         { label: `Watchdog Fake: ${alerts.watchdog_fraud || 0}`, tone: (alerts.watchdog_fraud || 0) > 0 ? 'danger' : 'neutral', onClick: () => openSearch('[WATCHDOG FRAUD]') },
       ],

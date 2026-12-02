@@ -72,23 +72,42 @@ function enrichOrderImages(orders, storeId) {
   }
 }
 
-// Problem Courier Status Keywords (100% Zero Dependence on ERP delivery_status!)
+// Problem Courier Status Keywords (Pakistan COD Couriers: PostEx, Instaworld, Leopards, TCS, Trax)
 const ADVICE_COURIER_KEYWORDS = [
   'delivery under review',
   'shipper advice',
   'merchant request',
   'attempt made',
-  'reattempt',
-  're-attempt',
+  'attempted',
+  'undelivered',
+  'unable to deliver',
+  'delivery failed',
   'cna',
+  'unreachable',
   'address incomplete',
+  'incomplete address',
+  'wrong address',
   'consignee refused',
   'refused by customer',
   'consignee not available',
+  'consignee not',
   'customer not answering',
+  'customer not responding',
+  'not available',
+  'not answering',
+  'call not answer',
+  'no response',
   'wrong phone number',
+  'wrong number',
   'out of service',
+  'phone off',
+  'powered off',
+  'switched off',
   'door closed',
+  'office closed',
+  'shop closed',
+  'hold on consignee',
+  'reschedule',
   'customer requested open parcel',
   'consignee wants open parcel'
 ];
@@ -104,6 +123,22 @@ const REFUSAL_KEYWORDS = [
   'rejected by customer'
 ];
 
+const COURIER_RETURN_KEYWORDS = [
+  'return requested',
+  'merchant requested return',
+  'merchant request for return',
+  'waiting for return',
+  'return process initiated',
+  'return in process',
+  'return initiated',
+  'return in transit',
+  'return to shipper',
+  'return to origin',
+  'rts'
+];
+
+const NON_POSTEX_COURIERS = ['insta', 'leopard', 'tcs', 'trax', 'lcs', 'callcourier', 'm&p', 'blueex', 'daewoo', 'self'];
+
 function formatSqlDateTime(d) {
   if (!d || isNaN(d.getTime())) return null;
   const pad = n => String(n).padStart(2, '0');
@@ -113,7 +148,131 @@ function formatSqlDateTime(d) {
 function isPostExOrder(order) {
   const tn = String(order?.tracking_number || '').trim();
   const c = String(order?.courier || '').toLowerCase().trim();
+  if (c && NON_POSTEX_COURIERS.some(k => c.includes(k))) return false;
   return c.includes('postex') || c === 'post ex' || tn.startsWith('27') || tn.startsWith('20') || (!c && tn.length >= 12);
+}
+
+// Extract the LATEST merchant [Shipper Advice - ...] tag from legacy notes (never traps Return behind an old Reattempt!)
+function parseLastAdviceNoteMeta(notes) {
+  if (!notes) return { action: null, postexError: '' };
+  const tags = String(notes).match(/\[Shipper Advice[^\]]*\]/gi) || [];
+  if (tags.length === 0) return { action: null, postexError: '' };
+  const lastTag = tags[tags.length - 1];
+  const low = lastTag.toLowerCase();
+  const errMatch = lastTag.match(/⚠️\s*PostEx:\s*([^|\]]+)/i);
+  const postexError = errMatch ? errMatch[1].trim() : '';
+
+  if (low.includes('return:') || low.includes('return requested')) {
+    return { action: postexError ? 'return_postex_failed' : 'return', postexError };
+  }
+  if (low.includes('reattempt') || low.includes('re-attempt')) {
+    return { action: postexError ? 'postex_failed' : 'reattempt', postexError };
+  }
+  if (low.includes('urgent escalation') || low.includes('group sent') || low.includes('stuck report')) {
+    return { action: 'escalated', postexError: '' };
+  }
+  if (low.includes('wa alert')) {
+    return { action: 'wa_sent', postexError: '' };
+  }
+  return { action: null, postexError: '' };
+}
+
+// Single Source of Truth Zero-Leak State Machine used identically by Dashboard AND /api/shipper-advice
+function classifyOrderAdviceState(o, histInfo, nowMs = Date.now()) {
+  const courierStatusLower = (o.courier_status || '').toLowerCase().trim();
+  const deliveryStatusLower = (o.delivery_status || '').toLowerCase().trim();
+  const effectiveStatus = histInfo.latestHistStatusLower || courierStatusLower;
+  const courierOnlyFeed = `${courierStatusLower} ${effectiveStatus}`;
+
+  const effectiveLastDate = histInfo.effectiveLastDate;
+  const hoursStuck = effectiveLastDate ? Math.max(0, Math.floor((nowMs - effectiveLastDate.getTime()) / (1000 * 60 * 60))) : 0;
+  const daysStuck = Math.floor(hoursStuck / 24);
+  const isStuck = hoursStuck >= 48;
+
+  const isUnpicked = deliveryStatusLower === 'booked' ||
+    effectiveStatus === 'booked' ||
+    effectiveStatus === 'order created' ||
+    effectiveStatus === 'unbooked' ||
+    effectiveStatus.includes('label created') ||
+    effectiveStatus.includes('pickup pending') ||
+    effectiveStatus.includes('pending pickup');
+  const stuckType = isStuck ? (isUnpicked ? 'unpicked' : 'transit') : null;
+
+  const noteMeta = parseLastAdviceNoteMeta(o.notes);
+  const lastAction = (o.advice_last_action && String(o.advice_last_action).trim()) ? String(o.advice_last_action).trim() : noteMeta.action;
+  const actionedAtDate = parseFlexibleDate(o.advice_actioned_at);
+  const postexError = noteMeta.postexError || '';
+
+  const isCourierReturn = COURIER_RETURN_KEYWORDS.some(k => courierOnlyFeed.includes(k));
+  const isRefusalReported = REFUSAL_KEYWORDS.some(k => courierOnlyFeed.includes(k));
+  const matchesAdviceKeyword = ADVICE_COURIER_KEYWORDS.some(k => courierOnlyFeed.includes(k));
+  const isCourierReattempt = effectiveStatus.includes('reattempt') || effectiveStatus.includes('re-attempt');
+
+  // Detect if courier recorded a NEW scan >= 30 mins AFTER merchant submitted action
+  const hasNewScanAfterAction = Boolean(
+    actionedAtDate &&
+    histInfo.latestHistDate &&
+    histInfo.latestHistDate.getTime() > actionedAtDate.getTime() + 30 * 60 * 1000
+  );
+
+  // Automatic Re-Entry: if merchant sent Reattempt earlier, and courier later scanned a NEW failure/refusal -> bring back to Action Needed!
+  const reenteredAfterAction = Boolean(
+    (lastAction === 'reattempt' || lastAction === 'escalated') &&
+    hasNewScanAfterAction &&
+    (isRefusalReported || matchesAdviceKeyword) &&
+    !isCourierReattempt
+  );
+
+  const hoursSinceAction = actionedAtDate
+    ? Math.max(0, Math.floor((nowMs - actionedAtDate.getTime()) / (1000 * 60 * 60)))
+    : hoursStuck;
+  const daysSinceAction = Math.floor(hoursSinceAction / 24);
+  const slaBreached = Boolean(
+    (lastAction === 'reattempt' || lastAction === 'return' || lastAction === 'escalated') &&
+    !hasNewScanAfterAction &&
+    hoursSinceAction >= 24
+  );
+
+  const postexFailed = lastAction === 'postex_failed' || lastAction === 'return_postex_failed';
+
+  // Linear Primary Stage Priority (Latest Action Wins — ZERO Reattempt Trap!)
+  let primaryStage = null;
+  if (isCourierReturn || lastAction === 'return') {
+    primaryStage = 'returns';
+  } else if (postexFailed) {
+    // Honest PostEx failure: stays actionable in Refused Verify or Action Needed instead of silently hiding!
+    primaryStage = isRefusalReported ? 'refused_verification' : 'advice_required';
+  } else if (reenteredAfterAction) {
+    primaryStage = isRefusalReported ? 'refused_verification' : 'advice_required';
+  } else if (lastAction === 'reattempt' || lastAction === 'escalated' || isCourierReattempt) {
+    primaryStage = 'reattempts';
+  } else if (lastAction === 'wa_sent' && (isRefusalReported || matchesAdviceKeyword || isStuck)) {
+    primaryStage = 'awaiting_customer';
+  } else if (isRefusalReported) {
+    primaryStage = 'refused_verification';
+  } else if (matchesAdviceKeyword) {
+    primaryStage = 'advice_required';
+  }
+
+  return {
+    primaryStage,
+    lastAction,
+    actionedAtDate,
+    hasNewScanAfterAction,
+    reenteredAfterAction,
+    postexFailed,
+    postexError,
+    isStuck,
+    stuckType,
+    hoursStuck,
+    daysStuck,
+    hoursSinceAction,
+    daysSinceAction,
+    slaBreached,
+    isRefusalReported,
+    matchesAdviceKeyword,
+    isCourierReturn,
+  };
 }
 
 // Parse ALL events in tracking_history regardless of ascending/descending API order and return the TRUE newest scan + status.
@@ -232,7 +391,8 @@ function getShipperAdviceSummaryCounts(storeId) {
       db.prepare('SELECT tracking_number FROM blacklist WHERE store_id = ?').all(sid).map(r => r.tracking_number)
     );
     const orders = db.prepare(`
-      SELECT id, ref_number, tracking_number, delivery_status, courier_status, notes, status_date, order_date, tracking_history
+      SELECT id, ref_number, tracking_number, delivery_status, courier_status, notes, status_date, order_date, tracking_history,
+             advice_last_action, advice_actioned_at
       FROM orders
       WHERE store_id = ?
         AND +tracking_number IS NOT NULL AND +tracking_number != '' AND +tracking_number != '—'
@@ -243,7 +403,12 @@ function getShipperAdviceSummaryCounts(storeId) {
     `).all(sid);
 
     let adviceRequired = 0;
+    let awaitingCustomer = 0;
     let refusedVerification = 0;
+    let stuckParcels = 0;
+    let stuckUnpicked = 0;
+    let stuckTransit = 0;
+    const nowMs = Date.now();
 
     for (const o of orders) {
       if (
@@ -252,44 +417,34 @@ function getShipperAdviceSummaryCounts(storeId) {
         (o.id && blacklistSet.has(String(o.id)))
       ) continue;
 
-      const courierStatusLower = (o.courier_status || '').toLowerCase().trim();
-      const notesLower = (o.notes || '').toLowerCase().trim();
       const orderYear = String(o.order_date || '').trim().slice(0, 4);
       if (orderYear && /^\d{4}$/.test(orderYear) && Number(orderYear) < 2025) continue;
 
       const histInfo = extractLatestTrackingEvent(o.tracking_history, o.status_date, o.order_date);
       if (histInfo.isTerminalHistory) continue;
 
-      const effectiveStatus = histInfo.latestHistStatusLower || courierStatusLower;
-      const combinedHistoryFeed = `${courierStatusLower} ${effectiveStatus} ${histInfo.fullHistFeedLower} ${notesLower}`;
+      const state = classifyOrderAdviceState(o, histInfo, nowMs);
+      if (state.primaryStage === 'advice_required') adviceRequired++;
+      else if (state.primaryStage === 'awaiting_customer') awaitingCustomer++;
+      else if (state.primaryStage === 'refused_verification') refusedVerification++;
 
-      const isReattemptSent = notesLower.includes('reattempt') || notesLower.includes('re-attempt') ||
-        courierStatusLower.includes('reattempt') || courierStatusLower.includes('re-attempt') ||
-        histInfo.fullHistFeedLower.includes('reattempt') || histInfo.fullHistFeedLower.includes('re-attempt') ||
-        combinedHistoryFeed.includes('reattempt') || combinedHistoryFeed.includes('re-attempt');
-
-      const isReturnRequested = notesLower.includes('return requested by merchant') ||
-        notesLower.includes('return:') || notesLower.includes('return requested') ||
-        combinedHistoryFeed.includes('return requested') || combinedHistoryFeed.includes('merchant requested return') ||
-        combinedHistoryFeed.includes('merchant request for return') || combinedHistoryFeed.includes('waiting for return') ||
-        combinedHistoryFeed.includes('return process initiated') || combinedHistoryFeed.includes('return in process') ||
-        combinedHistoryFeed.includes('return initiated') || combinedHistoryFeed.includes('return in transit') ||
-        combinedHistoryFeed.includes('return to shipper') || combinedHistoryFeed.includes('return to ') ||
-        combinedHistoryFeed.includes('rts');
-
-      if (isReattemptSent || isReturnRequested) continue;
-
-      const courierOnlyFeed = `${courierStatusLower} ${effectiveStatus}`;
-      if (REFUSAL_KEYWORDS.some(k => courierOnlyFeed.includes(k))) {
-        refusedVerification++;
-      } else if (ADVICE_COURIER_KEYWORDS.some(k => courierOnlyFeed.includes(k))) {
-        adviceRequired++;
+      if (state.isStuck) {
+        stuckParcels++;
+        if (state.stuckType === 'unpicked') stuckUnpicked++;
+        else stuckTransit++;
       }
     }
 
-    return { advice_required: adviceRequired, refused_verification: refusedVerification };
+    return {
+      advice_required: adviceRequired,
+      awaiting_customer: awaitingCustomer,
+      refused_verification: refusedVerification,
+      stuck_parcels: stuckParcels,
+      stuck_unpicked: stuckUnpicked,
+      stuck_transit: stuckTransit,
+    };
   } catch (_) {
-    return { advice_required: 0, refused_verification: 0 };
+    return { advice_required: 0, awaiting_customer: 0, refused_verification: 0, stuck_parcels: 0, stuck_unpicked: 0, stuck_transit: 0 };
   }
 }
 
@@ -297,9 +452,9 @@ router.getShipperAdviceSummaryCounts = getShipperAdviceSummaryCounts;
 
 /**
  * GET /api/shipper-advice?store_id=1
- * ZERO ERP STATUS DEPENDENCY ENGINE:
- * Reads raw courier_status, notes, and tracking updates directly.
- * Completely ignores delivery_status (Cancelled, Booked, Pending, etc. have 0 impact!).
+ * ZERO-LEAK 5-STAGE NDR STATE MACHINE:
+ * Latest merchant action wins, automatic re-entry on new failed scan after reattempt,
+ * honest PostEx rejection handling, and unified Stuck Radar (Unpicked vs Transit).
  */
 router.get('/', (req, res) => {
   const { store_id, month } = req.query;
@@ -355,7 +510,8 @@ router.get('/', (req, res) => {
       SELECT id, ref_number, tracking_number, customer_name, phone, address, city, 
              delivery_status, courier_status, notes, price, product_titles, line_items, courier, 
              COALESCE(failed_attempts, 0) as failed_attempts, status_date, order_date, tracking_history,
-             COALESCE(is_priority, 0) as is_priority, rider_contact
+             COALESCE(is_priority, 0) as is_priority, rider_contact,
+             advice_last_action, advice_actioned_at
       FROM orders 
       WHERE store_id = ?
       AND +tracking_number IS NOT NULL AND +tracking_number != '' AND +tracking_number != '—'
@@ -367,11 +523,15 @@ router.get('/', (req, res) => {
     `).all(...queryParams);
 
     const adviceRequired = [];
+    const awaitingCustomer = [];
     const stuckParcels = [];
     const reattemptsSent = [];
     const returnsRequested = [];
     const refusedVerification = [];
     const priorityParcels = [];
+    const nowMs = Date.now();
+    let stuckUnpickedCount = 0;
+    let stuckTransitCount = 0;
 
     orders.forEach(o => {
       if (
@@ -380,71 +540,35 @@ router.get('/', (req, res) => {
         (o.id && blacklistSet.has(String(o.id)))
       ) return;
 
-      const courierStatusLower = (o.courier_status || '').toLowerCase().trim();
-      const notesLower = (o.notes || '').toLowerCase().trim();
       const orderYear = String(o.order_date || '').trim().slice(0, 4);
+      if (orderYear && /^\d{4}$/.test(orderYear) && Number(orderYear) < 2025) return;
 
-      // 🛡️ Legacy Order Date Filter (only skips orders placed before 2025 — never drops orders whose notes happen to mention '2024')
-      if (orderYear && /^\d{4}$/.test(orderYear) && Number(orderYear) < 2025) {
-        return;
-      }
-
-      // Extract TRUE newest scan date & status regardless of ascending/descending API array order
       const histInfo = extractLatestTrackingEvent(o.tracking_history, o.status_date, o.order_date);
-      if (histInfo.isTerminalHistory) {
-        return;
-      }
+      if (histInfo.isTerminalHistory) return;
 
-      const effectiveStatus = histInfo.latestHistStatusLower || courierStatusLower;
-      const combinedHistoryFeed = `${courierStatusLower} ${effectiveStatus} ${histInfo.fullHistFeedLower} ${notesLower}`;
-
-      const isReattemptSent = notesLower.includes('reattempt') || 
-                              notesLower.includes('re-attempt') ||
-                              courierStatusLower.includes('reattempt') ||
-                              courierStatusLower.includes('re-attempt') ||
-                              histInfo.fullHistFeedLower.includes('reattempt') ||
-                              histInfo.fullHistFeedLower.includes('re-attempt') ||
-                              combinedHistoryFeed.includes('reattempt') ||
-                              combinedHistoryFeed.includes('re-attempt');
-
-      const isReturnRequested = notesLower.includes('return requested by merchant') ||
-                                notesLower.includes('return:') ||
-                                notesLower.includes('return requested') ||
-                                combinedHistoryFeed.includes('return requested') ||
-                                combinedHistoryFeed.includes('merchant requested return') ||
-                                combinedHistoryFeed.includes('merchant request for return') ||
-                                combinedHistoryFeed.includes('waiting for return') ||
-                                combinedHistoryFeed.includes('return process initiated') ||
-                                combinedHistoryFeed.includes('return in process') ||
-                                combinedHistoryFeed.includes('return initiated') ||
-                                combinedHistoryFeed.includes('return in transit') ||
-                                combinedHistoryFeed.includes('return to shipper') ||
-                                combinedHistoryFeed.includes('return to ') ||
-                                combinedHistoryFeed.includes('rts');
-
-      // ⚠️ Only match advice keywords against courier_status & effectiveStatus — NOT notes
-      const courierOnlyFeed = `${courierStatusLower} ${effectiveStatus}`;
-      const matchesAdviceKeyword = ADVICE_COURIER_KEYWORDS.some(k => courierOnlyFeed.includes(k));
-      const isRefusalReported = REFUSAL_KEYWORDS.some(k => courierOnlyFeed.includes(k));
-
-      const effectiveLastDate = histInfo.effectiveLastDate;
-      const hoursStuck = effectiveLastDate ? Math.max(0, Math.floor((Date.now() - effectiveLastDate.getTime()) / (1000 * 60 * 60))) : 0;
-      const daysStuck = Math.floor(hoursStuck / 24);
-      const isStuck = hoursStuck >= 48;
-
+      const state = classifyOrderAdviceState(o, histInfo, nowMs);
+      const notesLower = (o.notes || '').toLowerCase();
       const wd = watchdogMap.get(String(o.tracking_number || '').trim()) || null;
-      const ndrReason = classifyNdrReason(histInfo.latestHistStatus || o.courier_status, wd?.verdict, isStuck);
-      const postexSynced = notesLower.includes('postex portal synced') || notesLower.includes('postex portal updated');
+      const ndrReason = classifyNdrReason(histInfo.latestHistStatus || o.courier_status, wd?.verdict, state.isStuck);
+      const postexSynced = !state.postexFailed && (notesLower.includes('postex portal synced') || notesLower.includes('postex portal updated'));
       const isPriority = Number(o.is_priority) === 1 || notesLower.includes('[priority]');
-
       const realFailedAttempts = countRealFailedAttempts(o.tracking_history, histInfo.latestHistStatus || o.courier_status);
-      const itemWithStuck = {
+
+      const enriched = {
         ...o,
         failed_attempts: realFailedAttempts,
-        days_stuck: daysStuck,
-        hours_stuck: hoursStuck,
+        days_stuck: state.daysStuck,
+        hours_stuck: state.hoursStuck,
+        stuck_type: state.stuckType,
+        hours_since_action: state.hoursSinceAction,
+        days_since_action: state.daysSinceAction,
+        sla_breached: state.slaBreached,
+        reentered_after_action: state.reenteredAfterAction,
+        postex_failed: state.postexFailed,
+        postex_error: state.postexError,
+        last_action: state.lastAction,
         latest_scan_status: histInfo.latestHistStatus || o.courier_status || o.delivery_status || '',
-        latest_scan_date: effectiveLastDate ? formatSqlDateTime(effectiveLastDate) : (o.status_date || o.order_date || ''),
+        latest_scan_date: histInfo.effectiveLastDate ? formatSqlDateTime(histInfo.effectiveLastDate) : (o.status_date || o.order_date || ''),
         is_priority: isPriority ? 1 : 0,
         watchdog_verdict: wd?.verdict || null,
         watchdog_evidence: wd?.evidence || null,
@@ -453,41 +577,46 @@ router.get('/', (req, res) => {
       };
 
       if (isPriority) {
-        priorityParcels.push({ ...itemWithStuck, advice_category: 'priority_parcels' });
+        priorityParcels.push({ ...enriched, advice_category: 'priority_parcels' });
       }
 
-      if (isReattemptSent) {
-        reattemptsSent.push({ ...itemWithStuck, advice_category: 'reattempts' });
-      } else if (isReturnRequested) {
-        returnsRequested.push({ ...itemWithStuck, advice_category: 'returns' });
-      } else if (isRefusalReported) {
-        refusedVerification.push({ ...itemWithStuck, advice_category: 'refused_verification' });
-        if (isStuck) {
-          stuckParcels.push({ ...itemWithStuck, advice_category: 'stuck_parcels' });
-        }
-      } else if (matchesAdviceKeyword) {
-        adviceRequired.push({ ...itemWithStuck, advice_category: 'advice_required' });
-        if (isStuck) {
-          stuckParcels.push({ ...itemWithStuck, advice_category: 'stuck_parcels' });
-        }
-      } else if (isStuck) {
-        stuckParcels.push({ ...itemWithStuck, advice_category: 'stuck_parcels' });
+      if (state.primaryStage === 'advice_required') {
+        adviceRequired.push({ ...enriched, advice_category: 'advice_required' });
+      } else if (state.primaryStage === 'awaiting_customer') {
+        awaitingCustomer.push({ ...enriched, advice_category: 'awaiting_customer' });
+      } else if (state.primaryStage === 'refused_verification') {
+        refusedVerification.push({ ...enriched, advice_category: 'refused_verification' });
+      } else if (state.primaryStage === 'reattempts') {
+        reattemptsSent.push({ ...enriched, advice_category: 'reattempts' });
+      } else if (state.primaryStage === 'returns') {
+        returnsRequested.push({ ...enriched, advice_category: 'returns' });
+      }
+
+      // Cross-cutting Stuck Radar (>48h without real courier scan — includes Unpicked & stuck Reattempts/Returns!)
+      if (state.isStuck) {
+        if (state.stuckType === 'unpicked') stuckUnpickedCount++;
+        else stuckTransitCount++;
+        stuckParcels.push({ ...enriched, advice_category: 'stuck_parcels' });
       }
     });
 
-    // Sort stuck parcels by days_stuck DESC
-    stuckParcels.sort((a, b) => (b.days_stuck || 0) - (a.days_stuck || 0));
+    // Sort stuck parcels by hours_stuck DESC; urgent re-entered/PostEx-rejected orders float to top of Advice Required
+    stuckParcels.sort((a, b) => (b.hours_stuck || 0) - (a.hours_stuck || 0));
+    adviceRequired.sort((a, b) => ((b.postex_failed ? 2 : 0) + (b.reentered_after_action ? 1 : 0)) - ((a.postex_failed ? 2 : 0) + (a.reentered_after_action ? 1 : 0)));
+    reattemptsSent.sort((a, b) => (b.sla_breached ? 1 : 0) - (a.sla_breached ? 1 : 0) || (b.hours_since_action || 0) - (a.hours_since_action || 0));
 
-    // Fetch History: Actioned parcels with reattempt/return shipper advice logs only
+    // Fetch History: Actioned parcels (via state column OR legacy notes/status)
     const history = db.prepare(`
       SELECT id, ref_number, tracking_number, customer_name, phone, address, city, 
              delivery_status, courier_status, notes, price, product_titles, line_items, courier, 
              COALESCE(failed_attempts, 0) as failed_attempts, status_date, order_date, tracking_history,
-             COALESCE(is_priority, 0) as is_priority, rider_contact
+             COALESCE(is_priority, 0) as is_priority, rider_contact,
+             advice_last_action, advice_actioned_at
       FROM orders 
       WHERE store_id = ?
       AND tracking_number IS NOT NULL AND tracking_number != '' AND tracking_number != '—'
       AND (
+        advice_last_action IN ('reattempt', 'return', 'postex_failed', 'return_postex_failed', 'escalated') OR
         LOWER(COALESCE(notes, '')) LIKE '%reattempt%' OR 
         LOWER(COALESCE(notes, '')) LIKE '%return requested%' OR 
         LOWER(COALESCE(notes, '')) LIKE '%return:%' OR 
@@ -498,29 +627,46 @@ router.get('/', (req, res) => {
         LOWER(COALESCE(courier_status, '')) LIKE '%merchant requested return%'
       )
       ${dateWhereClause}
-      ORDER BY COALESCE(status_date, order_date) DESC
+      ORDER BY COALESCE(advice_actioned_at, status_date, order_date) DESC
       LIMIT 150
     `).all(...queryParams);
 
     let historyResolvedCount = 0;
+    let historyReturnedCount = 0;
     let historyIgnoredCount = 0;
     let historyPendingCount = 0;
 
     const historyItems = history.map(o => {
       const histInfo = extractLatestTrackingEvent(o.tracking_history, o.status_date, o.order_date);
-      const effectiveLastDate = histInfo.effectiveLastDate;
-      const hoursSinceAction = effectiveLastDate ? Math.max(0, Math.floor((Date.now() - effectiveLastDate.getTime()) / (1000 * 60 * 60))) : 0;
-      const daysSinceAction = Math.floor(hoursSinceAction / 24);
+      const state = classifyOrderAdviceState(o, histInfo, nowMs);
 
       const courierStatusLower = (o.courier_status || '').toLowerCase().trim();
       const deliveryStatusLower = (o.delivery_status || '').toLowerCase().trim();
-      const isDelivered = deliveryStatusLower === 'delivered' || (courierStatusLower.includes('delivered') && !courierStatusLower.includes('undeliver'));
+      const latestLower = histInfo.latestHistStatusLower || '';
+
+      const isDelivered = deliveryStatusLower === 'delivered' ||
+        (courierStatusLower.includes('delivered') && !courierStatusLower.includes('undeliver') && !courierStatusLower.includes('not deliver')) ||
+        (latestLower.includes('delivered') && !latestLower.includes('undeliver') && !latestLower.includes('not deliver'));
+
+      const isReturned = deliveryStatusLower === 'returned' ||
+        deliveryStatusLower === 'return received' ||
+        deliveryStatusLower === 'cancelled' ||
+        courierStatusLower.includes('returned at merchant') ||
+        courierStatusLower.includes('returned to shipper') ||
+        courierStatusLower === 'returned' ||
+        courierStatusLower === 'return received' ||
+        latestLower.includes('returned at merchant') ||
+        latestLower.includes('returned to shipper') ||
+        latestLower === 'returned';
 
       let actionStatus = 'pending';
       if (isDelivered) {
         actionStatus = 'resolved';
         historyResolvedCount++;
-      } else if (hoursSinceAction >= 24) {
+      } else if (isReturned) {
+        actionStatus = 'returned';
+        historyReturnedCount++;
+      } else if (state.slaBreached || (!state.hasNewScanAfterAction && state.hoursSinceAction >= 24)) {
         actionStatus = 'ignored';
         historyIgnoredCount++;
       } else {
@@ -533,26 +679,31 @@ router.get('/', (req, res) => {
       return {
         ...o,
         failed_attempts: countRealFailedAttempts(o.tracking_history, histInfo.latestHistStatus || o.courier_status),
-        days_stuck: daysSinceAction,
-        hours_since_action: hoursSinceAction,
-        days_since_action: daysSinceAction,
+        days_stuck: state.daysStuck,
+        hours_stuck: state.hoursStuck,
+        hours_since_action: state.hoursSinceAction,
+        days_since_action: state.daysSinceAction,
+        sla_breached: actionStatus === 'ignored',
+        postex_failed: state.postexFailed,
+        postex_error: state.postexError,
+        last_action: state.lastAction,
         latest_scan_status: histInfo.latestHistStatus || o.courier_status || o.delivery_status || '',
-        latest_scan_date: effectiveLastDate ? formatSqlDateTime(effectiveLastDate) : (o.status_date || o.order_date || ''),
+        latest_scan_date: histInfo.effectiveLastDate ? formatSqlDateTime(histInfo.effectiveLastDate) : (o.status_date || o.order_date || ''),
         action_status: actionStatus,
         is_action_ignored: actionStatus === 'ignored',
         watchdog_verdict: wd?.verdict || null,
         watchdog_evidence: wd?.evidence || null,
         ndr_reason: classifyNdrReason(histInfo.latestHistStatus || o.courier_status, wd?.verdict, false),
-        postex_synced: notesLow.includes('postex portal synced') || notesLow.includes('postex portal updated'),
+        postex_synced: !state.postexFailed && (notesLow.includes('postex portal synced') || notesLow.includes('postex portal updated')),
         advice_category: 'history'
       };
     });
 
-    enrichOrderImages([...adviceRequired, ...stuckParcels, ...reattemptsSent, ...returnsRequested, ...refusedVerification, ...priorityParcels, ...historyItems], store_id);
+    enrichOrderImages([...adviceRequired, ...awaitingCustomer, ...stuckParcels, ...reattemptsSent, ...returnsRequested, ...refusedVerification, ...priorityParcels, ...historyItems], store_id);
 
-    // Deduplicate problem orders for accurate financial & dynamic courier metrics
+    // Deduplicate problem orders for accurate zero-double-count financial & courier metrics
     const uniqueProblemOrderMap = new Map();
-    [...adviceRequired, ...stuckParcels, ...reattemptsSent, ...returnsRequested, ...refusedVerification, ...priorityParcels].forEach(o => {
+    [...adviceRequired, ...awaitingCustomer, ...stuckParcels, ...reattemptsSent, ...returnsRequested, ...refusedVerification, ...priorityParcels].forEach(o => {
       if (o.id) uniqueProblemOrderMap.set(String(o.id), o);
     });
     const uniqueProblemOrders = Array.from(uniqueProblemOrderMap.values());
@@ -562,9 +713,10 @@ router.get('/', (req, res) => {
     const recoveredCod = historyItems
       .filter(h => h.action_status === 'resolved')
       .reduce((sum, o) => sum + (parseFloat(o.price) || 0), 0);
-    const recoveryRate = historyItems.length > 0
-      ? Math.round((historyResolvedCount / historyItems.length) * 100)
-      : 0;
+    const concludedHistory = historyResolvedCount + historyReturnedCount;
+    const recoveryRate = concludedHistory > 0
+      ? Math.round((historyResolvedCount / concludedHistory) * 100)
+      : (historyItems.length > 0 ? Math.round((historyResolvedCount / historyItems.length) * 100) : 0);
 
     // Dynamic couriers list across all active + history parcels (includes PostEx, Instaworld, TCS, Leopards, Trax, etc.)
     const courierCountMap = new Map();
@@ -602,10 +754,14 @@ router.get('/', (req, res) => {
         total_ignored_parcels: historyIgnoredCount,
         recovered_cod: Math.round(recoveredCod),
         recovery_rate: recoveryRate,
+        concluded_count: concludedHistory,
       },
       counts: {
         advice_required: adviceRequired.length,
+        awaiting_customer: awaitingCustomer.length,
         stuck_parcels: stuckParcels.length,
+        stuck_unpicked: stuckUnpickedCount,
+        stuck_transit: stuckTransitCount,
         reattempts_sent: reattemptsSent.length,
         returns_requested: returnsRequested.length,
         refused_verification: refusedVerification.length,
@@ -613,11 +769,13 @@ router.get('/', (req, res) => {
         ignored_blacklisted: ignoredDistinctCount,
         history: historyItems.length,
         history_resolved: historyResolvedCount,
+        history_returned: historyReturnedCount,
         history_ignored: historyIgnoredCount,
         history_pending: historyPendingCount,
-        total: adviceRequired.length + stuckParcels.length + reattemptsSent.length + returnsRequested.length + refusedVerification.length
+        total: totalProblemParcels
       },
       advice_required: adviceRequired,
+      awaiting_customer: awaitingCustomer,
       stuck_parcels: stuckParcels,
       reattempts_sent: reattemptsSent,
       returns_requested: returnsRequested,
@@ -677,17 +835,20 @@ router.post('/reattempt', async (req, res) => {
       : '';
     const actionNote = `[Shipper Advice - Reattempt: ${finalRemarks}${portalTag}]`;
     const newNotes = order.notes ? `${order.notes} | ${actionNote}` : actionNote;
+    // Honest state: if PostEx rejected, keep actionable as 'postex_failed' instead of hiding it in Reattempts Sent!
+    // NEVER overwrite orders.status_date or real courier_status — keep real courier scan timestamp intact!
+    const nextActionState = (isPostEx && trackingNum && !postexSynced) ? 'postex_failed' : 'reattempt';
 
     db.prepare(`
       UPDATE orders 
-      SET courier_status = 'Reattempt Requested',
-          notes = ?,
+      SET notes = ?,
+          advice_last_action = ?,
+          advice_actioned_at = datetime('now'),
           phone = COALESCE(?, phone),
           address = COALESCE(?, address),
-          city = COALESCE(?, city),
-          status_date = datetime('now')
+          city = COALESCE(?, city)
       WHERE id = ?
-    `).run(newNotes, cleanPhone, cleanAddr, cleanCity, id);
+    `).run(newNotes, nextActionState, cleanPhone, cleanAddr, cleanCity, id);
 
     // Also sync note directly to Shopify Admin order notes
     if (order.shopify_order_id && order.store_id) {
@@ -772,14 +933,16 @@ router.post('/return', async (req, res) => {
       : '';
     const actionNote = `[Shipper Advice - Return: ${cleanReason}${portalTag}]`;
     const newNotes = order.notes ? `${order.notes} | ${actionNote}` : actionNote;
+    // Latest action wins: Return overrides any earlier Reattempt; honest PostEx rejection stays visible if rejected
+    const nextActionState = (isPostEx && trackingNum && !postexSynced) ? 'return_postex_failed' : 'return';
 
     db.prepare(`
       UPDATE orders 
-      SET courier_status = 'Merchant Requested Return',
-          notes = ?,
-          status_date = datetime('now')
+      SET notes = ?,
+          advice_last_action = ?,
+          advice_actioned_at = datetime('now')
       WHERE id = ?
-    `).run(newNotes, id);
+    `).run(newNotes, nextActionState, id);
 
     // Also sync note directly to Shopify Admin order notes
     if (order.shopify_order_id && order.store_id) {
@@ -856,7 +1019,12 @@ router.post('/stuck-report', async (req, res) => {
 
     db.prepare(`
       UPDATE orders 
-      SET notes = ?
+      SET notes = ?,
+          advice_last_action = CASE
+            WHEN advice_last_action IS NULL OR advice_last_action IN ('', 'wa_sent', 'postex_failed', 'return_postex_failed') THEN 'escalated'
+            ELSE advice_last_action
+          END,
+          advice_actioned_at = datetime('now')
       WHERE id = ?
     `).run(newNotes, id);
 
@@ -904,13 +1072,19 @@ router.post('/wa-alert', async (req, res) => {
     let newNotes = order.notes || '';
     if (!newNotes.toLowerCase().includes('wa alert sent')) {
       newNotes = newNotes ? `${newNotes} | ${actionNote}` : actionNote;
-
-      db.prepare(`
-        UPDATE orders 
-        SET notes = ?
-        WHERE id = ?
-      `).run(newNotes, id);
     }
+
+    // Move untouched NDR into 'wa_sent' (Awaiting Customer Reply) without downgrading an already-sent Reattempt/Return
+    db.prepare(`
+      UPDATE orders 
+      SET notes = ?,
+          advice_last_action = CASE
+            WHEN advice_last_action IS NULL OR advice_last_action IN ('', 'wa_sent') THEN 'wa_sent'
+            ELSE advice_last_action
+          END,
+          advice_actioned_at = COALESCE(advice_actioned_at, datetime('now'))
+      WHERE id = ?
+    `).run(newNotes, id);
 
     // Sync note directly to Shopify Admin order notes (guaranteed sync even if local note existed)
     if (order.shopify_order_id && order.store_id) {
@@ -958,7 +1132,12 @@ router.post('/re-escalate', async (req, res) => {
 
     db.prepare(`
       UPDATE orders 
-      SET notes = ?
+      SET notes = ?,
+          advice_last_action = CASE
+            WHEN advice_last_action IS NULL OR advice_last_action IN ('', 'wa_sent', 'postex_failed', 'return_postex_failed') THEN 'escalated'
+            ELSE advice_last_action
+          END,
+          advice_actioned_at = datetime('now')
       WHERE id = ?
     `).run(newNotes, id);
 
@@ -1007,7 +1186,12 @@ router.post('/group-report', async (req, res) => {
 
     db.prepare(`
       UPDATE orders 
-      SET notes = ?
+      SET notes = ?,
+          advice_last_action = CASE
+            WHEN advice_last_action IS NULL OR advice_last_action IN ('', 'wa_sent', 'postex_failed', 'return_postex_failed') THEN 'escalated'
+            ELSE advice_last_action
+          END,
+          advice_actioned_at = datetime('now')
       WHERE id = ?
     `).run(newNotes, id);
 
@@ -1490,10 +1674,11 @@ router.post('/bulk-reattempt', async (req, res) => {
           : '';
         const actionNote = `[Shipper Advice - Reattempt: ${finalRemarks}${portalTag}]`;
         const newNotes = order.notes ? `${order.notes} | ${actionNote}` : actionNote;
+        const nextActionState = (isPostExOrder(order) && tn && !pxOk) ? 'postex_failed' : 'reattempt';
 
         db.prepare(`
-          UPDATE orders SET courier_status = 'Reattempt Requested', notes = ?, status_date = datetime('now') WHERE id = ?
-        `).run(newNotes, id);
+          UPDATE orders SET notes = ?, advice_last_action = ?, advice_actioned_at = datetime('now') WHERE id = ?
+        `).run(newNotes, nextActionState, id);
 
         if (order.shopify_order_id && store && (store.shop_domain || store.shopify_domain) && (store.access_token || store.shopify_access_token)) {
           try {

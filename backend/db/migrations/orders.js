@@ -1802,6 +1802,62 @@ module.exports = [
     } catch (e) {
       console.error('Migration #65 failed:', e.message);
     }
+  },
+
+  // 66. Shipper Advice Zero-Leak State Machine Columns (advice_last_action, advice_actioned_at) + Last-Tag Backfill
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
+      if (!cols.includes('advice_last_action')) {
+        db.exec('ALTER TABLE orders ADD COLUMN advice_last_action TEXT');
+      }
+      if (!cols.includes('advice_actioned_at')) {
+        db.exec('ALTER TABLE orders ADD COLUMN advice_actioned_at TEXT');
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS idx_orders_store_advice_action ON orders(store_id, advice_last_action)');
+
+      // Idempotent backfill for recent 60d orders with existing [Shipper Advice - ...] notes (LATEST tag wins!)
+      const rows = db.prepare(`
+        SELECT id, notes, status_date, order_date
+        FROM orders
+        WHERE advice_last_action IS NULL
+          AND notes IS NOT NULL AND notes LIKE '%[Shipper Advice%'
+          AND datetime(COALESCE(status_date, order_date)) >= datetime('now', '-60 days')
+      `).all();
+
+      if (rows.length > 0) {
+        const upd = db.prepare('UPDATE orders SET advice_last_action = ?, advice_actioned_at = COALESCE(advice_actioned_at, ?) WHERE id = ?');
+        const backfillAll = db.transaction((items) => {
+          let count = 0;
+          for (const r of items) {
+            const tags = String(r.notes || '').match(/\[Shipper Advice[^\]]*\]/gi) || [];
+            if (tags.length === 0) continue;
+            const lastTag = tags[tags.length - 1].toLowerCase();
+            let action = null;
+            if (lastTag.includes('return:') || lastTag.includes('return requested')) {
+              action = lastTag.includes('⚠️ postex:') ? 'return_postex_failed' : 'return';
+            } else if (lastTag.includes('reattempt') || lastTag.includes('re-attempt')) {
+              action = lastTag.includes('⚠️ postex:') ? 'postex_failed' : 'reattempt';
+            } else if (lastTag.includes('urgent escalation') || lastTag.includes('group sent') || lastTag.includes('stuck report')) {
+              action = 'escalated';
+            } else if (lastTag.includes('wa alert')) {
+              action = 'wa_sent';
+            }
+            if (action) {
+              upd.run(action, r.status_date || r.order_date || null, r.id);
+              count++;
+            }
+          }
+          return count;
+        });
+        const filled = backfillAll(rows);
+        console.log(`✅ [Migration #66] Shipper Advice state columns ready (backfilled ${filled} recent orders).`);
+      } else {
+        console.log('✅ [Migration #66] Shipper Advice state columns verified (0 pending backfill).');
+      }
+    } catch (e) {
+      console.error('Migration #66 failed:', e.message);
+    }
   }
 ];
 
