@@ -232,4 +232,101 @@ async function cancelPostExOrder(store, trackingNumber) {
   });
 }
 
-module.exports = { createPostExOrder, fetchPostExCities, fetchPostExCitiesDetailed, cancelPostExOrder, fetchPostExPickupAddresses };
+/**
+ * Submit Shipper Advice directly to PostEx Portal (Official Save Shipper Advice API)
+ * statusId: 1 = Mark Return Requested, 2 = Mark Retry / Reattempt
+ */
+async function savePostExShipperAdvice(store, trackingNumber, statusId = 2, remarks = '') {
+  const postexToken = store?.postex_token || store?.postex_api_key || store?.postex_api_token || process.env.POSTEX_API_KEY;
+  if (!postexToken) {
+    return { ok: false, statusCode: 'NO_TOKEN', message: 'PostEx API token not configured for this store' };
+  }
+  const cleanTracking = String(trackingNumber || '').trim();
+  if (!cleanTracking) {
+    return { ok: false, statusCode: 'NO_TRACKING', message: 'Tracking number missing' };
+  }
+  const cleanRemarks = String(remarks || (Number(statusId) === 1 ? 'Merchant requested return' : 'Please reattempt delivery')).trim().slice(0, 300);
+  const endpoints = [
+    'https://api.postex.pk/services/integration/api/order/v2/save-shipper-advice',
+    'https://api.postex.pk/services/integration/api/order/v1/save-shipper-advice',
+  ];
+
+  let lastResult = { ok: false, statusCode: 'ERR', message: 'PostEx API unreachable' };
+  for (const url of endpoints) {
+    try {
+      const response = await fetch(url, {
+        method: 'PUT',
+        headers: {
+          'token': postexToken,
+          'Content-Type': 'application/json',
+        },
+        timeout: 5000,
+        body: JSON.stringify({
+          trackingNumber: cleanTracking,
+          statusId: Number(statusId),
+          remarks: cleanRemarks,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      const msg = String(data.statusMessage || data.message || data.dist || '').trim();
+      const sc = String(data.statusCode || response.status || '');
+      console.log(`[PostEx SaveShipperAdvice] ${url.includes('/v2/') ? 'v2' : 'v1'} ${cleanTracking} (statusId=${statusId}) -> HTTP ${response.status} | statusCode=${sc} | ${msg}`);
+
+      if (sc === '200' || (response.ok && (!data.statusCode || sc === '200'))) {
+        return { ok: true, statusCode: '200', message: msg || 'Saved on PostEx Portal', endpoint: url, raw: data };
+      }
+
+      lastResult = { ok: false, statusCode: sc || String(response.status), message: msg || `PostEx returned HTTP ${response.status}`, endpoint: url, raw: data };
+      // Only fall back to v1 on 404/405/5xx — if PostEx returned a business validation error (400/422), return it immediately
+      if (response.status >= 400 && response.status < 500 && response.status !== 404 && response.status !== 405) {
+        return lastResult;
+      }
+    } catch (err) {
+      lastResult = { ok: false, statusCode: 'TIMEOUT', message: err.message || 'PostEx API timeout', endpoint: url };
+    }
+  }
+  return lastResult;
+}
+
+/**
+ * Fetch saved Shipper Advice remarks directly from PostEx Portal
+ */
+async function getPostExShipperAdvice(store, trackingNumber) {
+  const postexToken = store?.postex_token || store?.postex_api_key || store?.postex_api_token || process.env.POSTEX_API_KEY;
+  const cleanTracking = String(trackingNumber || '').trim();
+  if (!postexToken || !cleanTracking) return { ok: false, items: [] };
+
+  try {
+    const url = `https://api.postex.pk/services/integration/api/order/v1/get-shipper-advice/${encodeURIComponent(cleanTracking)}`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: { 'token': postexToken, 'Content-Type': 'application/json' },
+      timeout: 5000,
+    });
+    if (!response.ok) return { ok: false, items: [] };
+    const data = await response.json().catch(() => ({}));
+    const rawList = Array.isArray(data?.dist) ? data.dist : (data?.dist ? [data.dist] : (Array.isArray(data) ? data : []));
+    const items = rawList
+      .filter(it => it && (it.remarks || it.shipperAdvice || it.message || it.status))
+      .map(it => ({
+        remarks: it.remarks || it.shipperAdvice || it.message || '',
+        remarksDate: it.remarksDate || it.createdDate || it.dateTime || it.date || '',
+        username: it.username || it.Username || it.createdBy || 'PostEx Portal',
+        status: it.status || it.statusDescription || '',
+      }));
+    return { ok: true, items };
+  } catch (_) {
+    return { ok: false, items: [] };
+  }
+}
+
+module.exports = {
+  createPostExOrder,
+  fetchPostExCities,
+  fetchPostExCitiesDetailed,
+  cancelPostExOrder,
+  fetchPostExPickupAddresses,
+  savePostExShipperAdvice,
+  getPostExShipperAdvice,
+};

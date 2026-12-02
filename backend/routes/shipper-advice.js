@@ -103,6 +103,126 @@ const REFUSAL_KEYWORDS = [
   'rejected by customer'
 ];
 
+function formatSqlDateTime(d) {
+  if (!d || isNaN(d.getTime())) return null;
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function isPostExOrder(order) {
+  const tn = String(order?.tracking_number || '').trim();
+  const c = String(order?.courier || '').toLowerCase().trim();
+  return c.includes('postex') || c === 'post ex' || tn.startsWith('27') || tn.startsWith('20') || (!c && tn.length >= 12);
+}
+
+// Parse ALL events in tracking_history regardless of ascending/descending API order and return the TRUE newest scan + status.
+function extractLatestTrackingEvent(trackingHistory, fallbackStatusDate, fallbackOrderDate) {
+  let fullHistFeedLower = '';
+  let latestHistStatus = '';
+  let latestHistDate = null;
+
+  if (trackingHistory) {
+    try {
+      const hist = typeof trackingHistory === 'string' ? JSON.parse(trackingHistory) : trackingHistory;
+      if (Array.isArray(hist) && hist.length > 0) {
+        const messages = [];
+        let bestTs = -1;
+        let bestMsg = '';
+        let bestDate = null;
+
+        for (const h of hist) {
+          if (!h || typeof h !== 'object') continue;
+          const msg = String(
+            h.transactionStatusMessage || h.statusMessage || h.message ||
+            h.transactionStatus || h.status || h.activity ||
+            h.description || h.Description || h.remarks || ''
+          ).trim();
+          if (msg) messages.push(msg);
+
+          const rawDt = h.transactionStatusDate || h.statusDate || h.entryDate || h.createdDate ||
+            h.transactionDate || h.dateTime || h.date_time || h.created_at || h.date ||
+            h.timestamp || h.time || h.createdAt || h.updatedAt || '';
+          const parsed = parseFlexibleDate(rawDt);
+          const ts = parsed ? parsed.getTime() : -1;
+          if (ts >= bestTs) {
+            bestTs = ts;
+            if (msg) bestMsg = msg;
+            if (parsed) bestDate = parsed;
+          }
+        }
+
+        fullHistFeedLower = messages.join(' ').toLowerCase().trim();
+        if (bestMsg) {
+          latestHistStatus = bestMsg;
+        } else {
+          const last = hist[hist.length - 1];
+          latestHistStatus = String(
+            last?.transactionStatusMessage || last?.statusMessage || last?.message ||
+            last?.transactionStatus || last?.status || last?.activity ||
+            last?.description || last?.remarks || ''
+          ).trim();
+        }
+        latestHistDate = bestDate;
+      }
+    } catch (_) {}
+  }
+
+  const parsedStatusDate = parseFlexibleDate(fallbackStatusDate);
+  const parsedOrderDate = parseFlexibleDate(fallbackOrderDate);
+
+  // Pick the MOST RECENT valid timestamp across tracking_history and DB status_date so recently updated parcels never look stuck
+  let effectiveLastDate = null;
+  if (latestHistDate && parsedStatusDate) {
+    effectiveLastDate = latestHistDate.getTime() >= parsedStatusDate.getTime() ? latestHistDate : parsedStatusDate;
+  } else {
+    effectiveLastDate = latestHistDate || parsedStatusDate || parsedOrderDate;
+  }
+
+  const latestLower = latestHistStatus.toLowerCase();
+  const isDeliveredHist = (latestLower.includes('delivered') && !latestLower.includes('undeliver') && !latestLower.includes('not deliver') && !latestLower.includes('failed')) ||
+    latestLower === 'delivered to customer';
+  const isReturnedHist = latestLower.includes('returned at merchant') ||
+    latestLower.includes('returned to shipper') ||
+    latestLower === 'returned' ||
+    latestLower === 'return received' ||
+    latestLower === 'rto received';
+
+  return {
+    fullHistFeedLower,
+    latestHistStatus,
+    latestHistStatusLower: latestLower,
+    latestHistDate,
+    effectiveLastDate,
+    isTerminalHistory: isDeliveredHist || isReturnedHist,
+  };
+}
+
+function classifyNdrReason(statusText, watchdogVerdict, isStuck) {
+  const s = String(statusText || '').toLowerCase();
+  if (watchdogVerdict && String(watchdogVerdict).toUpperCase().includes('FAKE')) {
+    return { code: 'watchdog_fake', label: '🚨 Watchdog FAKE' };
+  }
+  if (REFUSAL_KEYWORDS.some(k => s.includes(k))) {
+    return { code: 'refused', label: '🛑 Refused' };
+  }
+  if (s.includes('not answer') || s.includes('not available') || s.includes('cna') || s.includes('unreachable') || s.includes('wrong phone') || s.includes('out of service') || s.includes('powered off') || s.includes('busy')) {
+    return { code: 'unreachable', label: '📵 Unreachable / CNA' };
+  }
+  if (s.includes('address') || s.includes('incomplete') || s.includes('wrong area') || s.includes('location')) {
+    return { code: 'address', label: '🏠 Address Issue' };
+  }
+  if (s.includes('door closed') || s.includes('office closed') || s.includes('shop closed') || s.includes('premises closed')) {
+    return { code: 'door_closed', label: '🚪 Door Closed' };
+  }
+  if (s.includes('open parcel') || s.includes('cash') || s.includes('amount') || s.includes('payment')) {
+    return { code: 'cash_issue', label: '💰 Cash / Open Parcel' };
+  }
+  if (isStuck) {
+    return { code: 'hub_stuck', label: '⏳ Hub Stuck' };
+  }
+  return { code: 'advice', label: '⚠️ Delivery Review' };
+}
+
 // Shared lightweight Shipper Advice classifier so Dashboard & /advice stay 100% 1-to-1 in parity
 function getShipperAdviceSummaryCounts(storeId) {
   const sid = Number(storeId) || 1;
@@ -133,39 +253,18 @@ function getShipperAdviceSummaryCounts(storeId) {
 
       const courierStatusLower = (o.courier_status || '').toLowerCase().trim();
       const notesLower = (o.notes || '').toLowerCase().trim();
-      const orderDateStr = (o.order_date || '').toLowerCase().trim();
-      if (
-        orderDateStr.includes('2024') || orderDateStr.includes('2023') || orderDateStr.includes('2022') ||
-        notesLower.includes('2024') || notesLower.includes('2023') || notesLower.includes('2022')
-      ) continue;
+      const orderYear = String(o.order_date || '').trim().slice(0, 4);
+      if (orderYear && /^\d{4}$/.test(orderYear) && Number(orderYear) < 2025) continue;
 
-      let latestHistStatusLower = '';
-      let fullHistFeedLower = '';
-      if (o.tracking_history) {
-        try {
-          const hist = typeof o.tracking_history === 'string' ? JSON.parse(o.tracking_history) : o.tracking_history;
-          if (Array.isArray(hist) && hist.length > 0) {
-            const messages = hist.map(h =>
-              h.transactionStatusMessage || h.statusMessage || h.message ||
-              h.transactionStatus || h.status || h.activity ||
-              h.description || h.remarks || ''
-            ).filter(Boolean);
-            fullHistFeedLower = messages.join(' ').toLowerCase().trim();
-            const last = hist[hist.length - 1];
-            const lastMsg = last.transactionStatusMessage || last.statusMessage || last.message ||
-              last.transactionStatus || last.status || last.activity ||
-              last.description || last.remarks || '';
-            latestHistStatusLower = lastMsg.toLowerCase().trim();
-          }
-        } catch (_) {}
-      }
+      const histInfo = extractLatestTrackingEvent(o.tracking_history, o.status_date, o.order_date);
+      if (histInfo.isTerminalHistory) continue;
 
-      const effectiveStatus = latestHistStatusLower || courierStatusLower;
-      const combinedHistoryFeed = `${courierStatusLower} ${effectiveStatus} ${fullHistFeedLower} ${notesLower}`;
+      const effectiveStatus = histInfo.latestHistStatusLower || courierStatusLower;
+      const combinedHistoryFeed = `${courierStatusLower} ${effectiveStatus} ${histInfo.fullHistFeedLower} ${notesLower}`;
 
       const isReattemptSent = notesLower.includes('reattempt') || notesLower.includes('re-attempt') ||
         courierStatusLower.includes('reattempt') || courierStatusLower.includes('re-attempt') ||
-        fullHistFeedLower.includes('reattempt') || fullHistFeedLower.includes('re-attempt') ||
+        histInfo.fullHistFeedLower.includes('reattempt') || histInfo.fullHistFeedLower.includes('re-attempt') ||
         combinedHistoryFeed.includes('reattempt') || combinedHistoryFeed.includes('re-attempt');
 
       const isReturnRequested = notesLower.includes('return requested by merchant') ||
@@ -210,6 +309,15 @@ router.get('/', (req, res) => {
       db.prepare('SELECT tracking_number FROM blacklist WHERE store_id = ?').all(store_id).map(r => r.tracking_number)
     );
 
+    // Load latest Watchdog Fake-Attempt verdicts for this store (O(1) lookup per tracking)
+    const watchdogMap = new Map();
+    try {
+      const wdRows = db.prepare('SELECT tracking_number, verdict, evidence, duration FROM watchdog_results WHERE store_id = ?').all(store_id);
+      for (const w of wdRows) {
+        if (w.tracking_number) watchdogMap.set(String(w.tracking_number).trim(), w);
+      }
+    } catch (_) {}
+
     // Dynamic available months list for last 6 months
     const monthRows = db.prepare(`
       SELECT DISTINCT strftime('%Y-%m', COALESCE(status_date, order_date)) as m_val
@@ -241,7 +349,7 @@ router.get('/', (req, res) => {
       queryParams = [store_id, month];
     }
 
-    // Fetch active tracked non-terminal parcels for store
+    // Fetch active tracked non-terminal parcels for store (uses store_id index first!)
     const orders = db.prepare(`
       SELECT id, ref_number, tracking_number, customer_name, phone, address, city, 
              delivery_status, courier_status, notes, price, product_titles, line_items, courier, 
@@ -249,7 +357,7 @@ router.get('/', (req, res) => {
              COALESCE(is_priority, 0) as is_priority, rider_contact
       FROM orders 
       WHERE store_id = ?
-      AND tracking_number IS NOT NULL AND tracking_number != '' AND tracking_number != '—'
+      AND +tracking_number IS NOT NULL AND +tracking_number != '' AND +tracking_number != '—'
       AND LOWER(COALESCE(courier_status, '')) NOT LIKE '%delivered%'
       AND LOWER(COALESCE(courier_status, '')) NOT IN ('return received', 'returned', 'rto received', 'return received at hub', 'return received at warehouse')
       AND LOWER(COALESCE(delivery_status, '')) NOT IN ('delivered', 'return received', 'returned', 'cancelled')
@@ -273,54 +381,28 @@ router.get('/', (req, res) => {
 
       const courierStatusLower = (o.courier_status || '').toLowerCase().trim();
       const notesLower = (o.notes || '').toLowerCase().trim();
-      const orderDateStr = (o.order_date || '').toLowerCase().trim();
+      const orderYear = String(o.order_date || '').trim().slice(0, 4);
 
-      // 🛡️ Strict Legacy Filter: Skip all orders created in 2024/2023/2022 or containing 2024/2023 in notes
-      if (
-        orderDateStr.includes('2024') || orderDateStr.includes('2023') || orderDateStr.includes('2022') ||
-        notesLower.includes('2024') || notesLower.includes('2023') || notesLower.includes('2022')
-      ) {
+      // 🛡️ Legacy Order Date Filter (only skips orders placed before 2025 — never drops orders whose notes happen to mention '2024')
+      if (orderYear && /^\d{4}$/.test(orderYear) && Number(orderYear) < 2025) {
         return;
       }
 
-      const combinedFeed = `${courierStatusLower} ${notesLower}`;
-
-      // Extract latest tracking_history event, date & full journey feed
-      let latestHistStatusLower = '';
-      let latestHistDateStr = '';
-      let fullHistFeedLower = '';
-      if (o.tracking_history) {
-        try {
-          const hist = typeof o.tracking_history === 'string' ? JSON.parse(o.tracking_history) : o.tracking_history;
-          if (Array.isArray(hist) && hist.length > 0) {
-            const messages = hist.map(h => 
-              h.transactionStatusMessage || h.statusMessage || h.message ||
-              h.transactionStatus || h.status || h.activity ||
-              h.description || h.remarks || ''
-            ).filter(Boolean);
-
-            fullHistFeedLower = messages.join(' ').toLowerCase().trim();
-
-            const last = hist[hist.length - 1];
-            const lastMsg = last.transactionStatusMessage || last.statusMessage || last.message ||
-                            last.transactionStatus || last.status || last.activity ||
-                            last.description || last.remarks || '';
-            latestHistStatusLower = lastMsg.toLowerCase().trim();
-            latestHistDateStr = last.transactionStatusDate || last.statusDate || last.entryDate || last.createdDate || last.transactionDate || last.dateTime || last.created_at || last.date || last.timestamp || last.time || last.createdAt || last.updatedAt || '';
-          }
-        } catch (_) {}
+      // Extract TRUE newest scan date & status regardless of ascending/descending API array order
+      const histInfo = extractLatestTrackingEvent(o.tracking_history, o.status_date, o.order_date);
+      if (histInfo.isTerminalHistory) {
+        return;
       }
 
-      // Effective courier status & combined history feed
-      const effectiveStatus = latestHistStatusLower || courierStatusLower;
-      const combinedHistoryFeed = `${courierStatusLower} ${effectiveStatus} ${fullHistFeedLower} ${notesLower}`;
+      const effectiveStatus = histInfo.latestHistStatusLower || courierStatusLower;
+      const combinedHistoryFeed = `${courierStatusLower} ${effectiveStatus} ${histInfo.fullHistFeedLower} ${notesLower}`;
 
       const isReattemptSent = notesLower.includes('reattempt') || 
                               notesLower.includes('re-attempt') ||
                               courierStatusLower.includes('reattempt') ||
                               courierStatusLower.includes('re-attempt') ||
-                              fullHistFeedLower.includes('reattempt') ||
-                              fullHistFeedLower.includes('re-attempt') ||
+                              histInfo.fullHistFeedLower.includes('reattempt') ||
+                              histInfo.fullHistFeedLower.includes('re-attempt') ||
                               combinedHistoryFeed.includes('reattempt') ||
                               combinedHistoryFeed.includes('re-attempt');
 
@@ -344,18 +426,28 @@ router.get('/', (req, res) => {
       const matchesAdviceKeyword = ADVICE_COURIER_KEYWORDS.some(k => courierOnlyFeed.includes(k));
       const isRefusalReported = REFUSAL_KEYWORDS.some(k => courierOnlyFeed.includes(k));
 
-      // Calculate days stuck in current warehouse/status without movement
-      // Prioritize latest scan date from tracking_history if available using flexible parser
-      const parsedHistDate = parseFlexibleDate(latestHistDateStr);
-      const parsedStatusDate = parseFlexibleDate(o.status_date);
-      const parsedOrderDate = parseFlexibleDate(o.order_date);
+      const effectiveLastDate = histInfo.effectiveLastDate;
+      const hoursStuck = effectiveLastDate ? Math.max(0, Math.floor((Date.now() - effectiveLastDate.getTime()) / (1000 * 60 * 60))) : 0;
+      const daysStuck = Math.floor(hoursStuck / 24);
+      const isStuck = hoursStuck >= 48;
 
-      const effectiveLastDate = parsedHistDate || parsedStatusDate || parsedOrderDate;
-      const daysStuck = effectiveLastDate ? Math.max(0, Math.floor((Date.now() - effectiveLastDate.getTime()) / (1000 * 60 * 60 * 24))) : 0;
-      const isStuck = daysStuck >= 2;
-
+      const wd = watchdogMap.get(String(o.tracking_number || '').trim()) || null;
+      const ndrReason = classifyNdrReason(histInfo.latestHistStatus || o.courier_status, wd?.verdict, isStuck);
+      const postexSynced = notesLower.includes('postex portal synced') || notesLower.includes('postex portal updated');
       const isPriority = Number(o.is_priority) === 1 || notesLower.includes('[priority]');
-      const itemWithStuck = { ...o, days_stuck: daysStuck, is_priority: isPriority ? 1 : 0 };
+
+      const itemWithStuck = {
+        ...o,
+        days_stuck: daysStuck,
+        hours_stuck: hoursStuck,
+        latest_scan_status: histInfo.latestHistStatus || o.courier_status || o.delivery_status || '',
+        latest_scan_date: effectiveLastDate ? formatSqlDateTime(effectiveLastDate) : (o.status_date || o.order_date || ''),
+        is_priority: isPriority ? 1 : 0,
+        watchdog_verdict: wd?.verdict || null,
+        watchdog_evidence: wd?.evidence || null,
+        ndr_reason: ndrReason,
+        postex_synced: postexSynced,
+      };
 
       if (isPriority) {
         priorityParcels.push({ ...itemWithStuck, advice_category: 'priority_parcels' });
@@ -412,26 +504,14 @@ router.get('/', (req, res) => {
     let historyPendingCount = 0;
 
     const historyItems = history.map(o => {
-      let latestHistDateStr = '';
-      if (o.tracking_history) {
-        try {
-          const hist = typeof o.tracking_history === 'string' ? JSON.parse(o.tracking_history) : o.tracking_history;
-          if (Array.isArray(hist) && hist.length > 0) {
-            const last = hist[hist.length - 1];
-            latestHistDateStr = last.transactionStatusDate || last.statusDate || last.entryDate || last.createdDate || last.transactionDate || last.dateTime || last.created_at || last.date || last.timestamp || last.time || last.createdAt || last.updatedAt || '';
-          }
-        } catch (_) {}
-      }
-      const parsedHistDate = parseFlexibleDate(latestHistDateStr);
-      const parsedStatusDate = parseFlexibleDate(o.status_date);
-      const parsedOrderDate = parseFlexibleDate(o.order_date);
-      const effectiveLastDate = parsedHistDate || parsedStatusDate || parsedOrderDate;
+      const histInfo = extractLatestTrackingEvent(o.tracking_history, o.status_date, o.order_date);
+      const effectiveLastDate = histInfo.effectiveLastDate;
       const hoursSinceAction = effectiveLastDate ? Math.max(0, Math.floor((Date.now() - effectiveLastDate.getTime()) / (1000 * 60 * 60))) : 0;
       const daysSinceAction = Math.floor(hoursSinceAction / 24);
 
       const courierStatusLower = (o.courier_status || '').toLowerCase().trim();
       const deliveryStatusLower = (o.delivery_status || '').toLowerCase().trim();
-      const isDelivered = deliveryStatusLower === 'delivered' || courierStatusLower.includes('delivered');
+      const isDelivered = deliveryStatusLower === 'delivered' || (courierStatusLower.includes('delivered') && !courierStatusLower.includes('undeliver'));
 
       let actionStatus = 'pending';
       if (isDelivered) {
@@ -445,20 +525,28 @@ router.get('/', (req, res) => {
         historyPendingCount++;
       }
 
+      const wd = watchdogMap.get(String(o.tracking_number || '').trim()) || null;
+      const notesLow = (o.notes || '').toLowerCase();
       return {
         ...o,
         days_stuck: daysSinceAction,
         hours_since_action: hoursSinceAction,
         days_since_action: daysSinceAction,
+        latest_scan_status: histInfo.latestHistStatus || o.courier_status || o.delivery_status || '',
+        latest_scan_date: effectiveLastDate ? formatSqlDateTime(effectiveLastDate) : (o.status_date || o.order_date || ''),
         action_status: actionStatus,
         is_action_ignored: actionStatus === 'ignored',
+        watchdog_verdict: wd?.verdict || null,
+        watchdog_evidence: wd?.evidence || null,
+        ndr_reason: classifyNdrReason(histInfo.latestHistStatus || o.courier_status, wd?.verdict, false),
+        postex_synced: notesLow.includes('postex portal synced') || notesLow.includes('postex portal updated'),
         advice_category: 'history'
       };
     });
 
     enrichOrderImages([...adviceRequired, ...stuckParcels, ...reattemptsSent, ...returnsRequested, ...refusedVerification, ...priorityParcels, ...historyItems], store_id);
 
-    // Deduplicate problem orders for accurate financial metrics
+    // Deduplicate problem orders for accurate financial & dynamic courier metrics
     const uniqueProblemOrderMap = new Map();
     [...adviceRequired, ...stuckParcels, ...reattemptsSent, ...returnsRequested, ...refusedVerification, ...priorityParcels].forEach(o => {
       if (o.id) uniqueProblemOrderMap.set(String(o.id), o);
@@ -467,14 +555,34 @@ router.get('/', (req, res) => {
     const totalCODAtRisk = uniqueProblemOrders.reduce((sum, o) => sum + (parseFloat(o.price) || 0), 0);
     const totalProblemParcels = uniqueProblemOrders.length;
 
+    const recoveredCod = historyItems
+      .filter(h => h.action_status === 'resolved')
+      .reduce((sum, o) => sum + (parseFloat(o.price) || 0), 0);
+    const recoveryRate = historyItems.length > 0
+      ? Math.round((historyResolvedCount / historyItems.length) * 100)
+      : 0;
+
+    // Dynamic couriers list across all active + history parcels (includes PostEx, Instaworld, TCS, Leopards, Trax, etc.)
+    const courierCountMap = new Map();
+    [...uniqueProblemOrders, ...historyItems].forEach(o => {
+      const cName = String(o.courier || 'PostEx').trim() || 'PostEx';
+      courierCountMap.set(cName, (courierCountMap.get(cName) || 0) + 1);
+    });
+    const availableCouriers = Array.from(courierCountMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => ({ name, count }));
+
     res.json({
       success: true,
       available_months: availableMonths,
+      available_couriers: availableCouriers,
       selected_month: month || 'all',
       financial_impact: {
         total_problem_parcels: totalProblemParcels,
         total_cod_at_risk: totalCODAtRisk,
-        total_ignored_parcels: historyIgnoredCount
+        total_ignored_parcels: historyIgnoredCount,
+        recovered_cod: Math.round(recoveredCod),
+        recovery_rate: recoveryRate,
       },
       counts: {
         advice_required: adviceRequired.length,
@@ -483,6 +591,7 @@ router.get('/', (req, res) => {
         returns_requested: returnsRequested.length,
         refused_verification: refusedVerification.length,
         priority_parcels: priorityParcels.length,
+        ignored_blacklisted: blacklistSet.size,
         history: historyItems.length,
         history_resolved: historyResolvedCount,
         history_ignored: historyIgnoredCount,
@@ -504,68 +613,62 @@ router.get('/', (req, res) => {
 
 /**
  * POST /api/shipper-advice/reattempt
- * Action: Log Reattempt Remark & trigger PostEx/Courier API
+ * Action: Log Reattempt Remark, optional address/phone update & submit official PostEx Save Shipper Advice API (statusId: 2)
  */
 router.post('/reattempt', async (req, res) => {
-  const { id, remarks, allow_open } = req.body;
+  const { id, remarks, allow_open, updated_phone, updated_address, updated_city } = req.body;
   if (!id) return res.status(400).json({ error: 'order id required' });
 
   try {
     const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     if (!order) return res.status(404).json({ error: 'Order not found' });
 
-    const openNote = allow_open ? ' [Allow Open Parcel]' : '';
-    const actionNote = `[Shipper Advice - Reattempt: ${remarks || 'Reattempt Requested'}${openNote}]`;
+    const cleanPhone = updated_phone !== undefined && String(updated_phone).trim() ? String(updated_phone).trim() : null;
+    const cleanAddr = updated_address !== undefined && String(updated_address).trim() ? String(updated_address).trim() : null;
+    const cleanCity = updated_city !== undefined && String(updated_city).trim() ? String(updated_city).trim() : null;
+
+    const contactSuffixParts = [];
+    if (cleanPhone && cleanPhone !== order.phone) contactSuffixParts.push(`Alt Phone: ${cleanPhone}`);
+    if (cleanAddr && cleanAddr !== order.address) contactSuffixParts.push(`Updated Addr: ${cleanAddr}`);
+    const contactSuffix = contactSuffixParts.length ? ` (${contactSuffixParts.join(' | ')})` : '';
+    const openSuffix = allow_open ? ' [Allow Open Parcel]' : '';
+    const finalRemarks = `${(remarks || 'Customer requested reattempt').trim()}${openSuffix}${contactSuffix}`;
+
+    // Call Official PostEx Save Shipper Advice API (statusId: 2 = Mark Retry Attempt)
+    const trackingNum = (order.tracking_number || '').trim();
+    const isPostEx = isPostExOrder(order);
+    let postexSynced = false;
+    let postexMessage = '';
+
+    if (isPostEx && trackingNum) {
+      try {
+        const { savePostExShipperAdvice } = require('../engines/postex');
+        const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(order.store_id);
+        const pxRes = await savePostExShipperAdvice(store, trackingNum, 2, finalRemarks);
+        postexSynced = Boolean(pxRes.ok);
+        postexMessage = pxRes.message || '';
+      } catch (postexErr) {
+        postexMessage = postexErr.message || 'PostEx API error';
+        console.warn('[ShipperAdvice] PostEx SaveShipperAdvice (Reattempt) warning:', postexMessage);
+      }
+    }
+
+    const portalTag = isPostEx && trackingNum
+      ? (postexSynced ? ' | ✅ PostEx Portal Synced' : (postexMessage ? ` | ⚠️ PostEx: ${postexMessage}` : ''))
+      : '';
+    const actionNote = `[Shipper Advice - Reattempt: ${finalRemarks}${portalTag}]`;
     const newNotes = order.notes ? `${order.notes} | ${actionNote}` : actionNote;
 
     db.prepare(`
       UPDATE orders 
       SET courier_status = 'Reattempt Requested',
           notes = ?,
+          phone = COALESCE(?, phone),
+          address = COALESCE(?, address),
+          city = COALESCE(?, city),
           status_date = datetime('now')
       WHERE id = ?
-    `).run(newNotes, id);
-
-    // Call PostEx Reattempt API for PostEx tracking numbers
-    const trackingNum = (order.tracking_number || '').trim();
-    const courierLower = (order.courier || '').toLowerCase();
-    const isPostEx = courierLower.includes('postex') || 
-                     trackingNum.startsWith('27') || 
-                     trackingNum.startsWith('20') || 
-                     !courierLower || courierLower === '—';
-
-    let courierApiMessage = '';
-    if (isPostEx && trackingNum) {
-      try {
-        const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(order.store_id);
-        const postexToken = store?.postex_token || store?.postex_api_key || store?.postex_api_token || process.env.POSTEX_API_KEY;
-        if (postexToken) {
-          const fetch = typeof globalThis.fetch === 'function' ? globalThis.fetch : require('node-fetch');
-          const postexRes = await fetch('https://api.postex.pk/services/integration/api/order/v1/reattempt-order', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'token': postexToken
-            },
-            body: JSON.stringify({
-              trackingNumber: trackingNum,
-              remarks: `${remarks || 'Reattempt requested'}${allow_open ? ' (Allow open parcel)' : ''}`
-            })
-          });
-          const postexData = await postexRes.json().catch(() => ({}));
-          console.log(`[ShipperAdvice] PostEx Reattempt API response for ${trackingNum}:`, postexData);
-          if (postexData.statusCode === '200' || postexData.dist) {
-            courierApiMessage = ' & PostEx Courier Portal Updated';
-          } else if (postexData.statusMessage) {
-            courierApiMessage = ` (PostEx API: ${postexData.statusMessage})`;
-          }
-        } else {
-          console.warn(`[ShipperAdvice] Missing PostEx API token for store ${order.store_id}`);
-        }
-      } catch (postexErr) {
-        console.warn('[ShipperAdvice] PostEx Reattempt API warning:', postexErr.message);
-      }
-    }
+    `).run(newNotes, cleanPhone, cleanAddr, cleanCity, id);
 
     // Also sync note directly to Shopify Admin order notes
     if (order.shopify_order_id && order.store_id) {
@@ -578,10 +681,7 @@ router.post('/reattempt', async (req, res) => {
             shop_domain: store.shop_domain || store.shopify_domain,
             access_token: store.access_token || store.shopify_access_token
           };
-          console.log(`[ShipperAdvice] Appending note to Shopify order ${order.shopify_order_id}...`);
           await appendShopifyNote(shopifyStore, order.shopify_order_id, actionNote);
-        } else {
-          console.warn(`[ShipperAdvice] Missing store credentials for Shopify note sync (store_id: ${order.store_id})`);
         }
       } catch (shErr) {
         console.warn('[ShipperAdvice] Shopify note sync warning:', shErr.message);
@@ -589,7 +689,18 @@ router.post('/reattempt', async (req, res) => {
     }
 
     broadcast('order_updated', { storeId: order.store_id, orderId: order.id });
-    res.json({ success: true, message: `Reattempt instruction logged${courierApiMessage} & synced to Shopify` });
+    const summaryMsg = isPostEx && trackingNum
+      ? (postexSynced
+          ? 'Reattempt saved directly on PostEx Portal & synced to Shopify!'
+          : `Reattempt logged in ERP & Shopify (PostEx Portal: ${postexMessage || 'not eligible / rejected'})`)
+      : 'Reattempt instruction logged & synced to Shopify';
+
+    res.json({
+      success: true,
+      postex_synced: postexSynced,
+      postex_message: postexMessage,
+      message: summaryMsg,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -597,7 +708,7 @@ router.post('/reattempt', async (req, res) => {
 
 /**
  * POST /api/shipper-advice/return
- * Action: Mark Return Requested in Shipper Advice & trigger Courier API
+ * Action: Mark Return Requested in Shipper Advice & submit official PostEx Save Shipper Advice API (statusId: 1)
  */
 router.post('/return', async (req, res) => {
   const { id, reason } = req.body;
@@ -607,7 +718,40 @@ router.post('/return', async (req, res) => {
     const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     if (!order) return res.status(404).json({ error: 'Order not found' });
 
-    const actionNote = `[Shipper Advice - Return: ${reason || 'Return Confirmed by Merchant'}]`;
+    const cleanReason = String(reason || 'Return Requested by Merchant').trim();
+    const trackingNum = (order.tracking_number || '').trim();
+    const isPostEx = isPostExOrder(order);
+    let postexSynced = false;
+    let postexMessage = '';
+
+    if (isPostEx && trackingNum) {
+      try {
+        const { savePostExShipperAdvice, cancelPostExOrder } = require('../engines/postex');
+        const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(order.store_id);
+        const pxRes = await savePostExShipperAdvice(store, trackingNum, 1, cleanReason);
+        postexSynced = Boolean(pxRes.ok);
+        postexMessage = pxRes.message || '';
+
+        // Fallback to cancel-order ONLY if parcel is still unpicked/unbooked on PostEx
+        if (!postexSynced && /unbooked|not\s+picked|booked/i.test(postexMessage) && store?.postex_token) {
+          try {
+            const cancelled = await cancelPostExOrder(store, trackingNum);
+            if (cancelled) {
+              postexSynced = true;
+              postexMessage = 'Cancelled on PostEx (unpicked parcel)';
+            }
+          } catch (_) {}
+        }
+      } catch (postexErr) {
+        postexMessage = postexErr.message || 'PostEx API error';
+        console.warn('[ShipperAdvice] PostEx SaveShipperAdvice (Return) warning:', postexMessage);
+      }
+    }
+
+    const portalTag = isPostEx && trackingNum
+      ? (postexSynced ? ' | ✅ PostEx Portal Synced' : (postexMessage ? ` | ⚠️ PostEx: ${postexMessage}` : ''))
+      : '';
+    const actionNote = `[Shipper Advice - Return: ${cleanReason}${portalTag}]`;
     const newNotes = order.notes ? `${order.notes} | ${actionNote}` : actionNote;
 
     db.prepare(`
@@ -618,30 +762,6 @@ router.post('/return', async (req, res) => {
       WHERE id = ?
     `).run(newNotes, id);
 
-    // Call Courier Cancel/Return API for PostEx
-    const trackingNum = (order.tracking_number || '').trim();
-    const courierLower = (order.courier || '').toLowerCase();
-    const isPostEx = courierLower.includes('postex') || 
-                     trackingNum.startsWith('27') || 
-                     trackingNum.startsWith('20') || 
-                     !courierLower || courierLower === '—';
-
-    let courierApiMessage = '';
-    if (isPostEx && trackingNum) {
-      try {
-        const { cancelPostExOrder } = require('../engines/postex');
-        const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(order.store_id);
-        if (store && store.postex_token) {
-          const ok = await cancelPostExOrder(store, trackingNum);
-          if (ok) {
-            courierApiMessage = ' & PostEx Courier Portal Updated';
-          }
-        }
-      } catch (postexErr) {
-        console.warn('[ShipperAdvice] PostEx Return API warning:', postexErr.message);
-      }
-    }
-
     // Also sync note directly to Shopify Admin order notes
     if (order.shopify_order_id && order.store_id) {
       try {
@@ -661,7 +781,18 @@ router.post('/return', async (req, res) => {
     }
 
     broadcast('order_updated', { storeId: order.store_id, orderId: order.id });
-    res.json({ success: true, message: `Return requested${courierApiMessage} & synced to Shopify` });
+    const summaryMsg = isPostEx && trackingNum
+      ? (postexSynced
+          ? 'Return request saved directly on PostEx Portal & synced to Shopify!'
+          : `Return logged in ERP & Shopify (PostEx Portal: ${postexMessage || 'not eligible / rejected'})`)
+      : 'Return requested & synced to Shopify';
+
+    res.json({
+      success: true,
+      postex_synced: postexSynced,
+      postex_message: postexMessage,
+      message: summaryMsg,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -981,8 +1112,25 @@ router.get('/live-tracking-history', async (req, res) => {
 
               if (order?.id && history.length > 0) {
                 try {
-                  db.prepare('UPDATE orders SET tracking_history = ?, courier_status = COALESCE(?, courier_status) WHERE id = ?')
-                    .run(JSON.stringify(history), rawCourierStatus, order.id);
+                  const latestInfo = extractLatestTrackingEvent(history, null, null);
+                  const latestDateSql = formatSqlDateTime(latestInfo.latestHistDate);
+                  const { DEAD_STATUSES, loadStatusMaps, applyMap } = require('../engines/tracking/statusMapper');
+                  const statusMap = loadStatusMaps();
+                  const mappedStatus = (!DEAD_STATUSES.includes(String(order.delivery_status || '').toLowerCase()) && (rawCourierStatus || latestInfo.latestHistStatus))
+                    ? applyMap(statusMap, order.courier || 'Instaworld', rawCourierStatus || latestInfo.latestHistStatus)
+                    : null;
+                  db.prepare(`
+                    UPDATE orders
+                    SET tracking_history = ?,
+                        courier_status = COALESCE(?, courier_status),
+                        status_date = COALESCE(?, status_date),
+                        delivery_status = CASE
+                          WHEN LOWER(COALESCE(delivery_status, '')) IN ('return received', 'delivered', 'cancelled') THEN delivery_status
+                          WHEN ? IS NOT NULL THEN ?
+                          ELSE delivery_status
+                        END
+                    WHERE id = ?
+                  `).run(JSON.stringify(history), rawCourierStatus || latestInfo.latestHistStatus || null, latestDateSql, mappedStatus, mappedStatus, order.id);
                 } catch (_) {}
               }
               break;
@@ -998,9 +1146,11 @@ router.get('/live-tracking-history', async (req, res) => {
       const baseUrl = rawUrl.replace(/\/?$/, '/');
 
       try {
-        const response = await fetch(`${baseUrl}${encodeURIComponent(tnClean)}`, {
+        const fetchFn = require('../engines/fetch');
+        const response = await fetchFn(`${baseUrl}${encodeURIComponent(tnClean)}`, {
           method: 'GET',
-          headers: { 'token': postexToken || '', 'Content-Type': 'application/json' }
+          headers: { 'token': postexToken || '', 'Content-Type': 'application/json' },
+          timeout: 5000,
         });
 
         if (response.ok) {
@@ -1013,8 +1163,29 @@ router.get('/live-tracking-history', async (req, res) => {
             history = apiHistory;
             if (order?.id) {
               try {
-                db.prepare('UPDATE orders SET tracking_history = ?, courier_status = COALESCE(?, courier_status) WHERE id = ?')
-                  .run(JSON.stringify(history), rawCourierStatus, order.id);
+                const latestInfo = extractLatestTrackingEvent(history, null, null);
+                const latestDateSql = formatSqlDateTime(latestInfo.latestHistDate);
+                const { DEAD_STATUSES, loadStatusMaps, applyMap, extractCourierCodAmount } = require('../engines/tracking/statusMapper');
+                const statusMap = loadStatusMaps();
+                const mappedStatus = (!DEAD_STATUSES.includes(String(order.delivery_status || '').toLowerCase()) && (rawCourierStatus || latestInfo.latestHistStatus))
+                  ? applyMap(statusMap, 'PostEx', rawCourierStatus || latestInfo.latestHistStatus)
+                  : null;
+                const detectedCod = (order.booked_cod_amount === null || order.booked_cod_amount === undefined)
+                  ? extractCourierCodAmount(data, order.price)
+                  : null;
+                db.prepare(`
+                  UPDATE orders
+                  SET tracking_history = ?,
+                      courier_status = COALESCE(?, courier_status),
+                      status_date = COALESCE(?, status_date),
+                      booked_cod_amount = COALESCE(booked_cod_amount, ?),
+                      delivery_status = CASE
+                        WHEN LOWER(COALESCE(delivery_status, '')) IN ('return received', 'delivered', 'cancelled') THEN delivery_status
+                        WHEN ? IS NOT NULL THEN ?
+                        ELSE delivery_status
+                      END
+                  WHERE id = ?
+                `).run(JSON.stringify(history), rawCourierStatus || latestInfo.latestHistStatus || null, latestDateSql, detectedCod, mappedStatus, mappedStatus, order.id);
               } catch (_) {}
             }
           }
@@ -1022,6 +1193,16 @@ router.get('/live-tracking-history', async (req, res) => {
       } catch (e) {
         console.warn('PostEx track error:', e.message);
       }
+    }
+
+    // Also pull official saved shipper advice remarks from PostEx Portal
+    let postexAdviceHistory = [];
+    if (!isInsta && store) {
+      try {
+        const { getPostExShipperAdvice } = require('../engines/postex');
+        const pa = await getPostExShipperAdvice(store, tnClean);
+        if (pa.ok && Array.isArray(pa.items)) postexAdviceHistory = pa.items;
+      } catch (_) {}
     }
 
     if (history.length === 0 && savedHistory.length > 0) {
@@ -1037,14 +1218,328 @@ router.get('/live-tracking-history', async (req, res) => {
       }];
     }
 
+    // Sort timeline newest-first so latest scan is always at top
+    const sortedHistory = [...history].sort((a, b) => {
+      const dtA = parseFlexibleDate(a.transactionStatusDate || a.statusDate || a.entryDate || a.createdDate || a.dateTime || a.date || a.timestamp || a.updatedAt);
+      const dtB = parseFlexibleDate(b.transactionStatusDate || b.statusDate || b.entryDate || b.createdDate || b.dateTime || b.date || b.timestamp || b.updatedAt);
+      return (dtB ? dtB.getTime() : 0) - (dtA ? dtA.getTime() : 0);
+    });
+
+    const refreshedOrder = order?.id ? db.prepare('SELECT delivery_status, courier_status, status_date FROM orders WHERE id = ?').get(order.id) : null;
+
     res.json({
       success: true,
-      courier_status: rawCourierStatus || order?.courier_status || null,
-      tracking_history: history
+      courier_status: rawCourierStatus || refreshedOrder?.courier_status || order?.courier_status || null,
+      delivery_status: refreshedOrder?.delivery_status || order?.delivery_status || null,
+      status_date: refreshedOrder?.status_date || order?.status_date || null,
+      tracking_history: sortedHistory,
+      postex_advice_history: postexAdviceHistory,
     });
   } catch (err) {
     console.error('Live tracking fetch error:', err.message);
     res.status(500).json({ error: err.message, tracking_history: [] });
+  }
+});
+
+/**
+ * POST /api/shipper-advice/sync-live
+ * Fast live courier sync ONLY for active Stuck / Advice / Refused parcels (up to 60 orders, 5-concurrent, 5s timeout).
+ * Automatically updates tracking_history, courier_status, status_date & delivery_status so updated/delivered parcels clear from Stuck immediately!
+ */
+router.post('/sync-live', async (req, res) => {
+  const storeId = Number(req.body?.store_id || req.query.store_id) || 1;
+  const targetIds = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Boolean) : [];
+
+  try {
+    const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(storeId);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+    if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+      return res.json({ success: true, synced: 0, cleared: 0, message: 'Store is frozen — live courier sync paused.' });
+    }
+
+    const blacklistSet = new Set(
+      db.prepare('SELECT tracking_number FROM blacklist WHERE store_id = ?').all(storeId).map(r => r.tracking_number)
+    );
+
+    let candidates = [];
+    if (targetIds.length > 0) {
+      const ph = targetIds.slice(0, 60).map(() => '?').join(',');
+      candidates = db.prepare(`
+        SELECT id, ref_number, tracking_number, courier, delivery_status, courier_status, status_date, order_date, price, booked_cod_amount
+        FROM orders
+        WHERE store_id = ? AND id IN (${ph})
+          AND tracking_number IS NOT NULL AND TRIM(tracking_number) NOT IN ('', '—')
+      `).all(storeId, ...targetIds.slice(0, 60));
+    } else {
+      candidates = db.prepare(`
+        SELECT id, ref_number, tracking_number, courier, delivery_status, courier_status, status_date, order_date, price, booked_cod_amount
+        FROM orders
+        WHERE store_id = ?
+          AND +tracking_number IS NOT NULL AND +tracking_number != '' AND +tracking_number != '—'
+          AND LOWER(COALESCE(delivery_status, '')) NOT IN ('delivered', 'return received', 'returned', 'cancelled', 'void', 'voided')
+          AND datetime(COALESCE(status_date, order_date)) >= datetime('now', '-45 days')
+        ORDER BY COALESCE(status_date, order_date) ASC
+        LIMIT 60
+      `).all(storeId).filter(o => !blacklistSet.has(o.tracking_number) && !blacklistSet.has(o.ref_number) && !blacklistSet.has(String(o.id)));
+    }
+
+    if (candidates.length === 0) {
+      return res.json({ success: true, synced: 0, cleared: 0, delivered: 0, returned: 0, message: 'No active parcels to sync.' });
+    }
+
+    const fetchFn = require('../engines/fetch');
+    const { instaworldFetch } = require('../engines/instaworld_http');
+    const { DEAD_STATUSES, loadStatusMaps, applyMap, extractCourierCodAmount } = require('../engines/tracking/statusMapper');
+    const statusMap = loadStatusMaps();
+
+    let postexBaseUrl = store.postex_track_url;
+    if (!postexBaseUrl || postexBaseUrl.includes('v3/get-multiple')) {
+      postexBaseUrl = 'https://api.postex.pk/services/integration/api/order/v1/track-order/';
+    }
+    postexBaseUrl = postexBaseUrl.replace(/\/?$/, '/');
+
+    let instaTrackUrl = 'https://one-be.instaworld.pk/logistics/v1/trackShipment';
+    if (store.instaworld_track_url && !store.instaworld_track_url.includes('app.instaworld.pk') && !store.instaworld_track_url.includes('one.instaworld.pk/track')) {
+      instaTrackUrl = store.instaworld_track_url;
+    }
+    const instaKeys = Array.from(new Set([store.instaworld_key, store.instaworld_key_backup, store.instaworld_key_3, 'qxdpk08t2mhrf2ed1sym', 'juehwqkpycnowff4spoh'].filter(Boolean)));
+
+    const updateStmt = db.prepare(`
+      UPDATE orders
+      SET courier_status = COALESCE(?, courier_status),
+          delivery_status = CASE
+            WHEN LOWER(COALESCE(delivery_status, '')) IN ('return received', 'delivered', 'cancelled') THEN delivery_status
+            WHEN ? IS NOT NULL THEN ?
+            ELSE delivery_status
+          END,
+          status_date = COALESCE(?, status_date),
+          tracking_history = COALESCE(?, tracking_history),
+          booked_cod_amount = COALESCE(booked_cod_amount, ?)
+      WHERE id = ?
+    `);
+
+    let synced = 0;
+    let cleared = 0;
+    let delivered = 0;
+    let returned = 0;
+
+    for (let i = 0; i < candidates.length; i += 5) {
+      const batch = candidates.slice(i, i + 5);
+      await Promise.allSettled(batch.map(async (ord) => {
+        const tn = String(ord.tracking_number || '').trim();
+        const isPx = isPostExOrder(ord);
+        let rawStatus = null;
+        let hist = null;
+        let detectedCod = null;
+
+        if (isPx && store.postex_token) {
+          try {
+            const r = await fetchFn(`${postexBaseUrl}${encodeURIComponent(tn)}`, {
+              method: 'GET',
+              headers: { token: store.postex_token, 'Content-Type': 'application/json' },
+              timeout: 5000,
+            });
+            if (r && r.ok) {
+              const data = await r.json();
+              const dist = data?.dist || data;
+              hist = dist?.transactionStatusHistory || data?.transactionStatusHistory || data?.data?.transactionStatusHistory || dist?.trackingHistory || [];
+              rawStatus = dist?.transactionStatus || data?.transactionStatus || null;
+              if (ord.booked_cod_amount === null || ord.booked_cod_amount === undefined) {
+                detectedCod = extractCourierCodAmount(data, ord.price);
+              }
+            }
+          } catch (_) {}
+        } else if (!isPx && instaKeys.length > 0) {
+          for (const key of instaKeys) {
+            try {
+              const r = await instaworldFetch(instaTrackUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tracking_number: tn, api_key: key }),
+                proxyUrl: store.gas_proxy_url,
+                timeout: 5000,
+              });
+              if (r && r.ok) {
+                const data = await r.json();
+                const arr = Array.isArray(data) ? data : (Array.isArray(data?.tracking_history) ? data.tracking_history : (Array.isArray(data?.data) ? data.data : null));
+                if (arr && arr.length > 0) {
+                  hist = arr;
+                  const last = arr[arr.length - 1];
+                  rawStatus = last?.status || last?.statusDescription || data?.status || null;
+                  break;
+                }
+              }
+            } catch (_) {}
+          }
+        }
+
+        if (!rawStatus && (!Array.isArray(hist) || hist.length === 0)) return;
+        synced++;
+
+        const latestInfo = extractLatestTrackingEvent(hist, ord.status_date, ord.order_date);
+        const effStatus = rawStatus || latestInfo.latestHistStatus;
+        const latestDateSql = formatSqlDateTime(latestInfo.latestHistDate);
+        const isProtected = DEAD_STATUSES.includes(String(ord.delivery_status || '').toLowerCase());
+        const mappedStatus = (!isProtected && effStatus) ? applyMap(statusMap, isPx ? 'PostEx' : (ord.courier || 'Instaworld'), effStatus) : null;
+
+        updateStmt.run(
+          effStatus || null,
+          mappedStatus,
+          mappedStatus,
+          latestDateSql,
+          Array.isArray(hist) && hist.length > 0 ? JSON.stringify(hist) : null,
+          detectedCod,
+          ord.id
+        );
+
+        const mappedLow = String(mappedStatus || '').toLowerCase();
+        const freshHours = latestInfo.latestHistDate ? (Date.now() - latestInfo.latestHistDate.getTime()) / (1000 * 60 * 60) : 999;
+        if (mappedLow === 'delivered' || latestInfo.isTerminalHistory) {
+          if (mappedLow === 'delivered') delivered++;
+          else returned++;
+          cleared++;
+        } else if (freshHours < 48) {
+          cleared++;
+        }
+      }));
+    }
+
+    broadcast('orders_bulk_updated', { storeId, count: synced });
+    res.json({
+      success: true,
+      synced,
+      total: candidates.length,
+      cleared,
+      delivered,
+      returned,
+      message: `Synced ${synced}/${candidates.length} parcels · ${cleared} updated/cleared (${delivered} delivered, ${returned} returned)`,
+    });
+  } catch (err) {
+    console.error('[ShipperAdvice sync-live] Error:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/shipper-advice/bulk-reattempt
+ * Submits official PostEx Save Shipper Advice (statusId: 2) + logs ERP/Shopify notes for up to 50 selected parcels
+ */
+router.post('/bulk-reattempt', async (req, res) => {
+  const { ids, remarks, allow_open } = req.body || {};
+  if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'ids array required' });
+
+  try {
+    const cleanIds = ids.slice(0, 50).map(Number).filter(Boolean);
+    const { savePostExShipperAdvice } = require('../engines/postex');
+    const { appendShopifyNote } = require('../engines/shopify_finance');
+
+    const openSuffix = allow_open ? ' [Allow Open Parcel]' : '';
+    const finalRemarks = `${String(remarks || 'Customer requested reattempt').trim()}${openSuffix}`;
+
+    let postexSynced = 0;
+    let postexFailed = 0;
+    let processed = 0;
+    const storeCache = new Map();
+
+    for (let i = 0; i < cleanIds.length; i += 5) {
+      const batch = cleanIds.slice(i, i + 5);
+      await Promise.allSettled(batch.map(async (id) => {
+        const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+        if (!order) return;
+        let store = storeCache.get(order.store_id);
+        if (!store) {
+          store = db.prepare('SELECT * FROM stores WHERE id = ?').get(order.store_id);
+          storeCache.set(order.store_id, store);
+        }
+
+        const tn = String(order.tracking_number || '').trim();
+        let pxOk = false;
+        let pxMsg = '';
+        if (isPostExOrder(order) && tn) {
+          const pxRes = await savePostExShipperAdvice(store, tn, 2, finalRemarks);
+          pxOk = Boolean(pxRes.ok);
+          pxMsg = pxRes.message || '';
+          if (pxOk) postexSynced++;
+          else postexFailed++;
+        }
+
+        const portalTag = isPostExOrder(order) && tn
+          ? (pxOk ? ' | ✅ PostEx Portal Synced' : (pxMsg ? ` | ⚠️ PostEx: ${pxMsg}` : ''))
+          : '';
+        const actionNote = `[Shipper Advice - Reattempt: ${finalRemarks}${portalTag}]`;
+        const newNotes = order.notes ? `${order.notes} | ${actionNote}` : actionNote;
+
+        db.prepare(`
+          UPDATE orders SET courier_status = 'Reattempt Requested', notes = ?, status_date = datetime('now') WHERE id = ?
+        `).run(newNotes, id);
+
+        if (order.shopify_order_id && store && (store.shop_domain || store.shopify_domain) && (store.access_token || store.shopify_access_token)) {
+          try {
+            await appendShopifyNote({
+              ...store,
+              shop_domain: store.shop_domain || store.shopify_domain,
+              access_token: store.access_token || store.shopify_access_token,
+            }, order.shopify_order_id, actionNote);
+          } catch (_) {}
+        }
+        processed++;
+      }));
+    }
+
+    res.json({
+      success: true,
+      processed,
+      postex_synced: postexSynced,
+      postex_failed: postexFailed,
+      message: `Bulk Reattempt done for ${processed} parcels · PostEx Portal Synced: ${postexSynced}${postexFailed > 0 ? `, Rejected/Other: ${postexFailed}` : ''}`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/shipper-advice/ignored?store_id=1 — View ignored/blacklisted parcels with order metadata
+ */
+router.get('/ignored', (req, res) => {
+  const storeId = Number(req.query.store_id) || 1;
+  try {
+    const rows = db.prepare(`
+      SELECT b.tracking_number AS key_val,
+             o.id AS order_id, o.ref_number, o.tracking_number, o.customer_name,
+             o.phone, o.city, o.courier, o.courier_status, o.delivery_status, o.price
+      FROM blacklist b
+      LEFT JOIN orders o ON o.store_id = b.store_id
+        AND (o.tracking_number = b.tracking_number OR o.ref_number = b.tracking_number OR CAST(o.id AS TEXT) = b.tracking_number)
+      WHERE b.store_id = ?
+      GROUP BY COALESCE(CAST(o.id AS TEXT), b.tracking_number)
+      ORDER BY COALESCE(o.id, 0) DESC
+      LIMIT 150
+    `).all(storeId);
+    res.json({ success: true, items: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/shipper-advice/unignore — Restore an ignored parcel back to live Shipper Advice feed
+ */
+router.post('/unignore', (req, res) => {
+  const { store_id, tracking_number, ref_number, order_id, key_val } = req.body || {};
+  const storeId = Number(store_id) || 1;
+  const keys = Array.from(new Set([tracking_number, ref_number, order_id ? String(order_id) : null, key_val].filter(Boolean)));
+  if (keys.length === 0) return res.status(400).json({ error: 'tracking_number or key_val required' });
+
+  try {
+    const delStmt = db.prepare('DELETE FROM blacklist WHERE store_id = ? AND tracking_number = ?');
+    let removed = 0;
+    for (const k of keys) {
+      removed += delStmt.run(storeId, String(k)).changes;
+    }
+    res.json({ success: true, removed, message: 'Parcel restored to live Shipper Advice feed' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

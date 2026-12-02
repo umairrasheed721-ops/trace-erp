@@ -108,14 +108,29 @@ async function syncPostEx(store, syncType = 'FULL', onProgress) {
               || [];
 
             if (Array.isArray(history) && history.length > 0) {
-              const sorted = [...history].sort((a, b) => {
-                const dateA = new Date(a.dateTime || a.date || a.timestamp || a.updatedAt);
-                const dateB = new Date(b.dateTime || b.date || b.timestamp || b.updatedAt);
-                return dateA - dateB;
-              });
+              const parseEvDate = (ev) => {
+                const raw = ev?.transactionStatusDate || ev?.statusDate || ev?.entryDate || ev?.createdDate || ev?.transactionDate || ev?.dateTime || ev?.date || ev?.timestamp || ev?.updatedAt || '';
+                if (!raw) return 0;
+                const str = String(raw).trim();
+                const m = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
+                if (m) {
+                  let [, dd, mm, yyyy, hh, mi, ss, ap] = m;
+                  let h = hh ? parseInt(hh, 10) : 0;
+                  if (ap) {
+                    if (ap.toUpperCase() === 'PM' && h < 12) h += 12;
+                    if (ap.toUpperCase() === 'AM' && h === 12) h = 0;
+                  }
+                  const dt = new Date(parseInt(yyyy, 10), parseInt(mm, 10) - 1, parseInt(dd, 10), h, mi ? parseInt(mi, 10) : 0, ss ? parseInt(ss, 10) : 0);
+                  if (!isNaN(dt.getTime())) return dt.getTime();
+                }
+                const dt = new Date(str);
+                return isNaN(dt.getTime()) ? 0 : dt.getTime();
+              };
+              const sorted = [...history].sort((a, b) => parseEvDate(a) - parseEvDate(b));
               const latest = sorted[sorted.length - 1];
-              statusDate = latest?.dateTime || latest?.date || latest?.timestamp || latest?.updatedAt || null;
-              latestHistoryStatus = latest?.transactionStatusMessage || latest?.statusMessage || latest?.message || latest?.status || null;
+              const latestTs = parseEvDate(latest);
+              statusDate = latestTs > 0 ? new Date(latestTs).toISOString() : (latest?.transactionStatusDate || latest?.dateTime || latest?.date || latest?.timestamp || latest?.updatedAt || null);
+              latestHistoryStatus = latest?.transactionStatusMessage || latest?.statusMessage || latest?.message || latest?.transactionStatus || latest?.status || null;
             }
 
             let rawStatus = distData?.transactionStatus
