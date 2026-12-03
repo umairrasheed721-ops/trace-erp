@@ -330,7 +330,7 @@ router.post('/bulk-book-instaworld', async (req, res) => {
   let success = 0, failed = 0;
   for (const id of ids) {
     try {
-      const order = db.prepare('SELECT o.*, s.shop_domain, s.access_token, s.instaworld_key, s.instaworld_key_backup FROM orders o JOIN stores s ON o.store_id = s.id WHERE o.id = ?').get(id);
+      const order = db.prepare('SELECT o.*, s.shop_domain, s.access_token, s.instaworld_key, s.instaworld_key_backup, s.instaworld_key_3, s.gas_proxy_url, s.store_name, s.default_courier_remarks, s.instaworld_pickup_address FROM orders o JOIN stores s ON o.store_id = s.id WHERE o.id = ?').get(id);
       if (!order || (order.tracking_number && order.tracking_number.trim() !== '')) { failed++; continue; }
       if (!order.cost || Number(order.cost) <= 0 || !order.city || order.city.trim() === '') { failed++; continue; }
 

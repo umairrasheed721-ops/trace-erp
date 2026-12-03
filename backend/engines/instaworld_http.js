@@ -57,6 +57,7 @@ async function instaworldFetch(targetUrl, options = {}) {
   const canUseSimpleTrack =
     format === 'simple' &&
     method === 'POST' &&
+    String(targetUrl || '').includes('trackShipment') &&
     typeof fetchOpts.body === 'string';
 
   if (canUseSimpleTrack) {

@@ -144,7 +144,8 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
         } else if (accountType === 'key3') {
           apiKey = order.instaworld_key_3;
         }
-        trackingNumber = await createOrderFn(order, bookingOrder, 'TCS', apiKey, {
+        const explicitSubCourier = courier.startsWith('insta:') ? null : courier;
+        trackingNumber = await createOrderFn(order, bookingOrder, explicitSubCourier, apiKey, {
           pickupAddress: resolvedPickup,
           remarks: resolvedRemarks,
           codAmount: finalCod,

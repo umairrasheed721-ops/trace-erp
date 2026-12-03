@@ -689,8 +689,8 @@ exports.bookInstaworld = async (req, res) => {
       apiKey = order.instaworld_key_3;
     }
 
-    // 1. Create booking (default courier_name to TCS under the hood for API compatibility)
-    const trackingNumber = await createInstaworldOrder(order, bookingPayload, 'TCS', apiKey, {
+    // 1. Create booking via live Instaworld createShipment API (omits courier so API key's assigned courier is used automatically)
+    const trackingNumber = await createInstaworldOrder(order, bookingPayload, null, apiKey, {
       pickupAddress: resolvedPickup,
       remarks: resolvedRemarks,
       codAmount: finalCod,
