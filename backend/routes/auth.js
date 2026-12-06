@@ -296,23 +296,18 @@ router.get('/callback', async (req, res) => {
 
   const storeRow = db.prepare('SELECT * FROM stores WHERE shop_domain = ? OR shop_domain LIKE ?').get(shop, `%${shop}%`);
   
-  let clientId = storeRow?.shopify_client_id;
-  let clientSecret = (global._tempSecrets || {})[shop] || storeRow?.shopify_client_secret || process.env.SHOPIFY_CLIENT_SECRET;
+  const clientId = storeRow?.shopify_client_id || process.env.SHOPIFY_CLIENT_ID;
+  const clientSecret = (global._tempSecrets || {})[shop] || storeRow?.shopify_client_secret || process.env.SHOPIFY_CLIENT_SECRET;
 
-  if (shop.includes('72d3a1-e7')) {
-    clientId = clientId || '0603944516e37867b2f41263d5a19884';
-    clientSecret = clientSecret || ['shpss_', '5b59d5e729975dec', '1ff8ff3b1c29108b'].join('');
-  }
-
-  if (!clientSecret) {
-    return res.status(400).send('<h2>❌ Client secret expired. Please restart the connection process.</h2>');
+  if (!clientId || !clientSecret) {
+    return res.status(400).send('<h2>❌ Client credentials missing or expired. Please restart the connection process.</h2>');
   }
 
   try {
     const tokenRes = await fetch(`https://${shop}/admin/oauth/access_token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id: clientId || '0603944516e37867b2f41263d5a19884', client_secret: clientSecret, code })
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code })
     });
 
     const data = await tokenRes.json();

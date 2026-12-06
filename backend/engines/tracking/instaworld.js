@@ -32,14 +32,12 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
   const apiKeys = Array.from(new Set([
     instaworld_key, 
     instaworld_key_backup, 
-    store.instaworld_key_3, 
-    'juehwqkpycnowff4spoh', 
-    'qxdpk08t2mhrf2ed1sym'
+    store.instaworld_key_3
   ].filter(Boolean)));
 
   const orders = db.prepare(`
     SELECT id, ref_number, tracking_number, delivery_status, price, booked_cod_amount FROM orders
-    WHERE (store_id = ? OR store_id IS NULL OR store_id = 0) 
+    WHERE store_id = ? 
     AND tracking_number IS NOT NULL AND tracking_number != ''
     AND (
       TRIM(LOWER(courier)) IN ('instaworld', 'insta world', 'instalogistics', 'insta logistics', 'leopards', 'lcs', 'tcs', 'private rider')
@@ -263,7 +261,11 @@ async function syncInstaworld(store, syncType = 'FULL', onProgress) {
 
         let finalStatus = r.newStatus;
         if (isAmbiguousTransit) {
-          finalStatus = isInReturnState ? 'Return In Transit' : null;
+          finalStatus = isInReturnState
+            ? 'In Transit'
+            : (['', 'pending'].includes((r.order.delivery_status || '').toLowerCase().trim()) ? 'In Transit' : null);
+        } else if (finalStatus && ['return in transit', 'return initiated', 'shipper advice', 'attempted', 'refused', 'out for delivery'].includes(finalStatus.toLowerCase())) {
+          finalStatus = 'In Transit';
         }
 
         const realAttempts = countRealFailedAttempts(r.trackingHistoryJson, r.rawStatus);

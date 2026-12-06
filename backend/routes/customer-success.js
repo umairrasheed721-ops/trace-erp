@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const { db, prepare, logAction } = require('../db');
 let bot = { sendMessage: () => null, getBot: () => null };

@@ -1241,10 +1241,10 @@ router.get('/track-lookup', async (req, res) => {
       } catch (e) {
         console.warn('[track-lookup PostEx live fetch notice]', e.message);
       }
-    } else if (courierName.toLowerCase().includes('insta') && (store.instaworld_key || store.instaworld_key_backup)) {
+    } else if (courierName.toLowerCase().includes('insta') && (store.instaworld_key || store.instaworld_key_backup || store.instaworld_key_3)) {
       try {
         const { instaworldFetch } = require('../../engines/instaworld_http');
-        const keys = [store.instaworld_key, store.instaworld_key_backup, store.instaworld_key_3].filter(Boolean);
+        const keys = Array.from(new Set([store.instaworld_key, store.instaworld_key_backup, store.instaworld_key_3].map(k => String(k || '').trim()).filter(Boolean)));
         let trackUrl = 'https://one-be.instaworld.pk/logistics/v1/trackShipment';
         if (store.instaworld_track_url && !store.instaworld_track_url.includes('app.instaworld.pk') && !store.instaworld_track_url.includes('one.instaworld.pk/track')) {
           trackUrl = store.instaworld_track_url;
@@ -1253,15 +1253,61 @@ router.get('/track-lookup', async (req, res) => {
           try {
             const fetchRes = await instaworldFetch(trackUrl, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'apiKey': k },
-              body: JSON.stringify({ trackingNumber: cleanTrack }),
+              headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+              body: JSON.stringify({ tracking_number: cleanTrack, api_key: k }),
+              proxyUrl: store.gas_proxy_url || null,
               timeout: 6000
             });
-            if (fetchRes.ok) {
-              const resJson = await fetchRes.json();
-              if (resJson?.data || resJson?.shipment) {
-                liveData = resJson.data || resJson.shipment;
+            const rawText = await fetchRes.text();
+            let resJson = null;
+            try {
+              resJson = rawText ? JSON.parse(rawText) : null;
+            } catch (_) {
+              resJson = null;
+            }
+            if (fetchRes.ok && resJson && typeof resJson === 'object' && !resJson.api_key && !resJson.error && !resJson.detail) {
+              let historyArr = null;
+              if (Array.isArray(resJson)) {
+                historyArr = resJson;
+              } else if (Array.isArray(resJson.tracking_history)) {
+                historyArr = resJson.tracking_history;
+              } else if (Array.isArray(resJson.data)) {
+                historyArr = resJson.data;
+              } else if (Array.isArray(resJson.history)) {
+                historyArr = resJson.history;
+              }
+
+              if (historyArr && historyArr.length > 0) {
+                const lastEvent = historyArr[historyArr.length - 1] || {};
+                liveData = {
+                  trackingNumber: lastEvent.tracking_number || lastEvent.trackingNumber || cleanTrack,
+                  status: lastEvent.status || lastEvent.statusDescription || lastEvent.status_description || null,
+                  orderDeliveryDate: lastEvent.dateTime || lastEvent.dateTimeString || lastEvent.date_time || lastEvent.status_date || lastEvent.timestamp || lastEvent.created_at || null,
+                  cityName: lastEvent.city || lastEvent.cityName || lastEvent.destination_city || null,
+                  customerName: lastEvent.customerName || lastEvent.consignee_name || null,
+                  invoicePayment: lastEvent.amount || lastEvent.cod_amount || lastEvent.invoicePayment || null,
+                  transactionFee: lastEvent.courier_fee || lastEvent.transactionFee || null,
+                };
                 break;
+              } else {
+                const obj = resJson.data || resJson.shipment || resJson;
+                if (obj && typeof obj === 'object' && !Array.isArray(obj) && !Array.isArray(obj.tracking_number)) {
+                  if (obj.status || obj.transactionStatus || obj.trackingStatus || obj.current_status || typeof obj.tracking_number === 'string' || typeof obj.trackingNumber === 'string') {
+                    liveData = {
+                      ...obj,
+                      trackingNumber: obj.trackingNumber || obj.tracking_number || cleanTrack,
+                      orderRefNumber: obj.orderRefNumber || obj.order_ref || obj.ref_number || null,
+                      status: obj.transactionStatus || obj.status || obj.trackingStatus || obj.current_status || null,
+                      customerName: obj.customerName || obj.consignee_name || obj.consignee_first_name || null,
+                      cityName: obj.cityName || obj.consignee_city || obj.city || null,
+                      invoicePayment: obj.invoicePayment || obj.amount || obj.cod_amount || null,
+                      reservePayment: obj.reservePayment || obj.paid_amount || null,
+                      transactionFee: obj.transactionFee || obj.courier_fee || null,
+                      orderDeliveryDate: obj.orderDeliveryDate || obj.status_date || obj.updated_at || null,
+                    };
+                    break;
+                  }
+                }
               }
             }
           } catch (_) {}

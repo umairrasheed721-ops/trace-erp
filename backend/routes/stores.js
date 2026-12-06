@@ -42,6 +42,14 @@ function cleanShopDomain(raw) {
   return String(raw || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim().toLowerCase();
 }
 
+function isStoreFrozen(store) {
+  return Boolean(
+    !store ||
+    Number(store.is_frozen) === 1 ||
+    String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com'
+  );
+}
+
 // GET /api/stores - List all stores (connected + pending) with lightweight order counts
 router.get('/', (req, res) => {
   let query = `SELECT ${STORE_SELECT_COLS} FROM stores`;
@@ -71,6 +79,7 @@ router.get('/', (req, res) => {
 
 // POST /api/stores/direct-connect - Connect store directly using Shopify Custom App Admin Token (shpat_...)
 router.post('/direct-connect', async (req, res) => {
+  if (req.user?.role !== 'admin') return res.status(403).json({ success: false, error: 'Admin access required' });
   try {
     const {
       shop_domain, access_token, store_name, sync_start_date,
@@ -174,6 +183,7 @@ router.get('/:id', (req, res) => {
 
 // PUT /api/stores/:id - Update courier credentials, tracking URLs, WA config & sync settings
 router.put('/:id', (req, res) => {
+  if (req.user?.role !== 'admin') return res.status(403).json({ success: false, error: 'Admin access required' });
   const current = db.prepare('SELECT * FROM stores WHERE id = ?').get(req.params.id);
   if (!current) return res.status(404).json({ error: 'Store not found' });
 
@@ -491,6 +501,7 @@ router.post('/:id/sync-metafields', async (req, res) => {
 
 // DELETE /api/stores/:id/webhooks/:webhookId - Remove a specific Shopify webhook (e.g. rogue inventory_levels/update)
 router.delete('/:id/webhooks/:webhookId', async (req, res) => {
+  if (req.user?.role !== 'admin') return res.status(403).json({ success: false, error: 'Admin access required' });
   try {
     const store = db.prepare('SELECT shop_domain, access_token FROM stores WHERE id = ?').get(req.params.id);
     if (!store || !store.access_token || store.access_token === 'PENDING') {
@@ -512,6 +523,7 @@ router.delete('/:id/webhooks/:webhookId', async (req, res) => {
 
 // POST /api/stores/:id/reauth - Generate fresh OAuth URL for existing store (upgrade scopes / renew token)
 router.post('/:id/reauth', (req, res) => {
+  if (req.user?.role !== 'admin') return res.status(403).json({ success: false, error: 'Admin access required' });
   try {
     const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(req.params.id);
     if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
@@ -549,8 +561,8 @@ router.post('/:id/reauth', (req, res) => {
 // PUT /api/stores/:id/freeze - Freeze or unfreeze a store to stop all background syncs & save Railway CPU/billing
 router.put('/:id/freeze', (req, res) => {
   try {
-    if (req.user && req.user.role !== 'admin') {
-      return res.status(403).json({ success: false, error: 'Only admins can freeze or unfreeze stores.' });
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, error: 'Admin access required' });
     }
     const store = db.prepare('SELECT id, store_name, shop_domain, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE id = ?').get(req.params.id);
     if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
@@ -615,8 +627,16 @@ router.post('/:id/test-courier', async (req, res) => {
   try {
     const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(req.params.id);
     if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+    if (isStoreFrozen(store)) {
+      return res.status(423).json({
+        success: false,
+        frozen: true,
+        message: '❄️ Store is frozen — connection testing is paused.',
+      });
+    }
 
-    const { courier, token, proxy_url } = req.body || {};
+    const body = req.body || {};
+    const { courier, token } = body;
     const t0 = Date.now();
 
     if (courier === 'postex') {
@@ -641,22 +661,214 @@ router.post('/:id/test-courier', async (req, res) => {
     }
 
     if (courier === 'instaworld') {
-      const apiKey = (token !== undefined ? token : store.instaworld_key || '').trim();
-      if (!apiKey) return res.status(400).json({ success: false, error: 'Instaworld API key is empty' });
+      const SLOT_DEFS = [
+        { slot: 'primary', label: 'Primary Key', field: 'instaworld_key' },
+        { slot: 'backup', label: 'Backup Key', field: 'instaworld_key_backup' },
+        { slot: 'key3', label: 'Key 3', field: 'instaworld_key_3' },
+      ];
+
+      let rawEntries = [];
+      const hasMultiFields =
+        body.instaworld_key !== undefined ||
+        body.instaworld_key_backup !== undefined ||
+        body.instaworld_key_3 !== undefined;
+
+      if (Array.isArray(body.tokens) && body.tokens.length > 0) {
+        rawEntries = body.tokens.slice(0, 3).map((item, idx) => {
+          const def = SLOT_DEFS[idx] || { slot: `key${idx + 1}`, label: `Key ${idx + 1}` };
+          if (item && typeof item === 'object') {
+            return {
+              slot: item.slot || def.slot,
+              label: item.label || def.label,
+              key: String(item.key || item.token || item.api_key || '').trim(),
+            };
+          }
+          return {
+            slot: def.slot,
+            label: def.label,
+            key: String(item || '').trim(),
+          };
+        });
+      } else if (hasMultiFields) {
+        rawEntries = SLOT_DEFS.map(def => ({
+          slot: def.slot,
+          label: def.label,
+          key: String(body[def.field] !== undefined ? body[def.field] : (store[def.field] || '')).trim(),
+        }));
+      } else if (token !== undefined) {
+        const single = String(token || '').trim();
+        if (single) {
+          rawEntries = [{ slot: 'primary', label: 'Primary Key', key: single }];
+        }
+      } else {
+        rawEntries = SLOT_DEFS.map(def => ({
+          slot: def.slot,
+          label: def.label,
+          key: String(store[def.field] || '').trim(),
+        }));
+      }
+
+      const seenKeys = new Map();
+      const candidates = [];
+      const duplicateNotes = [];
+      for (const entry of rawEntries) {
+        if (!entry.key) continue;
+        if (seenKeys.has(entry.key)) {
+          duplicateNotes.push(`${entry.label} matches ${seenKeys.get(entry.key)}`);
+          continue;
+        }
+        seenKeys.set(entry.key, entry.label);
+        candidates.push(entry);
+      }
+
+      if (candidates.length === 0) {
+        return res.status(400).json({ success: false, error: 'Instaworld API key is empty' });
+      }
+
+      let trackUrl = 'https://one-be.instaworld.pk/logistics/v1/trackShipment';
+      if (
+        store.instaworld_track_url &&
+        !store.instaworld_track_url.includes('app.instaworld.pk') &&
+        !store.instaworld_track_url.includes('one.instaworld.pk/track')
+      ) {
+        trackUrl = String(store.instaworld_track_url).trim();
+      }
+
+      const hasExplicitProxy = Object.prototype.hasOwnProperty.call(body, 'proxy_url') && body.proxy_url !== undefined;
+      const resolvedProxyUrl = hasExplicitProxy
+        ? (String(body.proxy_url || '').trim() || null)
+        : (String(store.gas_proxy_url || '').trim() || null);
+      const proxyUsed = Boolean(resolvedProxyUrl);
+
+      const maskKey = (k) => {
+        const s = String(k || '').trim();
+        if (s.length <= 8) return s ? `${s.slice(0, 2)}...${s.slice(-2)}` : '****';
+        return `${s.slice(0, 4)}...${s.slice(-4)}`;
+      };
+
       const { instaworldFetch } = require('../engines/instaworld_http');
-      const r = await instaworldFetch('https://one-be.instaworld.pk/logistics/v1/getCities', {
-        method: 'GET',
-        headers: { 'api-key': apiKey },
-        proxyUrl: proxy_url !== undefined ? proxy_url : store.gas_proxy_url,
-        timeout: DIAGNOSTIC_TIMEOUT,
-      });
+
+      const probeKey = async (candidate) => {
+        const keyT0 = Date.now();
+        try {
+          const r = await instaworldFetch(trackUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: JSON.stringify({
+              tracking_number: 'TRACE-PING-000',
+              api_key: candidate.key,
+            }),
+            proxyUrl: resolvedProxyUrl,
+            noDirectFallback: proxyUsed,
+            timeout: DIAGNOSTIC_TIMEOUT,
+            retries: 1,
+          });
+          const keyLatency = Date.now() - keyT0;
+          const rawText = await r.text();
+          let data = null;
+          let isJson = false;
+          try {
+            data = rawText ? JSON.parse(rawText) : null;
+            isJson = Boolean(data && typeof data === 'object');
+          } catch (_) {}
+
+          if (!isJson) {
+            const snippet = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            const isHtml = /<!doctype|<html|accounts\.google\.com/i.test(rawText || '');
+            return {
+              slot: candidate.slot,
+              label: candidate.label,
+              masked: maskKey(candidate.key),
+              valid: false,
+              status: r.status || 0,
+              latency_ms: keyLatency,
+              message: isHtml
+                ? (proxyUsed ? 'GAS Proxy returned HTML (check Web App permissions / URL)' : `Received HTML instead of JSON (HTTP ${r.status})`)
+                : `Non-JSON response (HTTP ${r.status})${snippet ? `: ${snippet}` : ''}`,
+            };
+          }
+
+          const serialized = JSON.stringify(data);
+          const isAuthErr =
+            r.status === 401 ||
+            r.status === 403 ||
+            Boolean(data?.api_key) ||
+            /key is incorrect|invalid api.?key|unauthorized|forbidden|authentication/i.test(rawText) ||
+            /key is incorrect|invalid api.?key|unauthorized|forbidden|authentication/i.test(serialized);
+
+          const hasValidProbeResponse =
+            (r.ok && data?.success !== false && !data?.error && !data?.detail) ||
+            ((r.status === 400 || r.status === 404 || r.ok) &&
+              (Boolean(data?.tracking_number) || /tracking_number not found|not found|no record/i.test(rawText)));
+
+          const valid = Boolean(isJson && !isAuthErr && hasValidProbeResponse);
+
+          let keyMsg = 'Verified';
+          if (!valid) {
+            if (Array.isArray(data?.api_key) && data.api_key[0]) {
+              keyMsg = String(data.api_key[0]);
+            } else if (typeof data?.api_key === 'string') {
+              keyMsg = data.api_key;
+            } else if (data?.message || data?.detail || data?.error) {
+              keyMsg = String(data.message || data.detail || data.error);
+            } else if (r.status === 401 || r.status === 403) {
+              keyMsg = `Unauthorized (HTTP ${r.status})`;
+            } else {
+              keyMsg = `HTTP ${r.status} error`;
+            }
+          }
+
+          return {
+            slot: candidate.slot,
+            label: candidate.label,
+            masked: maskKey(candidate.key),
+            valid,
+            status: r.status,
+            latency_ms: keyLatency,
+            message: keyMsg,
+          };
+        } catch (err) {
+          return {
+            slot: candidate.slot,
+            label: candidate.label,
+            masked: maskKey(candidate.key),
+            valid: false,
+            status: 0,
+            latency_ms: Date.now() - keyT0,
+            message: proxyUsed ? `GAS Proxy error: ${err.message}` : `Network error: ${err.message}`,
+          };
+        }
+      };
+
+      const results = await Promise.all(candidates.map(probeKey));
       const latency_ms = Date.now() - t0;
-      const data = await r.json().catch(() => ({}));
-      const ok = r.ok && (data.success !== false);
+      const total_keys = results.length;
+      const valid_count = results.filter(x => x.valid).length;
+      const success = valid_count > 0 && valid_count === total_keys;
+      const viaSuffix = proxyUsed ? ' (via GAS Proxy)' : ' (Direct)';
+      const dupSuffix = duplicateNotes.length > 0 ? ` [${duplicateNotes.join('; ')}]` : '';
+
+      let message;
+      if (success) {
+        message = `Instaworld API OK: ${valid_count}/${total_keys} key(s) verified${viaSuffix}${dupSuffix}`;
+      } else {
+        const failedParts = results
+          .filter(x => !x.valid)
+          .map(x => `${x.label} failed: ${x.message}`);
+        message = `${valid_count}/${total_keys} key(s) verified — ${failedParts.join('; ')}${viaSuffix}`;
+      }
+
       return res.json({
-        success: ok,
+        success,
         latency_ms,
-        message: ok ? 'Instaworld API connection verified!' : (data.message || `Instaworld returned HTTP ${r.status}`),
+        valid_count,
+        total_keys,
+        proxy_used: proxyUsed,
+        message,
+        results,
       });
     }
 
@@ -671,7 +883,7 @@ router.post('/:id/deep-sync', async (req, res) => {
   const { fetchShopifyOrders } = require('../engines/shopify');
   const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(req.params.id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
-  if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+  if (isStoreFrozen(store)) {
     return res.status(423).json({ error: '❄️ Store is frozen. Unfreeze it in Connect Store to run syncs.' });
   }
 
@@ -702,7 +914,7 @@ router.post('/:id/sync-order', async (req, res) => {
   const { syncOrderByNumber } = require('../engines/shopify');
   const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(req.params.id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
-  if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+  if (isStoreFrozen(store)) {
     return res.status(423).json({ error: '❄️ Store is frozen. Unfreeze it in Connect Store to sync orders.' });
   }
 
@@ -723,9 +935,13 @@ router.post('/:id/sync-order', async (req, res) => {
 
 // POST /api/stores/:id/register-webhooks - Set up real-time sync
 router.post('/:id/register-webhooks', async (req, res) => {
+  if (req.user?.role !== 'admin') return res.status(403).json({ success: false, error: 'Admin access required' });
   const { registerShopifyWebhooks } = require('../engines/shopify');
   const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(req.params.id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (isStoreFrozen(store)) {
+    return res.status(423).json({ success: false, frozen: true, error: '❄️ Store is frozen — webhook registration is paused.' });
+  }
   
   const { appUrl } = req.body;
   if (!appUrl) return res.status(400).json({ error: 'appUrl required' });
@@ -744,6 +960,7 @@ router.post('/:id/register-webhooks', async (req, res) => {
 
 // DELETE /api/stores/:id - Disconnect a store (deletes all its data)
 router.delete('/:id', (req, res) => {
+  if (req.user?.role !== 'admin') return res.status(403).json({ success: false, error: 'Admin access required' });
   db.prepare('DELETE FROM stores WHERE id = ?').run(req.params.id);
   res.json({ success: true });
 });
@@ -1439,6 +1656,7 @@ router.post('/:store_id/views/:view_id/copy', (req, res) => {
 
 // POST /api/stores/:id/meta-config
 router.post('/:id/meta-config', (req, res) => {
+  if (req.user?.role !== 'admin') return res.status(403).json({ success: false, error: 'Admin access required' });
   const { ad_account_id, access_token, clear_token } = req.body || {};
   try {
     const current = db.prepare('SELECT meta_access_token FROM stores WHERE id = ?').get(req.params.id);

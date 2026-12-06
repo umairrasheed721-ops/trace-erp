@@ -214,6 +214,9 @@ async function syncFullCatalog(storeId) {
   try {
     const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(Number(storeId));
     if (!store) return { success: false, error: 'Store not found' };
+    if (Number(store.is_frozen) === 1 || String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com') {
+      return { success: false, frozen: true, error: 'Store is frozen — catalog cost sync is paused.' };
+    }
     if (!store.access_token) return { success: false, error: 'Store has no Shopify access token configured' };
 
     let totalSynced = 0;

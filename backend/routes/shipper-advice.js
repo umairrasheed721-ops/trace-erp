@@ -1259,9 +1259,7 @@ router.get('/live-tracking-history', async (req, res) => {
       const apiKeys = Array.from(new Set([
         store?.instaworld_key,
         store?.instaworld_key_backup,
-        store?.instaworld_key_3,
-        'qxdpk08t2mhrf2ed1sym',
-        'juehwqkpycnowff4spoh'
+        store?.instaworld_key_3
       ].filter(Boolean)));
 
       let trackUrl = 'https://one-be.instaworld.pk/logistics/v1/trackShipment';
@@ -1505,7 +1503,7 @@ router.post('/sync-live', async (req, res) => {
     if (store.instaworld_track_url && !store.instaworld_track_url.includes('app.instaworld.pk') && !store.instaworld_track_url.includes('one.instaworld.pk/track')) {
       instaTrackUrl = store.instaworld_track_url;
     }
-    const instaKeys = Array.from(new Set([store.instaworld_key, store.instaworld_key_backup, store.instaworld_key_3, 'qxdpk08t2mhrf2ed1sym', 'juehwqkpycnowff4spoh'].filter(Boolean)));
+    const instaKeys = Array.from(new Set([store.instaworld_key, store.instaworld_key_backup, store.instaworld_key_3].filter(Boolean)));
 
     const updateStmt = db.prepare(`
       UPDATE orders

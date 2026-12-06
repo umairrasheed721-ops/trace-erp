@@ -80,7 +80,7 @@ export default function Connect() {
 
   const fleetStats = useMemo(() => {
     const totalOrders = connectedStores.reduce((sum, s) => sum + (Number(s.orders_count) || 0), 0)
-    const courierReady = connectedStores.filter(s => s.postex_token || s.instaworld_key).length
+    const courierReady = connectedStores.filter(s => s.postex_token || s.instaworld_key || s.instaworld_key_backup || s.instaworld_key_3).length
     const gmapsReady = connectedStores.filter(s => s.google_maps_key).length
     const syncingCount = allStores.filter(s => s.sync_status === 'syncing').length
     return { totalOrders, courierReady, gmapsReady, syncingCount }
@@ -339,7 +339,7 @@ export default function Connect() {
                         {isActive && <span style={{ ...railChipStyle, background: 'rgba(16,185,129,0.14)', color: '#059669' }}>Active</span>}
                         {isFrozen && <span style={{ ...railChipStyle, background: 'rgba(59,130,246,0.14)', color: '#2563eb' }}>❄️ Frozen</span>}
                         {st.postex_token && <span style={railChipStyle}>PostEx</span>}
-                        {st.instaworld_key && <span style={railChipStyle}>Insta</span>}
+                        {(st.instaworld_key || st.instaworld_key_backup || st.instaworld_key_3) && <span style={railChipStyle}>Insta</span>}
                         {st.leopards_token && <span style={railChipStyle}>LCS</span>}
                         {st.tcs_token && <span style={railChipStyle}>TCS</span>}
                       </div>

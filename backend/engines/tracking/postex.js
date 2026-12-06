@@ -233,7 +233,11 @@ async function syncPostEx(store, syncType = 'FULL', onProgress) {
 
         let finalMappedStatus = mappedStatus;
         if (isAmbiguousTransit) {
-          finalMappedStatus = isInReturnState ? 'Return In Transit' : null;
+          finalMappedStatus = isInReturnState
+            ? 'In Transit'
+            : (['', 'pending'].includes((oldStatus || '').toLowerCase().trim()) ? 'In Transit' : null);
+        } else if (finalMappedStatus && ['return in transit', 'return initiated', 'shipper advice', 'attempted', 'refused', 'out for delivery'].includes(finalMappedStatus.toLowerCase())) {
+          finalMappedStatus = 'In Transit';
         }
 
         const realAttempts = countRealFailedAttempts(trackingHistoryJson, rawStatus);

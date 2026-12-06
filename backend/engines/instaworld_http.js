@@ -27,8 +27,9 @@ function resolveProxyUrl(storeOrOverride) {
  * Optional: INSTAWORLD_PROXY_SECRET — sent as X-Instaworld-Proxy-Secret for your script to verify.
  */
 async function instaworldFetch(targetUrl, options = {}) {
-  const { proxyUrl: explicitProxy, ...fetchOpts } = options;
-  const proxy = explicitProxy ? String(explicitProxy).trim() : resolveProxyUrl(null);
+  const { proxyUrl: explicitProxy, noDirectFallback = false, ...fetchOpts } = options;
+  const hasExplicitProxy = Object.prototype.hasOwnProperty.call(options, 'proxyUrl') && explicitProxy !== undefined;
+  const proxy = hasExplicitProxy ? (explicitProxy ? String(explicitProxy).trim() : null) : resolveProxyUrl(null);
 
   // 🚀 PROXY ENFORCEMENT: If a proxy is set, use it. Only bypass if no proxy exists.
   if (!proxy) {
@@ -74,13 +75,17 @@ async function instaworldFetch(targetUrl, options = {}) {
             api_key: String(parsed.api_key).trim(),
           }),
           timeout: fetchOpts.timeout,
+          retries: fetchOpts.retries,
         });
-        if (proxyRes.ok) {
+        if (proxyRes.ok || noDirectFallback) {
           return proxyRes;
         }
         console.warn(`⚠️ GAS Proxy returned HTTP ${proxyRes.status}. Falling back to direct Instaworld API...`);
       }
     } catch(e) {
+      if (noDirectFallback) {
+        throw e;
+      }
       console.warn(`⚠️ GAS Proxy error (${e.message}). Falling back to direct Instaworld API...`);
     }
 

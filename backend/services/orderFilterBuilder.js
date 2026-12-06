@@ -1,12 +1,13 @@
 function getOrderFilters(req) {
-  const { store_id, status, search, courier, start_date, end_date, global_search } = req.query;
+  const query = (req && req.query) ? req.query : {};
+  const { store_id, status, search, courier, start_date, end_date, global_search } = query;
   let queryParams = [];
   let whereClauses = [];
 
   if (global_search === 'true') {
     // Cross-store lookup enabled: do not restrict to o.store_id = ?
   } else {
-    queryParams.push(Number(store_id));
+    queryParams.push(Number(store_id) || 1);
     whereClauses.push('o.store_id = ?');
   }
 
@@ -224,20 +225,20 @@ function getOrderFilters(req) {
     }
   }
 
-  if (req.query.tag && req.query.tag.trim()) {
+  if (query.tag && query.tag.trim()) {
     whereClauses.push("LOWER(o.tags) LIKE ?");
-    queryParams.push(`%${req.query.tag.trim().toLowerCase()}%`);
+    queryParams.push(`%${query.tag.trim().toLowerCase()}%`);
   }
 
-  if (req.query.cs_agent && req.query.cs_agent.trim()) {
+  if (query.cs_agent && query.cs_agent.trim()) {
     whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours') AND LOWER(TRIM(agent_name)) = ?)");
-    queryParams.push(req.query.cs_agent.trim().toLowerCase());
+    queryParams.push(query.cs_agent.trim().toLowerCase());
   }
 
   // Column-specific filters (courier is already handled accurately above including 'Unassigned')
   ['ref_number', 'customer_name', 'city', 'phone', 'email', 'tracking_number', 'notes', 'tags'].forEach(field => {
-    if (req.query[field]) {
-      const val = req.query[field].toLowerCase().trim();
+    if (query[field]) {
+      const val = String(query[field]).toLowerCase().trim();
       const terms = (field === 'phone')
         ? val.split(',').map(t => t.trim()).filter(Boolean)
         : val.split(/[\s,]+/).filter(Boolean);

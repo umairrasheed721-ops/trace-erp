@@ -50,6 +50,11 @@ export default function StoreDetailWorkspace({
   const isPermanentlyFrozen = (store.shop_domain || '').toLowerCase().includes(FROZEN_DOMAIN)
   const isFrozen = Boolean(Number(store.is_frozen)) || isPermanentlyFrozen
   const isSyncing = store.sync_status === 'syncing'
+  const hasAnyInstaworldKey = Boolean(
+    (form.instaworld_key || '').trim() ||
+    (form.instaworld_key_backup || '').trim() ||
+    (form.instaworld_key_3 || '').trim()
+  )
   const progressPct = store.sync_total > 0
     ? Math.min(Math.round((store.sync_processed / store.sync_total) * 100), 99)
     : null
@@ -87,7 +92,7 @@ export default function StoreDetailWorkspace({
     setShowReauthCreds(false)
     setDirectTokenInput('')
     setSniperLogs([])
-  }, [store.id, store.store_name, store.postex_token, store.instaworld_key, store.leopards_token, store.tcs_token])
+  }, [store.id, store.store_name, store.postex_token, store.instaworld_key, store.instaworld_key_backup, store.instaworld_key_3, store.gas_proxy_url, store.leopards_token, store.tcs_token])
 
   // Fetch lightweight stats + live health when switching selected store
   useEffect(() => {
@@ -210,7 +215,13 @@ export default function StoreDetailWorkspace({
     try {
       const payload = courier === 'postex'
         ? { courier: 'postex', token: form.postex_token }
-        : { courier: 'instaworld', token: form.instaworld_key, proxy_url: form.gas_proxy_url }
+        : {
+            courier: 'instaworld',
+            instaworld_key: form.instaworld_key,
+            instaworld_key_backup: form.instaworld_key_backup,
+            instaworld_key_3: form.instaworld_key_3,
+            proxy_url: form.gas_proxy_url,
+          }
       const res = await fetch(`/api/stores/${store.id}/test-courier`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1038,7 +1049,7 @@ export default function StoreDetailWorkspace({
               rightAction={
                 <button
                   type="button"
-                  disabled={testingCourier === 'instaworld' || !form.instaworld_key}
+                  disabled={testingCourier === 'instaworld' || !hasAnyInstaworldKey}
                   onClick={() => handleTestCourier('instaworld')}
                   style={testBtnStyle}
                 >
@@ -1664,6 +1675,7 @@ function SecretInput({ label, value, onChange, revealed, onToggle, onCopy, place
 }
 
 function TestResultBanner({ result }) {
+  const keyResults = Array.isArray(result.results) ? result.results : []
   return (
     <div style={{
       marginTop: 10, padding: '8px 12px', borderRadius: 8, fontSize: '0.74rem', fontWeight: 700,
@@ -1671,7 +1683,36 @@ function TestResultBanner({ result }) {
       color: result.success ? '#059669' : '#dc2626',
       border: `1px solid ${result.success ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`
     }}>
-      {result.success ? '✅' : '❌'} {result.message} {result.latency_ms ? `(${result.latency_ms}ms)` : ''}
+      <div>
+        {result.success ? '✅' : '❌'} {result.message || result.error} {result.latency_ms ? `(${result.latency_ms}ms)` : ''}
+      </div>
+      {keyResults.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+          {keyResults.map((kr, idx) => (
+            <span
+              key={`${kr.slot || kr.label}-${idx}`}
+              title={kr.message ? `${kr.label} (${kr.masked || ''}): ${kr.message}` : kr.label}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '2px 8px',
+                borderRadius: 99,
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                background: kr.valid ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+                color: kr.valid ? '#047857' : '#b91c1c',
+                border: `1px solid ${kr.valid ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)'}`,
+              }}
+            >
+              <span>{kr.valid ? '✓' : '✕'}</span>
+              <span>{kr.label}</span>
+              {kr.masked && <span className="font-mono" style={{ opacity: 0.78 }}>{kr.masked}</span>}
+              {!kr.valid && kr.message && <span style={{ fontWeight: 600 }}>({kr.message})</span>}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

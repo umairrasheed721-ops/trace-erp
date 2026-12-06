@@ -11,7 +11,8 @@ const {
   ATTEMPT_FAILURE_STATUSES, 
   loadStatusMaps, 
   applyMap,
-  extractCourierCodAmount
+  extractCourierCodAmount,
+  countRealFailedAttempts
 } = require('./tracking/statusMapper');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -20,7 +21,7 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
   if (!orderIds || !orderIds.length) return 0;
   
   const orders = db.prepare(`
-    SELECT id, tracking_number, delivery_status, courier, price, booked_cod_amount FROM orders
+    SELECT id, tracking_number, delivery_status, courier, price, booked_cod_amount, tracking_history, failed_attempts FROM orders
     WHERE id IN (${orderIds.map(() => '?').join(',')})
   `).all(...orderIds);
 
@@ -68,7 +69,18 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
             if (rawStatus) {
               const statusMap = loadStatusMaps();
               const newStatus = applyMap(statusMap, 'PostEx', rawStatus);
-              const isAttemptFailure = ATTEMPT_FAILURE_STATUSES.includes((newStatus||rawStatus).toLowerCase());
+              const apiHistory = data?.dist?.transactionStatusHistory
+                || data?.transactionStatusHistory
+                || data?.data?.transactionStatusHistory
+                || data?.dist?.trackingHistory
+                || data?.trackingHistory
+                || data?.data?.trackingHistory
+                || null;
+              const hasApiHistory = Array.isArray(apiHistory) && apiHistory.length > 0;
+              const nextFailedAttempts = Math.max(
+                Number(order.failed_attempts) || 0,
+                countRealFailedAttempts(hasApiHistory ? apiHistory : order.tracking_history, rawStatus)
+              );
               const detectedCod = (order.booked_cod_amount === null || order.booked_cod_amount === undefined)
                 ? extractCourierCodAmount(data, order.price)
                 : null;
@@ -77,7 +89,8 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
                 courier_status: rawStatus, 
                 delivery_status: newStatus, 
                 courier: 'PostEx',
-                failed_attempt_increment: isAttemptFailure ? 1 : 0,
+                failed_attempts: nextFailedAttempts,
+                tracking_history: hasApiHistory ? JSON.stringify(apiHistory) : null,
                 detectedCod
               });
               logs.push({ type: 'PostEx', tracking_number: order.tracking_number, status: 'Success', details: `Status: ${rawStatus}` });
@@ -99,7 +112,7 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
     }
   }
 
-  if (otherOrders.length && store.instaworld_key) {
+  if (otherOrders.length && (store.instaworld_key || store.instaworld_key_backup || store.instaworld_key_3)) {
     let trackUrl = store.instaworld_track_url || 'https://one-be.instaworld.pk/logistics/v1/trackShipment';
     if (trackUrl.includes('one.instaworld.pk/track')) {
       trackUrl = 'https://one-be.instaworld.pk/logistics/v1/trackShipment';
@@ -140,28 +153,37 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
 
             if (res.ok) {
               const data = await res.json();
+              const apiHistory = Array.isArray(data)
+                ? data
+                : (Array.isArray(data?.tracking_history)
+                  ? data.tracking_history
+                  : (Array.isArray(data?.data)
+                    ? data.data
+                    : (Array.isArray(data?.history) ? data.history : null)));
               let rawStatus = null;
               
-              if (Array.isArray(data) && data.length > 0) {
-                rawStatus = data[data.length - 1].status || data[data.length - 1].statusDescription;
-              } else if (data?.data && Array.isArray(data.data) && data.data.length > 0) {
-                rawStatus = data.data[data.data.length - 1].status;
-              } else if (data?.history && Array.isArray(data.history) && data.history.length > 0) {
-                rawStatus = data.history[data.history.length - 1].status;
+              if (apiHistory && apiHistory.length > 0) {
+                const lastEv = apiHistory[apiHistory.length - 1];
+                rawStatus = lastEv?.status || lastEv?.statusDescription || lastEv?.status_description;
               } else if (data?.status) {
                 rawStatus = data.status;
               }
 
               if (rawStatus) {
                 let courierName = null;
-                if (Array.isArray(data) && data.length > 0) {
-                   courierName = data[data.length - 1].courier_name || data[data.length - 1].vendor_name;
+                if (apiHistory && apiHistory.length > 0) {
+                  const lastEv = apiHistory[apiHistory.length - 1];
+                  courierName = lastEv?.courier_name || lastEv?.vendor_name;
                 } else if (data?.courier) {
                   courierName = data.courier;
                 }
                 
                 const newStatus = applyMap(statusMap, courierName || order.courier || 'Instaworld', rawStatus);
-                const isAttemptFailure = ATTEMPT_FAILURE_STATUSES.includes(String(newStatus || rawStatus).toLowerCase());
+                const hasApiHistory = Array.isArray(apiHistory) && apiHistory.length > 0;
+                const nextFailedAttempts = Math.max(
+                  Number(order.failed_attempts) || 0,
+                  countRealFailedAttempts(hasApiHistory ? apiHistory : order.tracking_history, rawStatus)
+                );
                 const detectedCod = (order.booked_cod_amount === null || order.booked_cod_amount === undefined)
                   ? extractCourierCodAmount(data, order.price)
                   : null;
@@ -171,7 +193,8 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
                   courier_status: String(rawStatus).substring(0, 100), 
                   delivery_status: newStatus, 
                   courier: courierName || order.courier,
-                  failed_attempt_increment: isAttemptFailure ? 1 : 0,
+                  failed_attempts: nextFailedAttempts,
+                  tracking_history: hasApiHistory ? JSON.stringify(apiHistory) : null,
                   detectedCod
                 });
                 success = true;
@@ -209,7 +232,8 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
           END,
           courier = COALESCE(?, courier),
           status_date = datetime('now'), 
-          failed_attempts = failed_attempts + ?,
+          failed_attempts = ?,
+          tracking_history = COALESCE(?, tracking_history),
           booked_cod_amount = COALESCE(booked_cod_amount, ?)
       WHERE id = ?
     `);
@@ -218,7 +242,7 @@ async function syncSpecificCourierOrders(store, orderIds, onProgress) {
       for (const u of items) {
         const prevOrder = getStatusStmt.get(u.id);
         const oldStatus = prevOrder ? prevOrder.delivery_status : null;
-        updateStmt.run(u.courier_status, u.delivery_status, u.delivery_status, u.courier, u.failed_attempt_increment || 0, u.detectedCod ?? null, u.id);
+        updateStmt.run(u.courier_status, u.delivery_status, u.delivery_status, u.courier, u.failed_attempts ?? 0, u.tracking_history ?? null, u.detectedCod ?? null, u.id);
         const updatedOrder = getStatusStmt.get(u.id);
         if (updatedOrder && oldStatus && updatedOrder.delivery_status !== oldStatus) {
           logOrderStatusChange(db, u.id, oldStatus, updatedOrder.delivery_status, null, 'Auto Sync Tracking');

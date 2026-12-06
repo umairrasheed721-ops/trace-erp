@@ -115,15 +115,15 @@ export default function CommandCenterHeader({ compactMode, preset, setPreset, st
             </button>
             <button
               type="button"
-              onClick={() => { setPreset && setPreset('All Time'); setStatus && setStatus('Return In Transit'); }}
+              onClick={() => { setPreset && setPreset('All Time'); setStatus && setStatus('[RETURNED]'); }}
               className="btn btn-xs"
               style={{
                 padding: '3px 10px',
                 fontSize: '0.7rem',
                 borderRadius: 12,
-                background: status === 'Return In Transit' ? 'var(--brand)' : 'var(--bg-elevated)',
-                color: status === 'Return In Transit' ? '#ffffff' : 'var(--text-primary)',
-                border: status === 'Return In Transit' ? '1px solid var(--brand)' : '1px solid var(--border)',
+                background: status === '[RETURNED]' ? 'var(--brand)' : 'var(--bg-elevated)',
+                color: status === '[RETURNED]' ? '#ffffff' : 'var(--text-primary)',
+                border: status === '[RETURNED]' ? '1px solid var(--brand)' : '1px solid var(--border)',
                 cursor: 'pointer',
                 fontWeight: 600,
                 transition: 'all 0.15s ease'

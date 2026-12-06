@@ -108,7 +108,7 @@ async function postInstaworldJson(url, payload, proxyUrl, timeoutMs = 15000) {
  * consignee_city, amount, financial_status ('cod' | 'paid'), items: [{ title, sku, kg, quantity }]
  */
 async function createInstaworldOrder(store, order, courierName = null, targetKey = null, options = {}) {
-  const apiKey = String(targetKey || store.instaworld_key || '').trim();
+  const apiKey = String(targetKey || store.instaworld_key || store.instaworld_key_backup || store.instaworld_key_3 || '').trim();
   if (!apiKey) throw new Error('Instaworld API Key missing — please configure it in Store Connect');
 
   const rawRemarks = options.remarks !== undefined

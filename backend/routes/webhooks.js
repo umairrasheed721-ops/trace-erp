@@ -5,6 +5,41 @@ const { loadStatusMaps, applyMap } = require('../engines/tracking');
 const { fulfillShopifyOrder, syncSingleShopifyOrder } = require('../engines/shopify');
 const { broadcast } = require('../sse');
 
+function isStoreFrozen(store) {
+  return Boolean(
+    !store ||
+    Number(store.is_frozen) === 1 ||
+    String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com'
+  );
+}
+
+function toPktSqlDateTime(raw) {
+  let d = null;
+  if (raw) {
+    const str = String(raw).trim();
+    const pakMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
+    if (pakMatch) {
+      let [, dd, mm, yyyy, hh, mi, ss, ap] = pakMatch;
+      let h = hh ? parseInt(hh, 10) : 0;
+      if (ap) {
+        if (ap.toUpperCase() === 'PM' && h < 12) h += 12;
+        if (ap.toUpperCase() === 'AM' && h === 12) h = 0;
+      }
+      const pad = n => String(n).padStart(2, '0');
+      return `${yyyy}-${pad(mm)}-${pad(dd)} ${pad(h)}:${pad(mi || 0)}:${pad(ss || 0)}`;
+    }
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(str)) {
+      return str.slice(0, 19);
+    }
+    d = new Date(str);
+  }
+  if (!d || isNaN(d.getTime())) {
+    d = new Date();
+  }
+  const pkt = new Date(d.getTime() + 5 * 60 * 60 * 1000);
+  return pkt.toISOString().replace('T', ' ').slice(0, 19);
+}
+
 
 
 // POST /api/webhooks/postex
@@ -140,11 +175,11 @@ router.post('/postex', (req, res) => {
     }
 
     // 🚀 PUSH TO SHOPIFY IN REAL-TIME
-    if (['Delivered', 'Returned', 'Return Received', 'Cancelled'].includes(transactionStatus)) {
+    if (['Delivered', 'Returned', 'Return Received', 'Cancelled'].includes(mappedStatus || transactionStatus)) {
       const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(order.store_id);
-      if (store) {
+      if (store && !isStoreFrozen(store)) {
         // If it's delivered, mark as paid too
-        const isPaid = (transactionStatus === 'Delivered');
+        const isPaid = (mappedStatus === 'Delivered' || transactionStatus === 'Delivered');
         fulfillShopifyOrder(store, order.shopify_order_id, trackingNumber, 'PostEx', isPaid)
           .then(() => console.log(`[Webhook] Shopify updated for ${trackingNumber}`))
           .catch(err => console.error(`[Webhook] Shopify update failed for ${trackingNumber}:`, err.message));
@@ -179,7 +214,7 @@ router.post('/instaworld', (req, res) => {
 
   try {
     // Find order
-    const order = db.prepare('SELECT id, store_id, shopify_order_id, delivery_status, courier, phone FROM orders WHERE tracking_number = ?').get(tn);
+    const order = db.prepare('SELECT id, store_id, shopify_order_id, delivery_status, courier, phone, tracking_history FROM orders WHERE tracking_number = ?').get(tn);
     if (!order) {
       console.log(`👻 Webhook order not found: ${tn}`);
       return res.json({ success: true, message: 'Order not in ERP' });
@@ -190,8 +225,31 @@ router.post('/instaworld', (req, res) => {
     // Update status
     const statusMap = loadStatusMaps();
     const mappedStatus = applyMap(statusMap, courier, rawStatus);
-    
-    // Always update courier_status, and update delivery_status if mapping exists, keeping dead statuses protected
+
+    // Parse & append deduplicated event to tracking_history JSON
+    let history = [];
+    if (order.tracking_history) {
+      try {
+        let parsed = JSON.parse(order.tracking_history);
+        if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+        if (Array.isArray(parsed)) history = parsed;
+      } catch (_) {}
+    }
+
+    const formattedStatusDate = toPktSqlDateTime(status_date);
+    const isDuplicate = history.some(h =>
+      (h.dateTime === formattedStatusDate || h.date === formattedStatusDate || (status_date && (h.dateTime === status_date || h.date === status_date))) &&
+      (h.transactionStatus === rawStatus || h.status === rawStatus)
+    );
+    if (!isDuplicate) {
+      history.push({
+        dateTime: formattedStatusDate,
+        transactionStatus: rawStatus
+      });
+    }
+    const historyJson = JSON.stringify(history);
+
+    // Always update courier_status, tracking_history and update delivery_status if mapping exists, keeping dead statuses protected
     db.prepare(`
       UPDATE orders 
       SET courier_status = ?,
@@ -201,14 +259,16 @@ router.post('/instaworld', (req, res) => {
             ELSE delivery_status 
           END,
           courier = ?,
-          status_date = ?
+          status_date = ?,
+          tracking_history = ?
       WHERE id = ?
     `).run(
       rawStatus,
       mappedStatus,
       mappedStatus,
       courier,
-      status_date || new Date().toISOString(),
+      formattedStatusDate,
+      historyJson,
       order.id
     );
 
@@ -222,7 +282,7 @@ router.post('/instaworld', (req, res) => {
     // 🚀 PUSH TO SHOPIFY IN REAL-TIME
     if (['Delivered', 'Returned', 'Return Received', 'Cancelled'].includes(mappedStatus || rawStatus)) {
       const store = db.prepare('SELECT * FROM stores WHERE id = ?').get(order.store_id);
-      if (store) {
+      if (store && !isStoreFrozen(store)) {
         const isPaid = (mappedStatus === 'Delivered' || rawStatus === 'Delivered');
         fulfillShopifyOrder(store, order.shopify_order_id, tn, courier, isPaid)
           .then(() => console.log(`[Webhook] Shopify updated for Instaworld order ${tn}`))

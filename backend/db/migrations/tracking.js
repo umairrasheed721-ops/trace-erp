@@ -45,7 +45,7 @@ module.exports = [
     // Seed status mappings
     const seeds = [
       ['PostEx', 'postex warehouse', 'In Transit'],
-      ['PostEx', 'out for return', 'Return Initiated'],
+      ['PostEx', 'out for return', 'In Transit'],
       ['PostEx', 'inroute', 'In Transit'],
       ['PostEx', 'intransit', 'In Transit'],
       ['PostEx', 'delivered', 'Delivered'],
@@ -53,27 +53,27 @@ module.exports = [
       ['PostEx', 'returned at merchant', 'Returned'],
       ['PostEx', 'returned to merchant', 'Returned'],
       ['PostEx', 'returned at merchant warehouse', 'Returned'],
-      ['PostEx', 'attempted', 'Attempted'],
-      ['PostEx', 'shipper advice', 'Shipper Advice'],
-      ['PostEx', 'refused', 'Refused'],
+      ['PostEx', 'attempted', 'In Transit'],
+      ['PostEx', 'shipper advice', 'In Transit'],
+      ['PostEx', 'refused', 'In Transit'],
       ['PostEx', 'cancelled', 'Cancelled'],
       ['Instaworld', 'delivered', 'Delivered'],
       ['Instaworld', 'pickup done', 'Booked'],
       ['Instaworld', 'arrival at insta-hub', 'Booked'],
       ['Instaworld', 'handover to courier', 'In Transit'],
       ['Instaworld', 'returned to shipper', 'Returned'],
-      ['Instaworld', 'return received at insta hub', 'Return In Transit'],
-      ['Instaworld', 'delivery unsuccessful', 'Shipper Advice'],
-      ['Instaworld', 'shipper advice', 'Shipper Advice'],
+      ['Instaworld', 'return received at insta hub', 'In Transit'],
+      ['Instaworld', 'delivery unsuccessful', 'In Transit'],
+      ['Instaworld', 'shipper advice', 'In Transit'],
       ['Instaworld', 'uncollected', 'Pending'],
-      ['Instaworld', 'out for delivery', 'Out for Delivery'],
-      ['Instaworld', 'attempted delivery', 'Attempted'],
+      ['Instaworld', 'out for delivery', 'In Transit'],
+      ['Instaworld', 'attempted delivery', 'In Transit'],
       ['all', 'delivered to customer', 'Delivered'],
       ['all', 'returned at merchant', 'Returned'],
       ['all', 'returned to merchant', 'Returned'],
       ['all', 'returned at merchant warehouse', 'Returned'],
       ['all', 'returned to shipper', 'Returned'],
-      ['all', 'return received at insta hub', 'Return In Transit'],
+      ['all', 'return received at insta hub', 'In Transit'],
       ['all', 'return to origin', 'Returned'],
       ['all', 'at origin warehouse', 'In Transit'],
       ['all', 'at destination warehouse', 'In Transit'],
@@ -164,22 +164,25 @@ module.exports = [
       console.warn('Failed to update status_mappings is_final defaults:', e.message);
     }
   },
-  // 8. Update 'return received at insta hub' mapping from 'Returned' to 'Return In Transit'
+  // 8. Align 'return received at insta hub' mapping to 7-core 'In Transit' (no Return In Transit ping-pong)
   (db) => {
     try {
       db.prepare(`
         UPDATE status_mappings 
-        SET erp_status = 'Return In Transit', is_final = 0
+        SET erp_status = 'In Transit', is_final = 0
         WHERE LOWER(courier_status) = 'return received at insta hub'
       `).run();
 
       const res = db.prepare(`
         UPDATE orders 
-        SET delivery_status = 'Return In Transit' 
+        SET delivery_status = 'In Transit' 
         WHERE LOWER(courier_status) LIKE '%return received at insta hub%'
-        AND LOWER(delivery_status) = 'returned'
+        AND LOWER(delivery_status) = 'return in transit'
+        AND LOWER(delivery_status) NOT IN ('returned', 'return received', 'cancelled', 'delivered')
       `).run();
-      console.log(`✅ Migration #8: Updated 'return received at insta hub' mapping to 'Return In Transit' (auto-healed ${res.changes} orders)`);
+      if (res.changes > 0) {
+        console.log(`✅ Migration #8: Updated 'return received at insta hub' orders to 'In Transit' (auto-healed ${res.changes} orders)`);
+      }
     } catch (e) {
       console.warn('Migration warning on status map update:', e.message);
     }

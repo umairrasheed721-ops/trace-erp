@@ -17,6 +17,11 @@ const saveSyncLog = (type, total, success, failed, logData) => {
 };
 
 const getStore = (storeId) => db.prepare('SELECT * FROM stores WHERE id = ?').get(storeId);
+const isStoreFrozen = (store) => Boolean(
+  !store ||
+  Number(store.is_frozen) === 1 ||
+  String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com'
+);
 
 // POST /api/tracking/sync-postex
 router.post('/sync-postex', async (req, res) => {
@@ -24,6 +29,7 @@ router.post('/sync-postex', async (req, res) => {
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
   const store = getStore(store_id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (isStoreFrozen(store)) return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — sync is paused.' });
 
   try {
     const result = await syncPostEx(store, sync_type);
@@ -39,6 +45,7 @@ router.post('/sync-instaworld', async (req, res) => {
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
   const store = getStore(store_id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (isStoreFrozen(store)) return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — sync is paused.' });
 
   try {
     const result = await syncInstaworld(store, sync_type);
@@ -54,6 +61,7 @@ router.post('/fetch-shopify', async (req, res) => {
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
   const store = getStore(store_id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (isStoreFrozen(store)) return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — sync is paused.' });
 
   try {
     const result = await fetchShopifyOrders(store);
@@ -69,6 +77,7 @@ router.post('/refresh-shopify', async (req, res) => {
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
   const store = getStore(store_id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (isStoreFrozen(store)) return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — sync is paused.' });
 
   try {
     const result = await refreshShopifyUpdates(store);
@@ -132,6 +141,7 @@ router.post('/sync-shopify', async (req, res) => {
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
   const store = getStore(store_id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (isStoreFrozen(store)) return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — sync is paused.' });
 
   const { runShopifySyncWithJournal } = require('../engines/shopify_sync');
   const tenantId = req.tenantId || 'default';
@@ -188,6 +198,7 @@ router.post('/sync-couriers', async (req, res) => {
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
   const store = getStore(store_id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (isStoreFrozen(store)) return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — sync is paused.' });
 
   const { runCourierSyncWithJournal } = require('../engines/courier_sync');
   const tenantId = req.tenantId || 'default';
@@ -228,6 +239,7 @@ router.post('/sync-all', async (req, res) => {
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
   const store = getStore(store_id);
   if (!store) return res.status(404).json({ error: 'Store not found' });
+  if (isStoreFrozen(store)) return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — sync is paused.' });
 
   // Reset progress state
   global.syncProgress[store_id] = { status: 'Starting Sync...', processed: 0, total: 0, abort: false };

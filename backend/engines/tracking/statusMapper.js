@@ -80,7 +80,9 @@ function isFinalStatus(status) {
   if (defaultFinals.includes(clean)) return true;
 
   try {
-    const row = db.prepare(`SELECT 1 FROM status_mappings WHERE is_final = 1 AND LOWER(erp_status) = ?`).get(clean);
+    const activeDb = getDbSafe();
+    if (!activeDb || typeof activeDb.prepare !== 'function') return false;
+    const row = activeDb.prepare(`SELECT 1 FROM status_mappings WHERE is_final = 1 AND LOWER(erp_status) = ?`).get(clean);
     return !!row;
   } catch (e) {
     return false;

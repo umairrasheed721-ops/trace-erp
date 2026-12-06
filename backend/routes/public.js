@@ -22,6 +22,36 @@ const router = express.Router();
 const db = require('../db');
 const { addClient } = require('../sse');
 
+const ACTIVE_NON_FROZEN_STORE_SQL = `
+  access_token IS NOT NULL
+  AND access_token != ''
+  AND access_token != 'PENDING'
+  AND COALESCE(is_frozen, 0) = 0
+  AND LOWER(COALESCE(shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+`;
+
+function isStoreFrozen(store) {
+  return Boolean(
+    !store ||
+    Number(store.is_frozen) === 1 ||
+    String(store.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com'
+  );
+}
+
+function findStoreByDomain(rawDomain) {
+  const clean = String(rawDomain || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim().toLowerCase();
+  if (!clean) return null;
+  return db.prepare(
+    'SELECT id, shop_domain, access_token, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE LOWER(shop_domain) = ? OR LOWER(shop_domain) LIKE ? LIMIT 1'
+  ).get(clean, `%${clean}%`);
+}
+
+function getFirstActiveNonFrozenStore() {
+  return db.prepare(
+    `SELECT id, shop_domain, access_token, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE ${ACTIVE_NON_FROZEN_STORE_SQL} ORDER BY id ASC LIMIT 1`
+  ).get();
+}
+
 function formatE164Phone(rawPhone) {
   if (!rawPhone) return '';
   const digits = String(rawPhone).replace(/[^0-9]/g, '');
@@ -40,7 +70,7 @@ function formatE164Phone(rawPhone) {
 // node-fetch v2 shim — use native fetch if available (Node 18+), fallback to require
 const fetch = globalThis.fetch || require('node-fetch');
 
-// GET /api/public/product-video?handle=...
+// GET /api/public/product-video?handle=...&shop=...
 // Fast public API to return Shopify Video CDN URL for product_video metafield
 router.get('/product-video', async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -49,8 +79,54 @@ router.get('/product-video', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Missing product handle' });
   }
 
-  const shopDomain = '041839-3.myshopify.com';
-  const accessToken = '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';
+  let store = null;
+  const shopParam = String(req.query.shop || '').trim();
+  if (shopParam) {
+    if (shopParam.toLowerCase().includes('1i7tnb-bb.myshopify.com')) {
+      return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen', video_url: null });
+    }
+    const matched = findStoreByDomain(shopParam);
+    if (matched) {
+      if (isStoreFrozen(matched)) {
+        return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen', video_url: null });
+      }
+      if (matched.access_token && matched.access_token !== 'PENDING') {
+        store = matched;
+      }
+    }
+  }
+
+  if (!store) {
+    const origin = req.get('origin') || '';
+    if (origin) {
+      try {
+        const hostname = new URL(origin).hostname;
+        if (hostname.toLowerCase().includes('1i7tnb-bb.myshopify.com')) {
+          return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen', video_url: null });
+        }
+        const matched = findStoreByDomain(hostname);
+        if (matched) {
+          if (isStoreFrozen(matched)) {
+            return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen', video_url: null });
+          }
+          if (matched.access_token && matched.access_token !== 'PENDING') {
+            store = matched;
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  if (!store) {
+    store = getFirstActiveNonFrozenStore();
+  }
+
+  if (!store || !store.shop_domain || !store.access_token) {
+    return res.status(404).json({ success: false, error: 'No active store configuration found', video_url: null });
+  }
+
+  const shopDomain = store.shop_domain;
+  const accessToken = store.access_token;
 
   const query = `
     query getProductVideo($handle: String!) {
@@ -150,7 +226,10 @@ router.get('/confirm-order/:token', (req, res) => {
       return res.status(404).send('<h1>Order Not Found</h1><p>This link may have expired or is invalid.</p>');
     }
 
-    if (order.delivery_status === 'Confirmed on WhatsApp' || order.delivery_status === 'Confirmed') {
+    const curStatus = String(order.delivery_status || '').trim();
+    const curLower = curStatus.toLowerCase();
+
+    if (curLower === 'confirmed' || curLower === 'confirmed on whatsapp') {
       return res.send(`
         <div style="font-family: sans-serif; text-align: center; padding: 50px;">
           <h1 style="color: #4CAF50;">✅ Already Confirmed</h1>
@@ -159,13 +238,22 @@ router.get('/confirm-order/:token', (req, res) => {
       `);
     }
 
-    // Update the order status
-    db.prepare("UPDATE orders SET delivery_status = 'Confirmed on WhatsApp', status_date = datetime('now') WHERE id = ?").run(order.id);
+    if (curLower && curLower !== 'pending') {
+      return res.send(`
+        <div style="font-family: sans-serif; text-align: center; padding: 50px;">
+          <h1 style="color: #4CAF50;">✅ Order Already Processed</h1>
+          <p>Hi ${order.customer_name}, your order #${order.ref_number || order.id} is currently <strong>${curStatus}</strong>.</p>
+        </div>
+      `);
+    }
+
+    // Update the order status only when Pending or empty
+    db.prepare("UPDATE orders SET delivery_status = 'Confirmed', status_date = datetime('now') WHERE id = ? AND (delivery_status IS NULL OR TRIM(delivery_status) = '' OR LOWER(TRIM(delivery_status)) = 'pending')").run(order.id);
 
     res.send(`
       <div style="font-family: sans-serif; text-align: center; padding: 50px;">
         <h1 style="color: #4CAF50;">✅ Order Confirmed!</h1>
-        <p>Thank you ${order.customer_name}! Your order #${order.ref_number || order.id} has been confirmed on WhatsApp.</p>
+        <p>Thank you ${order.customer_name}! Your order #${order.ref_number || order.id} has been confirmed.</p>
         <p>Our team will process it shortly.</p>
       </div>
     `);
@@ -193,97 +281,6 @@ router.post('/crash-report', (req, res) => {
     } catch (_) {}
   } catch (_) {}
   res.json({ success: true });
-});
-
-// --- 🔍 TEMP POLL DIAGNOSTIC (remove after debugging) ---
-router.get('/poll-diag', (req, res) => {
-  try {
-    const crypto = require('crypto');
-    const result = {};
-
-    // whatsapp_polls table
-    try {
-      result.polls = db.prepare('SELECT id, message_id, remote_jid, poll_name, poll_options, created_at FROM whatsapp_polls ORDER BY id DESC LIMIT 5').all();
-      result.poll_count = db.prepare('SELECT COUNT(*) as c FROM whatsapp_polls').get().c;
-    } catch (e) {
-      result.polls_error = e.message;
-    }
-
-    // recent orders
-    try {
-      result.recent_orders = db.prepare('SELECT id, shopify_order_id, phone, delivery_status, store_id FROM orders ORDER BY id DESC LIMIT 5').all();
-    } catch (e) {
-      result.orders_error = e.message;
-    }
-
-    // stores
-    try {
-      result.stores = db.prepare("SELECT id, shop_domain FROM stores").all();
-    } catch (e) {
-      result.stores_error = e.message;
-    }
-
-    // SHA-256 test
-    const opts = ['✅ Confirm Order', '❌ Cancel Order', '✏️ Edit Order'];
-    result.sha256_test = opts.map(o => ({ option: o, hash: crypto.createHash('sha256').update(o).digest('hex') }));
-
-    // All tables
-    try {
-      result.tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(t => t.name);
-    } catch (e) {
-      result.tables_error = e.message;
-    }
-
-    // system_logs
-    try {
-      result.system_logs = db.prepare("SELECT * FROM system_logs ORDER BY id DESC LIMIT 30").all();
-    } catch (e) {
-      result.system_logs_error = e.message;
-    }
-
-    // Bots status
-    try {
-      const botModule = require('../engines/whatsapp_bot');
-      result.bots = [];
-      if (botModule.sessions) {
-        for (const [tenantId, botInstance] of botModule.sessions.entries()) {
-          result.bots.push({
-            tenantId,
-            status: botInstance.status,
-            activeNumber: botInstance.activeNumber,
-            reconnectAttempts: botInstance.reconnectAttempts
-          });
-        }
-      }
-    } catch (e) {
-      result.bots_error = e.message;
-    }
-
-    // Session keys list
-    try {
-      result.session_keys = db.prepare("SELECT key FROM wa_session_store WHERE key LIKE 'key:session%'").all().map(r => r.key);
-    } catch (e) {
-      result.session_keys_error = e.message;
-    }
-
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-
-// --- 🔍 TEMP SESSION RESET ENDPOINT (remove after debugging) ---
-router.post('/reset-session', (req, res) => {
-  try {
-    const { phone } = req.body;
-    if (!phone) return res.status(400).json({ error: 'Missing phone' });
-    const pattern = `%${phone.replace(/\D/g, '')}%`;
-    const result = db.prepare("DELETE FROM wa_session_store WHERE key LIKE ?").run(pattern);
-    res.json({ success: true, deleted: result.changes });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
 });
 
 // GET /api/public/track - Track order by phone or order number / tracking number
@@ -401,22 +398,30 @@ router.post('/create-draft-order', async (req, res) => {
       return res.status(400).json({ error: 'Missing required checkout details' });
     }
 
-    // 2. Resolve the active store from request origin (multi-store safe)
-    //    Tries exact hostname match first, then LIKE match, then first store fallback.
+    // 2. Resolve the active non-frozen store from request origin (multi-store safe)
     const origin = req.get('origin') || '';
     let store = null;
 
     if (origin) {
       try {
         const hostname = new URL(origin).hostname;
-        store = db.prepare(
-          'SELECT id, shop_domain, access_token FROM stores WHERE shop_domain = ? OR shop_domain LIKE ? LIMIT 1'
-        ).get(hostname, `%${hostname}%`);
+        if (hostname.toLowerCase().includes('1i7tnb-bb.myshopify.com')) {
+          return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen' });
+        }
+        const matched = findStoreByDomain(hostname);
+        if (matched) {
+          if (isStoreFrozen(matched)) {
+            return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen' });
+          }
+          if (matched.access_token && matched.access_token !== 'PENDING') {
+            store = matched;
+          }
+        }
       } catch (_) {}
     }
 
     if (!store) {
-      store = db.prepare('SELECT id, shop_domain, access_token FROM stores LIMIT 1').get();
+      store = getFirstActiveNonFrozenStore();
     }
 
     if (!store) {
@@ -601,19 +606,28 @@ router.post('/create-cod-order', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Missing required fields: name, phone, city, address, items' });
     }
 
-    // Resolve store from origin
+    // Resolve active non-frozen store from origin
     const origin = req.get('origin') || '';
     let store = null;
     if (origin) {
       try {
         const hostname = new URL(origin).hostname;
-        store = db.prepare(
-          'SELECT id, shop_domain, access_token FROM stores WHERE shop_domain = ? OR shop_domain LIKE ? LIMIT 1'
-        ).get(hostname, `%${hostname}%`);
+        if (hostname.toLowerCase().includes('1i7tnb-bb.myshopify.com')) {
+          return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen' });
+        }
+        const matched = findStoreByDomain(hostname);
+        if (matched) {
+          if (isStoreFrozen(matched)) {
+            return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen' });
+          }
+          if (matched.access_token && matched.access_token !== 'PENDING') {
+            store = matched;
+          }
+        }
       } catch (_) {}
     }
     if (!store) {
-      store = db.prepare('SELECT id, shop_domain, access_token FROM stores LIMIT 1').get();
+      store = getFirstActiveNonFrozenStore();
     }
     if (!store) {
       return res.status(500).json({ success: false, error: 'No active store configuration found.' });
@@ -780,11 +794,15 @@ router.post('/extension-tag-order', async (req, res) => {
 
     let store = null;
     if (localOrder && localOrder.store_id) {
-      store = db.db.prepare('SELECT * FROM stores WHERE id = ?').get(localOrder.store_id);
+      const matchedStore = db.db.prepare('SELECT *, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE id = ?').get(localOrder.store_id);
+      if (matchedStore && isStoreFrozen(matchedStore)) {
+        return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — tagging is paused.' });
+      }
+      store = matchedStore;
     }
-    
+
     if (!store || !store.access_token || store.access_token === 'PENDING') {
-      store = db.db.prepare("SELECT * FROM stores WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING' LIMIT 1").get();
+      store = db.db.prepare(`SELECT *, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE ${ACTIVE_NON_FROZEN_STORE_SQL} ORDER BY id ASC LIMIT 1`).get();
     }
 
     let shopDomain = store ? (store.shop_domain || store.myshopify_domain) : null;
@@ -890,7 +908,7 @@ router.get('/extension-order-info', async (req, res) => {
     // Fallback: If not found in TRACE ERP database yet, live fetch from Shopify Admin API!
     if (!order) {
       try {
-        let store = db.db.prepare("SELECT * FROM stores WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING' LIMIT 1").get();
+        let store = db.db.prepare(`SELECT *, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE ${ACTIVE_NON_FROZEN_STORE_SQL} ORDER BY id ASC LIMIT 1`).get();
         if (store && store.access_token) {
           const shopDomain = store.shop_domain || store.myshopify_domain;
           const axios = require('axios');
@@ -967,6 +985,13 @@ router.get('/extension-order-info', async (req, res) => {
       return res.json({ success: false, error: 'Order not found in TRACE ERP or Shopify' });
     }
 
+    if (order.store_id) {
+      const orderStore = db.db.prepare('SELECT id, shop_domain, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE id = ?').get(order.store_id);
+      if (orderStore && isStoreFrozen(orderStore)) {
+        return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen' });
+      }
+    }
+
     let phone = order.phone || '';
     let liveCustName = null;
     let liveOrdersCount = 1;
@@ -975,9 +1000,9 @@ router.get('/extension-order-info', async (req, res) => {
     if (order.shopify_order_id) {
       try {
         let store = null;
-        if (order.store_id) store = db.db.prepare('SELECT * FROM stores WHERE id = ?').get(order.store_id);
+        if (order.store_id) store = db.db.prepare('SELECT *, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE id = ?').get(order.store_id);
         if (!store || !store.access_token || store.access_token === 'PENDING') {
-          store = db.db.prepare("SELECT * FROM stores WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING' LIMIT 1").get();
+          store = db.db.prepare(`SELECT *, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE ${ACTIVE_NON_FROZEN_STORE_SQL} ORDER BY id ASC LIMIT 1`).get();
         }
         if (store && store.access_token) {
           const shopDomain = store.shop_domain || store.myshopify_domain;
@@ -1078,10 +1103,14 @@ router.post('/extension-add-note', async (req, res) => {
 
     let store = null;
     if (localOrder && localOrder.store_id) {
-      store = db.db.prepare('SELECT * FROM stores WHERE id = ?').get(localOrder.store_id);
+      const matchedStore = db.db.prepare('SELECT *, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE id = ?').get(localOrder.store_id);
+      if (matchedStore && isStoreFrozen(matchedStore)) {
+        return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen' });
+      }
+      store = matchedStore;
     }
     if (!store || !store.access_token || store.access_token === 'PENDING') {
-      store = db.db.prepare("SELECT * FROM stores WHERE access_token IS NOT NULL AND access_token != '' AND access_token != 'PENDING' LIMIT 1").get();
+      store = db.db.prepare(`SELECT *, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE ${ACTIVE_NON_FROZEN_STORE_SQL} ORDER BY id ASC LIMIT 1`).get();
     }
 
     const shopDomain = store ? (store.shop_domain || store.myshopify_domain) : null;
@@ -1167,16 +1196,23 @@ router.post('/extension-cancel-booking', async (req, res) => {
     let localOrder = null;
 
     if (cleanShopifyId) {
-      localOrder = db.db.prepare('SELECT id FROM orders WHERE shopify_order_id = ? LIMIT 1').get(cleanShopifyId);
+      localOrder = db.db.prepare('SELECT id, store_id FROM orders WHERE shopify_order_id = ? LIMIT 1').get(cleanShopifyId);
     }
     if (!localOrder && cleanRef) {
       const withHash = cleanRef.startsWith('#') ? cleanRef : `#${cleanRef}`;
       const noHash = cleanRef.replace(/^#/, '');
-      localOrder = db.db.prepare('SELECT id FROM orders WHERE ref_number = ? OR ref_number = ? LIMIT 1').get(withHash, noHash);
+      localOrder = db.db.prepare('SELECT id, store_id FROM orders WHERE ref_number = ? OR ref_number = ? LIMIT 1').get(withHash, noHash);
     }
 
     if (!localOrder) {
       return res.status(404).json({ success: false, error: 'Order not found in TRACE ERP database' });
+    }
+
+    if (localOrder.store_id) {
+      const orderStore = db.db.prepare('SELECT id, shop_domain, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE id = ?').get(localOrder.store_id);
+      if (orderStore && isStoreFrozen(orderStore)) {
+        return res.status(423).json({ success: false, frozen: true, error: 'Store is frozen — booking cancellation is paused.' });
+      }
     }
 
     const { cancelOrderBookingCore } = require('../controllers/ordersController');

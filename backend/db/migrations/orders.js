@@ -463,14 +463,14 @@ module.exports = [
     }
   },
 
-  // 19. Auto-heal delivery_status for orders with Return courier statuses
+  // 19. Auto-heal delivery_status for legacy orders with Return courier statuses (aligned to 7-core 'In Transit')
   (db) => {
     try {
-      console.log('🩹 Running database migration to update delivery_status for orders with Return courier statuses...');
       const result = db.prepare(`
         UPDATE orders 
-        SET delivery_status = 'Return Initiated'
-        WHERE LOWER(delivery_status) IN ('in transit', 'in-transit', 'booked', 'attempted')
+        SET delivery_status = 'In Transit'
+        WHERE LOWER(COALESCE(delivery_status, '')) IN ('in-transit', 'booked', 'attempted')
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('returned', 'return received', 'cancelled', 'delivered', 'in transit')
         AND (
           LOWER(courier_status) LIKE 'return to %' OR
           LOWER(courier_status) LIKE '%return to %' OR
@@ -481,7 +481,7 @@ module.exports = [
         )
       `).run();
       if (result.changes > 0) {
-        console.log(`✅ [Migration] Auto-healed ${result.changes} orders from 'In Transit' to 'Return Initiated'.`);
+        console.log(`✅ [Migration #19] Auto-healed ${result.changes} orders to 'In Transit'.`);
       }
     } catch (e) {
       console.error('Failed to auto-heal return status orders in migration:', e.message);
@@ -502,79 +502,29 @@ module.exports = [
     }
   },
 
-  // 21. Synchronous Live auto-heal for Instaworld orders with missing courier_status or stuck on Booked
+  // 21. Local-only auto-heal for 'Out for Delivery' orders (7-core 'In Transit'; no boot-time external HTTP fetches)
   (db) => {
     try {
-      console.log('🩹 [Migration #21] Running live auto-heal for Instaworld orders...');
-      // Direct instant fix for Out for Delivery orders
       const outForDeliveryFix = db.prepare(`
         UPDATE orders
-        SET delivery_status = 'Out for Delivery'
+        SET delivery_status = 'In Transit'
         WHERE LOWER(courier_status) LIKE '%out for delivery%'
-          AND LOWER(delivery_status) != 'out for delivery'
-          AND LOWER(delivery_status) NOT IN ('delivered', 'returned', 'cancelled', 'return received')
+          AND LOWER(COALESCE(delivery_status, '')) NOT IN ('returned', 'return received', 'cancelled', 'delivered', 'in transit')
       `).run();
       if (outForDeliveryFix.changes > 0) {
-        console.log(`✅ [Migration #21] Auto-updated ${outForDeliveryFix.changes} orders with 'Out for delivery' courier status to 'Out for Delivery' ERP status.`);
-      }
-      const orders = db.prepare(`
-        SELECT id, tracking_number, courier_status, delivery_status 
-        FROM orders 
-        WHERE tracking_number IS NOT NULL AND tracking_number != ''
-        AND (
-          LOWER(delivery_status) IN ('booked', 'pending', 'in transit', 'in-transit')
-          OR courier_status IS NULL OR courier_status = '' OR courier_status = '—'
-        )
-        AND (
-          tracking_number LIKE '173%' OR tracking_number LIKE '170%' OR tracking_number LIKE '171%' OR tracking_number LIKE '172%'
-          OR LOWER(courier) LIKE '%insta%' OR LOWER(courier) LIKE '%tcs%'
-        )
-      `).all();
-
-      if (orders.length > 0) {
-        console.log(`✅ [Migration #21] Found ${orders.length} candidate orders for Instaworld auto-heal.`);
-        const { loadStatusMaps, applyMap } = require('../../engines/tracking/statusMapper');
-        const statusMap = loadStatusMaps();
-        const apiKey = 'juehwqkpycnowff4spoh';
-        const trackUrl = 'https://one-be.instaworld.pk/logistics/v1/trackShipment';
-
-        for (const o of orders) {
-          try {
-            fetch(trackUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ tracking_number: o.tracking_number, api_key: apiKey })
-            }).then(async res => {
-              if (res.ok) {
-                const data = await res.json();
-                const history = data?.tracking_history || data?.data || (Array.isArray(data) ? data : []);
-                if (history.length > 0) {
-                  const last = history[history.length - 1];
-                  const rawStatus = last.status || last.statusDescription || last.status_description;
-                  if (rawStatus) {
-                    const erpStatus = applyMap(statusMap, 'TCS', String(rawStatus).toLowerCase()) || 'In Transit';
-                    db.prepare('UPDATE orders SET courier_status = ?, delivery_status = ? WHERE id = ?')
-                      .run(rawStatus, erpStatus, o.id);
-                    console.log(`✅ [Migration #21] Updated Order #${o.id} (${o.tracking_number}): Raw='${rawStatus}', ERP='${erpStatus}'`);
-                  }
-                }
-              }
-            }).catch(() => {});
-          } catch (_) {}
-        }
+        console.log(`✅ [Migration #21] Auto-updated ${outForDeliveryFix.changes} 'Out for delivery' orders to 'In Transit'.`);
       }
     } catch (e) {
       console.error('Failed to run Migration #21:', e.message);
     }
   },
 
-  // 22. Auto-heal 3-Phase Return Status: Migrate transit returns to 'Return In Transit'
+  // 22. Auto-heal transit return orders to 7-core 'In Transit' (never overwrite final statuses or ping-pong)
   (db) => {
     try {
-      console.log('佳 Running database migration for 3-Phase Return Architecture (Return In Transit)...');
       const result = db.prepare(`
         UPDATE orders 
-        SET delivery_status = 'Return In Transit'
+        SET delivery_status = 'In Transit'
         WHERE (
           LOWER(courier_status) LIKE '%return to %' OR
           LOWER(courier_status) LIKE '%arrived at transit hub%' OR
@@ -583,15 +533,14 @@ module.exports = [
           LOWER(courier_status) LIKE '%out for return%' OR
           LOWER(courier_status) LIKE '%enroute%' OR
           LOWER(courier_status) LIKE '%en route%'
-          -- NOTE: '%merchant warehouse%' REMOVED — "Returned at Merchant Warehouse" = return COMPLETE → maps to 'Returned' not 'Return In Transit'
         )
-        AND LOWER(delivery_status) NOT IN ('returned', 'return received', 'cancelled')
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('returned', 'return received', 'cancelled', 'delivered', 'in transit')
       `).run();
       if (result.changes > 0) {
-        console.log(`✅ [Migration #22] Auto-healed ${result.changes} return orders to 'Return In Transit'.`);
+        console.log(`✅ [Migration #22] Auto-healed ${result.changes} transit/return orders to 'In Transit'.`);
       }
     } catch (e) {
-      console.error('Failed to auto-heal Return In Transit orders:', e.message);
+      console.error('Failed to auto-heal transit orders in Migration #22:', e.message);
     }
   },
 
@@ -616,11 +565,12 @@ module.exports = [
         AND notes LIKE '%Tracking 2%'
       `).run();
 
-      // Step B: Auto-heal delivery_status for orders with attempt made / shipper advice
+      // Step B: Auto-heal delivery_status for pending orders with attempt made / shipper advice (7-core 'In Transit')
       const resultAttempt = db.prepare(`
         UPDATE orders 
-        SET delivery_status = 'Shipper Advice'
-        WHERE (LOWER(delivery_status) = 'pending' OR delivery_status IS NULL)
+        SET delivery_status = 'In Transit'
+        WHERE (LOWER(COALESCE(delivery_status, '')) = 'pending' OR delivery_status IS NULL OR TRIM(delivery_status) = '')
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('returned', 'return received', 'cancelled', 'delivered', 'in transit')
         AND (
           LOWER(courier_status) LIKE '%attempt%' OR
           LOWER(notes) LIKE '%shipper advice%' OR
@@ -632,24 +582,25 @@ module.exports = [
       const resultBooked = db.prepare(`
         UPDATE orders 
         SET delivery_status = 'Booked'
-        WHERE (LOWER(delivery_status) = 'pending' OR delivery_status IS NULL)
+        WHERE (LOWER(COALESCE(delivery_status, '')) = 'pending' OR delivery_status IS NULL OR TRIM(delivery_status) = '')
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('returned', 'return received', 'cancelled', 'delivered', 'in transit')
         AND tracking_number IS NOT NULL AND tracking_number != '' AND tracking_number != '—'
       `).run();
 
       if (resultAttempt.changes > 0 || resultBooked.changes > 0) {
-        console.log(`✅ [Migration #24] Auto-healed ${resultAttempt.changes} orders to 'Shipper Advice' and ${resultBooked.changes} orders to 'Booked'.`);
+        console.log(`✅ [Migration #24] Auto-healed ${resultAttempt.changes} orders to 'In Transit' and ${resultBooked.changes} orders to 'Booked'.`);
       }
     } catch (e) {
       console.error('Failed to run Migration #24:', e.message);
     }
   },
 
-  // 25. Auto-heal Delivery Under Review and Attempt Made orders in DB
+  // 25. Auto-heal Delivery Under Review and Attempt Made orders in DB (7-core 'In Transit')
   (db) => {
     try {
       const result = db.prepare(`
         UPDATE orders
-        SET delivery_status = 'Shipper Advice',
+        SET delivery_status = 'In Transit',
             courier_status = COALESCE(NULLIF(courier_status, ''), 'Delivery Under Review')
         WHERE (
           LOWER(notes) LIKE '%shipper advice%' OR
@@ -658,22 +609,22 @@ module.exports = [
           LOWER(courier_status) LIKE '%shipper advice%' OR
           LOWER(courier_status) LIKE '%attempt made%'
         )
-        AND LOWER(delivery_status) NOT IN ('delivered', 'return received', 'cancelled', 'returned')
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('returned', 'return received', 'cancelled', 'delivered', 'in transit')
       `).run();
       if (result.changes > 0) {
-        console.log(`✅ [Migration #25] Auto-healed ${result.changes} Shipper Advice / Delivery Under Review orders.`);
+        console.log(`✅ [Migration #25] Auto-healed ${result.changes} Shipper Advice / Delivery Under Review orders to 'In Transit'.`);
       }
     } catch (e) {
       console.error('Failed to run Migration #25:', e.message);
     }
   },
 
-  // 26. Auto-heal booked/shipped orders that were mistakenly locked as Cancelled (e.g. TR33368)
+  // 26. Auto-heal non-final active orders with tracking/advice notes to 7-core 'In Transit' (never overwrite final statuses)
   (db) => {
     try {
       const result = db.prepare(`
         UPDATE orders
-        SET delivery_status = 'Shipper Advice',
+        SET delivery_status = 'In Transit',
             courier_status = COALESCE(NULLIF(courier_status, ''), 'Delivery Under Review')
         WHERE tracking_number IS NOT NULL AND tracking_number != '' AND tracking_number != '—'
         AND (
@@ -686,10 +637,10 @@ module.exports = [
           ref_number = 'TR33368' OR
           tracking_number = '27120050025608'
         )
-        AND LOWER(delivery_status) = 'cancelled'
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('returned', 'return received', 'cancelled', 'delivered', 'in transit')
       `).run();
       if (result.changes > 0) {
-        console.log(`✅ [Migration #26] Auto-healed ${result.changes} cancelled orders with active tracking numbers to 'Shipper Advice'.`);
+        console.log(`✅ [Migration #26] Auto-healed ${result.changes} active tracked orders to 'In Transit'.`);
       }
     } catch (e) {
       console.error('Failed to run Migration #26:', e.message);
@@ -721,7 +672,7 @@ module.exports = [
         UPDATE orders
         SET delivery_status = 'Returned'
         WHERE LOWER(courier_status) LIKE '%merchant warehouse%'
-        AND LOWER(delivery_status) NOT IN ('returned', 'return received', 'cancelled')
+        AND LOWER(COALESCE(delivery_status, '')) NOT IN ('returned', 'return received', 'cancelled', 'delivered', 'in transit')
       `).run();
       if (result.changes > 0) {
         console.log(`✅ [Migration #28] Auto-healed ${result.changes} orders stuck at wrong return status — courier_status had 'merchant warehouse' → set to 'Returned'.`);
@@ -1857,6 +1808,47 @@ module.exports = [
       }
     } catch (e) {
       console.error('Migration #66 failed:', e.message);
+    }
+  },
+
+  // 67. 7-Core ERP Status Normalization & Auto-Heal (stop Migration #8 ping-pong, heal legacy non-7-core statuses)
+  (db) => {
+    try {
+      let mapChanges = 0;
+      const smExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='status_mappings'").get();
+      if (smExists) {
+        const smCols = db.prepare('PRAGMA table_info(status_mappings)').all().map(c => c.name);
+        const setFinalSql = smCols.includes('is_final') ? ', is_final = 0' : '';
+        const smRes = db.prepare(`
+          UPDATE status_mappings
+          SET erp_status = 'In Transit'${setFinalSql}
+          WHERE LOWER(TRIM(erp_status)) IN (
+            'return in transit', 'return initiated', 'shipper advice',
+            'attempted', 'refused', 'out for delivery'
+          )
+        `).run();
+        mapChanges = smRes.changes || 0;
+      }
+
+      const transitHeal = db.prepare(`
+        UPDATE orders
+        SET delivery_status = 'In Transit'
+        WHERE LOWER(TRIM(COALESCE(delivery_status, ''))) IN ('return in transit', 'return initiated')
+          AND LOWER(TRIM(COALESCE(delivery_status, ''))) NOT IN ('returned', 'return received', 'cancelled', 'delivered')
+      `).run();
+
+      const confirmHeal = db.prepare(`
+        UPDATE orders
+        SET delivery_status = 'Confirmed'
+        WHERE LOWER(TRIM(COALESCE(delivery_status, ''))) = 'confirmed on whatsapp'
+          AND LOWER(TRIM(COALESCE(delivery_status, ''))) NOT IN ('returned', 'return received', 'cancelled', 'delivered')
+      `).run();
+
+      if (mapChanges > 0 || transitHeal.changes > 0 || confirmHeal.changes > 0) {
+        console.log(`✅ [Migration #67] Normalized ${mapChanges} status_mappings + auto-healed ${transitHeal.changes} transit & ${confirmHeal.changes} confirmed orders.`);
+      }
+    } catch (e) {
+      console.error('Migration #67 failed:', e.message);
     }
   }
 ];
