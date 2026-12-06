@@ -11,7 +11,7 @@ To ensure high-performance, cost-effective, and token-efficient pair programming
    - Theme ki online customizer settings aur configurations kisi bhi connected store (`tracepk.com`, `1vhrbj-01.myshopify.com`, `72d3a1-e7.myshopify.com`, ya future connected store) par kabhi bhi reset, overwrite, ya cross-contaminate nahi honi chahiye.
    - **Frozen Store Exclusion**: Purana ACE Store (`1i7tnb-bb.myshopify.com`) permanently **FROZEN** hai — is par KABHI bhi theme update, metafield sync, ya push execute nahi karni aur na hi confirmation list mein include karna hai.
    - Before deploying updates to ANY store, the agent MUST run store-aware settings pull (`scratch/pull_theme_settings.js` with target store ID/domain) to fetch and preserve that specific store's latest online `settings_data.json` and section configs.
-   - After theme updates, the agent MUST run `node package_clean_theme.js` to refresh the master ZIP file at `/Users/umairrasheed/Desktop/antigravity/trace-dynamic-theme.zip`.
+   - After theme updates, the agent MUST refresh the sanitized master ZIP (`/Users/umairrasheed/Desktop/antigravity/trace-dynamic-theme.zip`) AND sync it to the **Online ERP Theme Server** (`backend/public/downloads/trace-dynamic-theme.zip` + `theme-meta.json` via `npm run build` + `git push origin main`).
 7. **Language Preference & Formatting**: Always reply to the user in Roman Urdu (Urdu written in Latin/English script). Explanations ko hamesha bullet points me format karna hai aur comparisons ke liye Roman Urdu markdown tables ka use karna hai.
 8. **Brainstorming Mode**: Is session/chat me direct code edit nahi karna jab tak user na kahe. User ki queries aur screenshots ke base par pure focus ke sath brainstorming aur guidance provide karni hai.
 9. **Railway Cost & Resource Optimization**: Railway deployment billing ko control me rakhne ke liye agent hamesha code optimize karega:
@@ -178,7 +178,7 @@ To ensure high-performance, cost-effective, and token-efficient pair programming
       > 1. *Trace Store (`tracepk.com`)*  
       > 2. *ACE 2 / ACE STORE (`1vhrbj-01.myshopify.com`)*  
       > 3. *Rabbi Trends (`72d3a1-e7.myshopify.com`)*  
-      > 4. *Physical ZIP File (`/Users/umairrasheed/Desktop/antigravity/trace-dynamic-theme.zip`)"*
+      > 4. *Online ERP Theme Server ZIP (`/downloads/trace-dynamic-theme.zip` on Railway)*"
     - The agent MUST wait for the user's explicit approval ("all", "store 1 only", etc.) BEFORE executing any API call, script, file modification, or deletion.
 
 31. **Production Deployment Static Asset Commitment Guard (STRICT MANDATORY)**:
@@ -195,7 +195,7 @@ To ensure high-performance, cost-effective, and token-efficient pair programming
       1. **Auto-Read from Production API**: Fetch active stores dynamically from `https://trace-erp-production.up.railway.app/api/public/get-all-stores?key=trace-erp-deploy-2024` (which automatically excludes frozen store `1i7tnb-bb.myshopify.com`).
       2. **Confirmation First**: Before pushing, ALWAYS ask user in Roman Urdu to confirm which active stores to target (e.g., "Kya yeh update tamam active stores par push karni hai? 1. Trace Store (`tracepk.com`), 2. ACE 2 / ACE STORE (`1vhrbj-01.myshopify.com`), 3. Rabbi Trends (`72d3a1-e7.myshopify.com`), 4. Physical ZIP"). NEVER include frozen `1i7tnb-bb.myshopify.com`.
       3. **Use Central Push Script**: Always use `scratch/push_theme_to_all_stores.js` for theme file deployments. Supports any file list via CLI args: `node scratch/push_theme_to_all_stores.js snippets/trace-cro-funnel.liquid assets/cart-drawer.js`. No-args = default files.
-      4. **ZIP Update**: After every push, update master ZIP at `/Users/umairrasheed/Desktop/antigravity/trace-dynamic-theme.zip` using `zip -r` command (NOT `package_clean_theme.js` which hangs on git operations).
+      4. **Online ERP Theme Server ZIP Update**: After every push, update the sanitized master ZIP (`/Users/umairrasheed/Desktop/antigravity/trace-dynamic-theme.zip`) using `zip -r` + `themeJsonSanitizer`, then sync to the **Online ERP Theme Server** (`backend/public/downloads/trace-dynamic-theme.zip` + `theme-meta.json`) and push to Railway (`origin main`).
       5. **No Hardcoded Tokens**: NEVER hardcode `shpat_` tokens in new scripts. Always read from DB or production API.
       6. **New Store Auto-Discovery**: If a new store is connected to TRACE ERP (added to `stores` table), it will automatically be included in all future pushes without any script changes (unless listed in `FROZEN_THEME_STORE_DOMAINS`).
 
