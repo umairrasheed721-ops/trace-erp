@@ -1,7 +1,13 @@
 /**
  * routes/wholesale.js
  *
- * REST API for Trace Wholesale Module (Parties, Bills, Day Book, Register Sheets, Day Close & WhatsApp Report).
+ * REST API for Trace Wholesale Module:
+ * - Parties & Khata Ledgers + Weekly Vasooli Reminders
+ * - Sales & Vendor Bills + Sequence Gap/Duplicate Detector + Void Bills
+ * - Day Book (Cash, Online & Kassar/Discount) + Register Sheets
+ * - Post-Dated Cheque (PDC) Reminder & Auto-Clearing
+ * - Monthly / Date-Range Analytics & Receivable Aging
+ * - Tamper-Proof Admin Audit Logs & Day Close WhatsApp Reports
  */
 
 const express = require('express');
@@ -42,10 +48,43 @@ router.post('/upload-photo', (req, res) => {
   }
 });
 
-// ── Daily Cross-Check Summary & Bulk Verify ──────────────────────────────────
+// ── Daily Cross-Check Summary, Analytics & Audit Logs ────────────────────────
 router.get('/summary', (req, res) => {
   try {
     const data = svc.getDailySummary(req.query.date);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/analytics', (req, res) => {
+  try {
+    const data = svc.getAnalytics({
+      from: req.query.from || '',
+      to: req.query.to || ''
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/vasooli', (req, res) => {
+  try {
+    const data = svc.getVasooliSchedule();
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/audit-logs', (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'manager') {
+      return res.status(403).json({ success: false, message: 'Audit Log sirf Super Admin dekh sakta hai' });
+    }
+    const data = svc.listAuditLogs(req.query.limit);
     res.json({ success: true, data });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -89,8 +128,17 @@ router.post('/parties', (req, res) => {
 
 router.put('/parties/:id', (req, res) => {
   try {
-    const data = svc.updateParty(req.params.id, req.body || {});
+    const data = svc.updateParty(req.params.id, req.body || {}, resolveActor(req));
     res.json({ success: true, data, message: 'Party update ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/parties/:id/mark-reminded', (req, res) => {
+  try {
+    const data = svc.markPartyReminded(req.params.id, resolveActor(req));
+    res.json({ success: true, data, message: 'Payment reminder logged' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }
@@ -101,7 +149,7 @@ router.delete('/parties/:id', (req, res) => {
     if (req.user.role !== 'admin') {
       return res.status(403).json({ success: false, message: 'Sirf Admin party delete/archive kar sakta hai' });
     }
-    const data = svc.deleteParty(req.params.id);
+    const data = svc.deleteParty(req.params.id, resolveActor(req));
     res.json({
       success: true,
       data,
@@ -153,8 +201,17 @@ router.post('/bills', (req, res) => {
 
 router.put('/bills/:id', (req, res) => {
   try {
-    const data = svc.updateBill(req.params.id, req.body || {});
+    const data = svc.updateBill(req.params.id, req.body || {}, resolveActor(req));
     res.json({ success: true, data, message: 'Bill update ho gaya' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/bills/:id/void', (req, res) => {
+  try {
+    const data = svc.toggleBillVoid(req.params.id, resolveActor(req));
+    res.json({ success: true, data, message: data.is_void ? 'Bill VOID / Cancelled mark ho gaya' : 'Bill active ho gaya' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }
@@ -174,14 +231,14 @@ router.put('/bills/:id/verify', (req, res) => {
 
 router.delete('/bills/:id', (req, res) => {
   try {
-    const data = svc.deleteBill(req.params.id);
+    const data = svc.deleteBill(req.params.id, resolveActor(req));
     res.json({ success: true, data, message: 'Bill delete ho gaya' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }
 });
 
-// ── Day Book (Cash & Online In/Out) & Register Sheets ────────────────────────
+// ── Day Book (Cash, Online & Kassar/Discount) & Register Sheets ──────────────
 router.get('/daybook', (req, res) => {
   try {
     const data = svc.getDayBook(req.query.date);
@@ -202,7 +259,7 @@ router.post('/daybook', (req, res) => {
 
 router.put('/daybook/:id', (req, res) => {
   try {
-    const data = svc.updateDayBookEntry(req.params.id, req.body || {});
+    const data = svc.updateDayBookEntry(req.params.id, req.body || {}, resolveActor(req));
     res.json({ success: true, data, message: 'Day Book entry update ho gayi' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -223,7 +280,7 @@ router.put('/daybook/:id/verify', (req, res) => {
 
 router.delete('/daybook/:id', (req, res) => {
   try {
-    const data = svc.deleteDayBookEntry(req.params.id);
+    const data = svc.deleteDayBookEntry(req.params.id, resolveActor(req));
     res.json({ success: true, data, message: 'Day Book entry delete ho gayi' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -241,8 +298,45 @@ router.post('/daybook/sheets', (req, res) => {
 
 router.delete('/daybook/sheets/:id', (req, res) => {
   try {
-    const data = svc.deleteDayBookSheet(req.params.id);
+    const data = svc.deleteDayBookSheet(req.params.id, resolveActor(req));
     res.json({ success: true, data, message: 'Register page photo remove ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ── Post-Dated Cheque (PDC) Reminder & Auto-Clearing ─────────────────────────
+router.get('/cheques', (req, res) => {
+  try {
+    const data = svc.listCheques({ status: req.query.status || 'all' });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/cheques', (req, res) => {
+  try {
+    const data = svc.createCheque(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'PDC Cheque add ho gaya' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/cheques/:id/status', (req, res) => {
+  try {
+    const data = svc.updateChequeStatus(req.params.id, req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: `Cheque status "${data.status.toUpperCase()}" update ho gaya` });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/cheques/:id', (req, res) => {
+  try {
+    const data = svc.deleteCheque(req.params.id, resolveActor(req));
+    res.json({ success: true, data, message: 'PDC Cheque delete ho gaya' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

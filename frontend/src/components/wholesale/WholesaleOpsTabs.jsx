@@ -1,0 +1,731 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react'
+import {
+  todayPktDate,
+  shiftPktDate,
+  fmtRs,
+  wsFetch,
+  openWhatsAppDirect,
+  buildPartyReminderText,
+  uploadCompressedPhoto,
+  printHtmlDocument
+} from './wholesaleHelpers'
+
+// ── 1. Weekly Vasooli & Payment Reminder System ──────────────────────────────
+export function WholesaleVasooliTab({ token, addToast, onRefreshAll }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [filter, setFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
+  const [search, setSearch] = useState('')
+
+  const loadVasooli = async () => {
+    setLoading(true)
+    try {
+      const res = await wsFetch('/vasooli', { token })
+      setData(res.data)
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadVasooli()
+  }, [])
+
+  const parties = data?.parties || []
+  const filtered = useMemo(() => {
+    return parties.filter((p) => {
+      if (filter === 'due_today' && !p.is_due_today) return false
+      if (filter === 'stuck_15' && (Number(p.days_since_payment) || 0) < 15) return false
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        return (
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.city || '').toLowerCase().includes(q) ||
+          (p.phone || '').toLowerCase().includes(q)
+        )
+      }
+      return true
+    })
+  }, [parties, filter, search])
+
+  const handleSendCustomerReminder = async (party) => {
+    const msg = buildPartyReminderText(party)
+    await openWhatsAppDirect(party.phone, msg, addToast)
+    try {
+      await wsFetch(`/parties/${party.id}/mark-reminded`, { method: 'POST', token })
+      await loadVasooli()
+      if (onRefreshAll) onRefreshAll()
+    } catch (_) {}
+  }
+
+  const handleCopyTeamVasooliList = () => {
+    const targetList = filtered.length > 0 ? filtered : parties
+    if (targetList.length === 0) return addToast('Koi due receivable party nahi hai', 'info')
+
+    const total = targetList.reduce((acc, p) => acc + (Number(p.net_balance) || 0), 0)
+    const lines = [
+      `📅 *TRACE WHOLESALE — WEEKLY VASOOLI LIST*`,
+      `🗓️ ${data?.today_weekday || ''} (${data?.today_date || todayPktDate()}) | Total Due: *${fmtRs(total)}*`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      ...targetList.map((p, i) => {
+        const dayTag = p.vasooli_day ? `[${p.vasooli_day}]` : `[${p.days_since_payment}d]`
+        const phoneTag = p.phone ? ` | 📞 ${p.phone}` : ''
+        return `${i + 1}. ${p.name}${p.city ? ` (${p.city})` : ''} — *${fmtRs(p.net_balance)}* ${dayTag}${phoneTag}`
+      }),
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `_Vasooli ke baad Day Book mein IN entry zaroor dalein._`
+    ]
+    navigator.clipboard.writeText(lines.join('\n'))
+    addToast('📋 Team Weekly Vasooli List WhatsApp ke liye copy ho gayi!', 'success')
+  }
+
+  return (
+    <div>
+      {/* Header Banner */}
+      <div
+        style={{
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border-bright)',
+          borderRadius: 'var(--radius)',
+          padding: 16,
+          marginBottom: 16,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12
+        }}
+      >
+        <div>
+          <h3 style={{ margin: 0, fontSize: '1rem' }}>
+            📅 Weekly Payment Reminder & Vasooli Schedule ({data?.today_weekday || '...'})
+          </h3>
+          <p style={{ margin: 0, marginTop: 3, fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+            Customer ko 1-Click WhatsApp Reminder bhejein ya Shop Team ke liye Consolidated Vasooli List copy karein.
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadVasooli} disabled={loading}>
+            🔄 Refresh
+          </button>
+          <button type="button" className="btn btn-primary" onClick={handleCopyTeamVasooliList}>
+            📋 Copy Team Vasooli List ({filtered.length})
+          </button>
+        </div>
+      </div>
+
+      {/* Filter & Search */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {[
+            { id: 'due_today', label: `🔔 Due Today / Weekly (${parties.filter((p) => p.is_due_today).length})` },
+            { id: 'stuck_15', label: `🚨 Stuck 15+ Days (${data?.stuck_15d_count || 0})` },
+            { id: 'all', label: `📗 All Receivables (${parties.length})` }
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`btn btn-sm ${filter === f.id ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <input
+          className="form-input"
+          placeholder="🔍 Search Party, City, Phone..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          style={{ maxWidth: 260 }}
+        />
+      </div>
+
+      {/* Parties List */}
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                <th style={{ padding: '10px 14px' }}>Party Name</th>
+                <th style={{ padding: '10px 14px' }}>Vasooli Day</th>
+                <th style={{ padding: '10px 14px' }}>Last Payment / Aging</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Balance (Lene Hain)</th>
+                <th style={{ padding: '10px 14px', textAlign: 'center' }}>Status</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>WhatsApp Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={6} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Vasooli schedule...</td></tr>
+              ) : filtered.length === 0 ? (
+                <tr><td colSpan={6} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Is filter mein koi due vasooli nahi hai.</td></tr>
+              ) : (
+                filtered.map((p) => {
+                  const agingColor = p.days_since_payment > 30 ? 'var(--red)' : p.days_since_payment >= 15 ? '#f59e0b' : 'var(--green)'
+                  return (
+                    <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
+                      <td style={{ padding: '10px 14px', fontWeight: 700 }}>
+                        {p.name} {p.city ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({p.city})</span> : null}
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+                          {p.phone ? `📞 ${p.phone}` : '⚠️ Phone number missing'}
+                        </div>
+                      </td>
+                      <td style={{ padding: '10px 14px' }}>
+                        <span style={{ fontSize: '0.73rem', fontWeight: 700, padding: '2px 8px', borderRadius: 8, background: 'var(--bg-elevated)' }}>
+                          {p.vasooli_day || 'Flexible (7d+)'}
+                        </span>
+                      </td>
+                      <td style={{ padding: '10px 14px' }}>
+                        <span style={{ color: agingColor, fontWeight: 700 }}>
+                          {p.days_since_payment} days ago
+                        </span>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                          {p.last_payment_date ? `Last paid: ${p.last_payment_date}` : 'No payment yet'}
+                        </div>
+                      </td>
+                      <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 800, color: 'var(--green)', fontSize: '0.9rem' }}>
+                        {fmtRs(p.net_balance)}
+                      </td>
+                      <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                        {p.reminded_today ? (
+                          <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: '0.7rem', fontWeight: 700, background: 'rgba(34,197,94,0.14)', color: 'var(--green)' }}>
+                            ✅ Reminded Today
+                          </span>
+                        ) : p.is_due_today ? (
+                          <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: '0.7rem', fontWeight: 700, background: 'rgba(245,158,11,0.16)', color: '#f59e0b' }}>
+                            🔔 Due Today
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>Scheduled</span>
+                        )}
+                      </td>
+                      <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => handleSendCustomerReminder(p)}
+                          style={{ background: '#16a34a', borderColor: '#16a34a' }}
+                        >
+                          📲 Send WA Reminder
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── 2. Post-Dated Cheque (PDC) Reminder & Auto-Clear Tab ─────────────────────
+export function WholesaleChequesTab({ token, addToast, parties = [], onRefreshAll, onPreviewPhoto }) {
+  const fileRef = useRef(null)
+  const [cheques, setCheques] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [statusFilter, setStatusFilter] = useState('pending')
+  const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState(false)
+
+  const [form, setForm] = useState(() => ({
+    party_id: '',
+    direction: 'in',
+    bank_name: '',
+    cheque_number: '',
+    amount: '',
+    issue_date: todayPktDate(),
+    due_date: shiftPktDate(todayPktDate(), 7),
+    photo_url: '',
+    notes: ''
+  }))
+
+  const loadCheques = async () => {
+    setLoading(true)
+    try {
+      const res = await wsFetch('/cheques', { token })
+      setCheques(res.data || [])
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadCheques()
+  }, [])
+
+  const filtered = useMemo(() => {
+    if (statusFilter === 'all') return cheques
+    return cheques.filter((c) => c.status === statusFilter)
+  }, [cheques, statusFilter])
+
+  const pendingTotal = useMemo(
+    () => cheques.filter((c) => c.status === 'pending').reduce((s, c) => s + (Number(c.amount) || 0), 0),
+    [cheques]
+  )
+
+  const handlePhoto = async (file) => {
+    setUploading(true)
+    try {
+      const url = await uploadCompressedPhoto(file, 'pdc_cheque', token)
+      setForm((f) => ({ ...f, photo_url: url }))
+      addToast('📷 Cheque photo attach ho gayi', 'success')
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const handleCreate = async (e) => {
+    e.preventDefault()
+    if (!form.party_id || !form.cheque_number.trim() || !form.amount) {
+      return addToast('Party, Cheque #, aur Amount zaroori hai', 'error')
+    }
+    setSaving(true)
+    try {
+      await wsFetch('/cheques', {
+        method: 'POST',
+        token,
+        body: { ...form, party_id: Number(form.party_id), amount: Number(form.amount) }
+      })
+      addToast('✅ PDC Cheque record ho gaya', 'success')
+      setForm((f) => ({ ...f, cheque_number: '', amount: '', photo_url: '', notes: '' }))
+      await loadCheques()
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleStatusChange = async (cheque, nextStatus) => {
+    const confirmMsg = nextStatus === 'cleared'
+      ? `Kya Cheque #${cheque.cheque_number} (${fmtRs(cheque.amount)}) bank mein CLEAR ho gaya? (Is se aaj ke Day Book mein Online entry khud add ho jayegi)`
+      : `Kya Cheque #${cheque.cheque_number} ko "${nextStatus.toUpperCase()}" mark karna hai?`
+    if (!window.confirm(confirmMsg)) return
+    try {
+      await wsFetch(`/cheques/${cheque.id}/status`, {
+        method: 'POST',
+        token,
+        body: { status: nextStatus, clear_date: todayPktDate() }
+      })
+      addToast(`Cheque #${cheque.cheque_number} → ${nextStatus.toUpperCase()}`, 'success')
+      await loadCheques()
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleDelete = async (cheque) => {
+    if (!window.confirm(`Delete Cheque #${cheque.cheque_number}?`)) return
+    try {
+      await wsFetch(`/cheques/${cheque.id}`, { method: 'DELETE', token })
+      addToast('🗑️ Cheque delete ho gaya', 'success')
+      loadCheques()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  return (
+    <div>
+      {/* Add PDC Form */}
+      <form
+        onSubmit={handleCreate}
+        style={{
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border-bright)',
+          borderRadius: 'var(--radius)',
+          padding: 16,
+          marginBottom: 16
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>🏦 Add Post-Dated Cheque (PDC)</span>
+          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f59e0b' }}>
+            Pending Cheques Total: {fmtRs(pendingTotal)}
+          </span>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, alignItems: 'end' }}>
+          <div>
+            <label className="form-label" style={{ fontSize: '0.72rem' }}>Type</label>
+            <select className="form-select" value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value })}>
+              <option value="in">🟢 Received (Customer)</option>
+              <option value="out">🔴 Issued (Vendor)</option>
+            </select>
+          </div>
+          <div style={{ gridColumn: 'span 2' }}>
+            <label className="form-label" style={{ fontSize: '0.72rem' }}>Party *</label>
+            <select className="form-select" value={form.party_id} onChange={(e) => setForm({ ...form, party_id: e.target.value })} required>
+              <option value="">— Select Party —</option>
+              {parties.map((p) => (
+                <option key={p.id} value={p.id}>{p.name} {p.city ? `(${p.city})` : ''}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="form-label" style={{ fontSize: '0.72rem' }}>Bank Name</label>
+            <input className="form-input" placeholder="e.g. Meezan / HBL" value={form.bank_name} onChange={(e) => setForm({ ...form, bank_name: e.target.value })} />
+          </div>
+          <div>
+            <label className="form-label" style={{ fontSize: '0.72rem' }}>Cheque # *</label>
+            <input className="form-input" placeholder="e.g. 445566" value={form.cheque_number} onChange={(e) => setForm({ ...form, cheque_number: e.target.value })} required />
+          </div>
+          <div>
+            <label className="form-label" style={{ fontSize: '0.72rem' }}>Amount (Rs) *</label>
+            <input type="number" min="1" step="any" className="form-input" placeholder="e.g. 75000" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
+          </div>
+          <div>
+            <label className="form-label" style={{ fontSize: '0.72rem' }}>Due / Clearing Date *</label>
+            <input type="date" className="form-input" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} required />
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) handlePhoto(f); e.target.value = '' }} />
+            <button type="button" className="btn btn-secondary" onClick={() => fileRef.current?.click()} disabled={uploading} style={{ color: form.photo_url ? 'var(--green)' : undefined }}>
+              {uploading ? '⏳' : form.photo_url ? '✅' : '📷'}
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={saving || uploading} style={{ flex: 1, justifyContent: 'center' }}>
+              {saving ? '...' : '➕ Save PDC'}
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {/* Filter Pills */}
+      <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
+        {[
+          { id: 'pending', label: `⏳ Pending (${cheques.filter((c) => c.status === 'pending').length})` },
+          { id: 'cleared', label: `✅ Cleared (${cheques.filter((c) => c.status === 'cleared').length})` },
+          { id: 'bounced', label: `❌ Bounced (${cheques.filter((c) => c.status === 'bounced').length})` },
+          { id: 'all', label: `All (${cheques.length})` }
+        ].map((f) => (
+          <button key={f.id} type="button" className={`btn btn-sm ${statusFilter === f.id ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setStatusFilter(f.id)}>
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Cheques Table */}
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                <th style={{ padding: '10px 14px' }}>Due Date</th>
+                <th style={{ padding: '10px 14px' }}>Party</th>
+                <th style={{ padding: '10px 14px' }}>Bank / Cheque #</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Amount</th>
+                <th style={{ padding: '10px 14px', textAlign: 'center' }}>Status</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={6} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>Loading cheques...</td></tr>
+              ) : filtered.length === 0 ? (
+                <tr><td colSpan={6} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>Koi cheque record nahi mila.</td></tr>
+              ) : (
+                filtered.map((c) => (
+                  <tr key={c.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
+                    <td style={{ padding: '10px 14px', fontWeight: 700 }}>
+                      {c.due_date}
+                      {c.is_overdue && <span style={{ marginLeft: 6, fontSize: '0.67rem', background: 'rgba(239,68,68,0.16)', color: 'var(--red)', padding: '2px 6px', borderRadius: 6 }}>OVERDUE</span>}
+                      {c.is_due_today && <span style={{ marginLeft: 6, fontSize: '0.67rem', background: 'rgba(245,158,11,0.18)', color: '#f59e0b', padding: '2px 6px', borderRadius: 6 }}>DUE TODAY</span>}
+                    </td>
+                    <td style={{ padding: '10px 14px', fontWeight: 600 }}>
+                      {c.direction === 'in' ? '🟢 ' : '🔴 '}{c.party_name}
+                    </td>
+                    <td style={{ padding: '10px 14px' }}>
+                      <strong>#{c.cheque_number}</strong> {c.bank_name ? `(${c.bank_name})` : ''}
+                      {c.photo_url && (
+                        <button type="button" className="btn btn-secondary btn-sm" style={{ marginLeft: 8 }} onClick={() => onPreviewPhoto(c.photo_url, `Cheque #${c.cheque_number}`)}>
+                          🖼️
+                        </button>
+                      )}
+                    </td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 800 }}>{fmtRs(c.amount)}</td>
+                    <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                      <span
+                        style={{
+                          padding: '3px 8px', borderRadius: 10, fontSize: '0.7rem', fontWeight: 800,
+                          background: c.status === 'cleared' ? 'rgba(34,197,94,0.15)' : c.status === 'bounced' ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)',
+                          color: c.status === 'cleared' ? 'var(--green)' : c.status === 'bounced' ? 'var(--red)' : '#f59e0b'
+                        }}
+                      >
+                        {c.status.toUpperCase()}
+                      </span>
+                    </td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                      <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
+                        {c.status === 'pending' && (
+                          <>
+                            <button type="button" className="btn btn-primary btn-sm" style={{ background: '#16a34a', borderColor: '#16a34a' }} onClick={() => handleStatusChange(c, 'cleared')}>
+                              ✅ Clear
+                            </button>
+                            <button type="button" className="btn btn-secondary btn-sm" style={{ color: 'var(--red)' }} onClick={() => handleStatusChange(c, 'bounced')}>
+                              ❌ Bounce
+                            </button>
+                          </>
+                        )}
+                        {c.status !== 'cleared' && (
+                          <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(c)}>🗑️</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── 3. Monthly / Date-Range Report & Receivable Aging Tab ────────────────────
+export function WholesaleAnalyticsTab({ token, addToast }) {
+  const today = todayPktDate()
+  const [fromDate, setFromDate] = useState(`${today.slice(0, 8)}01`)
+  const [toDate, setToDate] = useState(today)
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  const loadAnalytics = async () => {
+    setLoading(true)
+    try {
+      const res = await wsFetch(`/analytics?from=${fromDate}&to=${toDate}`, { token })
+      setData(res.data)
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadAnalytics()
+  }, [fromDate, toDate])
+
+  const handlePrintMonthly = () => {
+    if (!data) return
+    const rowsHtml = (data.daily_rows || []).map((r) => `
+      <tr>
+        <td>${r.date}</td>
+        <td class="right">${fmtRs(r.cash_sales)}</td>
+        <td class="right">${fmtRs(r.credit_sales)}</td>
+        <td class="right">${fmtRs(r.purchases)}</td>
+        <td class="right dr">${fmtRs(r.total_in)}</td>
+        <td class="right cr">${fmtRs(r.total_out)}</td>
+        <td class="right">${fmtRs(r.expenses)}</td>
+      </tr>
+    `).join('')
+    printHtmlDocument(`Wholesale Report (${fromDate} to ${toDate})`, `
+      <div class="header">
+        <div>
+          <div class="brand">🏪 TRACE WHOLESALE — PERIOD SUMMARY REPORT</div>
+          <div class="sub">Period: <strong>${fromDate}</strong> to <strong>${toDate}</strong></div>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card"><div class="card-label">Net Sales</div><div class="card-val dr">${fmtRs(data.net_total_sales)}</div></div>
+        <div class="card"><div class="card-label">Vendor Purchases</div><div class="card-val cr">${fmtRs(data.net_total_purchases)}</div></div>
+        <div class="card"><div class="card-label">Total Vasooli (IN)</div><div class="card-val">${fmtRs((data.daybook?.cash_in || 0) + (data.daybook?.online_in || 0))}</div></div>
+        <div class="card"><div class="card-label">Shop Expenses</div><div class="card-val">${fmtRs(data.daybook?.shop_expenses)}</div></div>
+      </div>
+      <table>
+        <thead><tr><th>Date</th><th class="right">Cash Sales</th><th class="right">Credit Sales</th><th class="right">Purchases</th><th class="right">Total IN</th><th class="right">Total OUT</th><th class="right">Shop Exp</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `)
+  }
+
+  return (
+    <div>
+      {/* Date Range Controls */}
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 14, marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.78rem', fontWeight: 700 }}>From:</span>
+          <input type="date" className="form-input" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={{ width: 145 }} />
+          <span style={{ fontSize: '0.78rem', fontWeight: 700 }}>To:</span>
+          <input type="date" className="form-input" value={toDate} onChange={(e) => setToDate(e.target.value)} style={{ width: 145 }} />
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setFromDate(shiftPktDate(today, -6)); setToDate(today) }}>Last 7 Days</button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setFromDate(`${today.slice(0, 8)}01`); setToDate(today) }}>This Month</button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setFromDate(shiftPktDate(today, -29)); setToDate(today) }}>Last 30 Days</button>
+        </div>
+        <button type="button" className="btn btn-primary btn-sm" onClick={handlePrintMonthly} disabled={loading || !data}>
+          🖨️ Print / PDF Report
+        </button>
+      </div>
+
+      {/* Period Totals */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginBottom: 16 }}>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 14 }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🧾 NET TOTAL SALES</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(data?.net_total_sales)}</div>
+          <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>Cash: {fmtRs(data?.bills?.cash_sales)} • Credit: {fmtRs(data?.bills?.credit_sales)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 14 }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>📦 VENDOR PURCHASES</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{fmtRs(data?.net_total_purchases)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 14 }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🟢 TOTAL VASOOLI (IN)</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#3b82f6', marginTop: 4 }}>{fmtRs((data?.daybook?.cash_in || 0) + (data?.daybook?.online_in || 0))}</div>
+          <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>Kassar Allowed: {fmtRs(data?.daybook?.discount_in)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 14 }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏪 SHOP EXPENSES (OUT)</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#f97316', marginTop: 4 }}>{fmtRs(data?.daybook?.shop_expenses)}</div>
+        </div>
+      </div>
+
+      {/* Receivable Aging Buckets */}
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 16 }}>
+        <h4 style={{ margin: '0 0 12px 0', fontSize: '0.9rem' }}>⏳ Market Receivable Aging (Vasooli Kitne Din Se Ruki Hai)</h4>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+          {[
+            { label: '🟢 0–7 Days (Fresh)', obj: data?.aging?.fresh_0_7, color: 'var(--green)' },
+            { label: '🔵 8–14 Days (Due)', obj: data?.aging?.due_8_14, color: '#3b82f6' },
+            { label: '🟡 15–30 Days (Warning)', obj: data?.aging?.warning_15_30, color: '#f59e0b' },
+            { label: '🔴 30+ Days (Stuck)', obj: data?.aging?.stuck_30_plus, color: 'var(--red)' }
+          ].map((b) => (
+            <div key={b.label} style={{ background: 'var(--bg-elevated)', borderRadius: 8, padding: 12 }}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>{b.label}</div>
+              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: b.color, marginTop: 3 }}>{fmtRs(b.obj?.amount)}</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{b.obj?.count || 0} Parties</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Daily Breakdown Table */}
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                <th style={{ padding: '10px 14px' }}>Date</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Cash Sales</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Credit Sales</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Vendor Bills</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>DayBook IN</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>DayBook OUT</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Shop Exp</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={7} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>Loading analytics...</td></tr>
+              ) : (data?.daily_rows || []).length === 0 ? (
+                <tr><td colSpan={7} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>Is range mein koi data nahi hai.</td></tr>
+              ) : (
+                data.daily_rows.map((r) => (
+                  <tr key={r.date} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                    <td style={{ padding: '10px 14px', fontWeight: 700 }}>{r.date}</td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--green)' }}>{fmtRs(r.cash_sales)}</td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right', color: '#f59e0b' }}>{fmtRs(r.credit_sales)}</td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--red)' }}>{fmtRs(r.purchases)}</td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 700 }}>{fmtRs(r.total_in)}</td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 700 }}>{fmtRs(r.total_out)}</td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--text-secondary)' }}>{fmtRs(r.expenses)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── 4. Admin Tamper-Proof Audit Log Tab ──────────────────────────────────────
+export function WholesaleAuditTab({ token, addToast }) {
+  const [logs, setLogs] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  const loadLogs = async () => {
+    setLoading(true)
+    try {
+      const res = await wsFetch('/audit-logs?limit=200', { token })
+      setLogs(res.data || [])
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadLogs()
+  }, [])
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div>
+          <h3 style={{ margin: 0, fontSize: '1rem' }}>🛡️ Admin Tamper-Proof Activity & Edit/Delete Audit Log</h3>
+          <p style={{ margin: 0, marginTop: 2, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+            Kisi bhi bill, payment, party ya closed day mein ki gayi edit, void, reopen ya delete ka complete record.
+          </p>
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={loadLogs} disabled={loading}>🔄 Refresh</button>
+      </div>
+
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                <th style={{ padding: '10px 14px' }}>Time (PKT)</th>
+                <th style={{ padding: '10px 14px' }}>User</th>
+                <th style={{ padding: '10px 14px' }}>Action</th>
+                <th style={{ padding: '10px 14px' }}>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={4} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>Loading audit logs...</td></tr>
+              ) : logs.length === 0 ? (
+                <tr><td colSpan={4} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>Abhi tak koi edit/delete activity record nahi hui.</td></tr>
+              ) : (
+                logs.map((l) => (
+                  <tr key={l.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                    <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{l.created_at}</td>
+                    <td style={{ padding: '10px 14px', fontWeight: 700 }}>{l.actor || 'System'}</td>
+                    <td style={{ padding: '10px 14px' }}>
+                      <span
+                        style={{
+                          padding: '2px 8px', borderRadius: 8, fontSize: '0.69rem', fontWeight: 800,
+                          background: l.action === 'DELETE' ? 'rgba(239,68,68,0.16)' : l.action === 'VOID' ? 'rgba(245,158,11,0.16)' : 'rgba(59,130,246,0.14)',
+                          color: l.action === 'DELETE' ? 'var(--red)' : l.action === 'VOID' ? '#f59e0b' : '#3b82f6'
+                        }}
+                      >
+                        {l.entity_type.toUpperCase()} · {l.action}
+                      </span>
+                    </td>
+                    <td style={{ padding: '10px 14px' }}>{l.summary}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -27,7 +27,7 @@ export default function WholesaleDayBookTab({
 
   // Entry Form State
   const [direction, setDirection] = useState('in') // 'in' | 'out'
-  const [paymentMode, setPaymentMode] = useState('cash') // 'cash' | 'online'
+  const [paymentMode, setPaymentMode] = useState('cash') // 'cash' | 'online' | 'discount'
   const [partyId, setPartyId] = useState('')
   const [amount, setAmount] = useState('')
   const [referenceNo, setReferenceNo] = useState('')
@@ -36,14 +36,15 @@ export default function WholesaleDayBookTab({
   const [uploadingSlip, setUploadingSlip] = useState(false)
   const [saving, setSaving] = useState(false)
 
+  const [editingEntry, setEditingEntry] = useState(null)
   const [dirFilter, setDirFilter] = useState('all')
   const [modeFilter, setModeFilter] = useState('all')
 
   const sheets = daybookData?.sheets || []
   const entries = daybookData?.entries || []
   const totals = daybookData?.totals || {
-    cash_in: 0, online_in: 0, total_in: 0,
-    cash_out: 0, online_out: 0, total_out: 0, net_daybook_cash: 0
+    cash_in: 0, online_in: 0, discount_in: 0, total_in: 0,
+    cash_out: 0, online_out: 0, discount_out: 0, total_out: 0, net_daybook_cash: 0
   }
 
   const activeSheet = sheets[activeSheetIdx] || sheets[0] || null
@@ -144,6 +145,9 @@ export default function WholesaleDayBookTab({
     e.preventDefault()
     if (isDayClosed) return addToast('Yeh date close ho chuki hai', 'error')
     if (!amount || Number(amount) <= 0) return addToast('Valid amount enter karein', 'error')
+    if (paymentMode === 'discount' && !partyId) {
+      return addToast('Kassar / Discount entry ke liye Party select karna zaroori hai', 'error')
+    }
     if (!partyId && !description.trim()) {
       return addToast('Agar Party select nahi ki to Description (e.g. Shop Kharch / Cash Detail) zaroori hai', 'error')
     }
@@ -160,16 +164,45 @@ export default function WholesaleDayBookTab({
           amount: Number(amount),
           party_id: partyId ? Number(partyId) : null,
           reference_no: referenceNo.trim(),
-          description: description.trim(),
+          description: description.trim() || (paymentMode === 'discount' ? 'Kassar / Settlement Discount' : ''),
           photo_url: photoUrl
         }
       })
-      addToast(`✅ Day Book ${direction.toUpperCase()} (${paymentMode.toUpperCase()}) entry save ho gayi`, 'success')
+      const modeText = paymentMode === 'discount' ? 'KASSAR/DISCOUNT' : paymentMode.toUpperCase()
+      addToast(`✅ Day Book ${direction.toUpperCase()} (${modeText}) entry save ho gayi`, 'success')
       setAmount('')
       setReferenceNo('')
       setDescription('')
       setPhotoUrl('')
       await onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault()
+    if (!editingEntry) return
+    setSaving(true)
+    try {
+      await wsFetch(`/daybook/${editingEntry.id}`, {
+        method: 'PUT',
+        token,
+        body: {
+          entry_date: editingEntry.entry_date,
+          direction: editingEntry.direction,
+          payment_mode: editingEntry.payment_mode,
+          amount: Number(editingEntry.amount),
+          party_id: editingEntry.party_id ? Number(editingEntry.party_id) : null,
+          reference_no: editingEntry.reference_no || '',
+          description: editingEntry.description || ''
+        }
+      })
+      addToast('✅ Day Book entry update ho gayi', 'success')
+      setEditingEntry(null)
+      onRefresh()
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
@@ -200,7 +233,7 @@ export default function WholesaleDayBookTab({
   return (
     <div onPaste={handlePaste}>
       {/* Summary Totals Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 12, marginBottom: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, marginBottom: 16 }}>
         <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🟢 CASH IN (VASOOLI)</div>
           <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(totals.cash_in)}</div>
@@ -217,6 +250,14 @@ export default function WholesaleDayBookTab({
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE OUT</div>
           <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#f97316', marginTop: 4 }}>{fmtRs(totals.online_out)}</div>
         </div>
+        {(totals.discount_in > 0 || totals.discount_out > 0) && (
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(168,85,247,0.3)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏷️ KASSAR / DISCOUNT</div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#a855f7', marginTop: 4 }}>
+              {fmtRs(totals.discount_in + totals.discount_out)}
+            </div>
+          </div>
+        )}
         <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>💵 NET DAYBOOK CASH</div>
           <div style={{ fontSize: '1.2rem', fontWeight: 800, color: totals.net_daybook_cash >= 0 ? 'var(--green)' : 'var(--red)', marginTop: 4 }}>
@@ -291,7 +332,7 @@ export default function WholesaleDayBookTab({
         </div>
       </div>
 
-      {/* Main Layout: Optional Left Split-Screen Register Photo + Right Entry & Table */}
+      {/* Main Layout */}
       <div
         style={{
           display: 'grid',
@@ -300,7 +341,6 @@ export default function WholesaleDayBookTab({
           alignItems: 'start'
         }}
       >
-        {/* Left: Zoomable Physical Register Photo Panel */}
         {sheets.length > 0 && splitView && activeSheet && (
           <div
             style={{
@@ -346,7 +386,6 @@ export default function WholesaleDayBookTab({
           </div>
         )}
 
-        {/* Right: Day Book Entry Form + Entries Table */}
         <div>
           {!isDayClosed && (
             <form
@@ -360,7 +399,7 @@ export default function WholesaleDayBookTab({
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>⚡ Add Day Book IN / OUT Payment</span>
+                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>⚡ Add Day Book IN / OUT / Kassar Entry</span>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -371,7 +410,6 @@ export default function WholesaleDayBookTab({
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 10, alignItems: 'end' }}>
-                {/* Direction IN vs OUT */}
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>In / Out *</label>
                   <div style={{ display: 'flex', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', padding: 3, border: '1px solid var(--border)' }}>
@@ -400,39 +438,36 @@ export default function WholesaleDayBookTab({
                   </div>
                 </div>
 
-                {/* Cash vs Online */}
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Mode *</label>
                   <div style={{ display: 'flex', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', padding: 3, border: '1px solid var(--border)' }}>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMode('cash')}
-                      style={{
-                        flex: 1, border: 'none', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700,
-                        background: paymentMode === 'cash' ? 'var(--brand)' : 'transparent',
-                        color: paymentMode === 'cash' ? '#fff' : 'var(--text-secondary)'
-                      }}
-                    >
-                      💵 Cash
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMode('online')}
-                      style={{
-                        flex: 1, border: 'none', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700,
-                        background: paymentMode === 'online' ? '#3b82f6' : 'transparent',
-                        color: paymentMode === 'online' ? '#fff' : 'var(--text-secondary)'
-                      }}
-                    >
-                      🏦 Online
-                    </button>
+                    {[
+                      { id: 'cash', label: '💵 Cash', bg: 'var(--brand)' },
+                      { id: 'online', label: '🏦 Online', bg: '#3b82f6' },
+                      { id: 'discount', label: '🏷️ Kassar', bg: '#a855f7' }
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPaymentMode(m.id)}
+                        title={m.id === 'discount' ? 'Party Kassar / Rebate — Cash mein farq dale baghair Khata kam karein' : ''}
+                        style={{
+                          flex: 1, border: 'none', borderRadius: 4, padding: '6px 5px', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700,
+                          background: paymentMode === m.id ? m.bg : 'transparent',
+                          color: paymentMode === m.id ? '#fff' : 'var(--text-secondary)'
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                {/* Party Link (Optional: if chosen, hits Khata!) */}
                 <div style={{ gridColumn: 'span 2' }}>
                   <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
-                    <span>Party Ledger (Select karein agar Khata hit karna hai)</span>
+                    <span>
+                      Party Ledger {paymentMode === 'discount' ? '* (Kassar ke liye Zaroori)' : '(Select karein agar Khata hit karna hai)'}
+                    </span>
                     {selectedPartyObj && (
                       <span style={{ color: formatBalanceBadge(selectedPartyObj.net_balance).color, fontWeight: 800 }}>
                         Running Bal: {formatBalanceBadge(selectedPartyObj.net_balance).text}
@@ -448,8 +483,11 @@ export default function WholesaleDayBookTab({
                     className="form-select"
                     value={partyId}
                     onChange={(e) => setPartyId(e.target.value)}
+                    required={paymentMode === 'discount'}
                   >
-                    <option value="">— General Cash / Shop Expense (No Party Ledger) —</option>
+                    <option value="">
+                      {paymentMode === 'discount' ? '— Select Party for Kassar / Discount —' : '— General Cash / Shop Expense (No Party Ledger) —'}
+                    </option>
                     {parties.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}{p.city ? ` (${p.city})` : ''} [{p.party_type.toUpperCase()}] — Running Bal: {formatBalanceBadge(p.net_balance).text}
@@ -458,7 +496,6 @@ export default function WholesaleDayBookTab({
                   </select>
                 </div>
 
-                {/* Amount */}
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Amount (Rs) *</label>
                   <input
@@ -473,21 +510,25 @@ export default function WholesaleDayBookTab({
                   />
                 </div>
 
-                {/* Detail / Description */}
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>
                     Description {!partyId ? '*' : '(Optional)'}
                   </label>
                   <input
                     className="form-input"
-                    placeholder={!partyId ? 'e.g. Chai / Bijli Bill / Cash' : 'e.g. Meezan Bank TID'}
+                    placeholder={
+                      paymentMode === 'discount'
+                        ? 'e.g. Kassar / Hisaab settle'
+                        : !partyId
+                          ? 'e.g. Chai / Bijli Bill / Cash'
+                          : 'e.g. Meezan Bank TID'
+                    }
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     required={!partyId}
                   />
                 </div>
 
-                {/* Reference / TID */}
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Ref / TID #</label>
                   <input
@@ -498,7 +539,6 @@ export default function WholesaleDayBookTab({
                   />
                 </div>
 
-                {/* Slip Photo + Save */}
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <input
                     ref={slipInputRef}
@@ -557,7 +597,8 @@ export default function WholesaleDayBookTab({
               {[
                 { id: 'all', label: 'All Modes' },
                 { id: 'cash', label: '💵 Cash' },
-                { id: 'online', label: '🏦 Online' }
+                { id: 'online', label: '🏦 Online' },
+                { id: 'discount', label: '🏷️ Kassar' }
               ].map((m) => (
                 <button
                   key={m.id}
@@ -599,115 +640,131 @@ export default function WholesaleDayBookTab({
                     filteredEntries.map((e) => {
                       const linkedParty = e.party_id ? partyByIdMap.get(Number(e.party_id)) : null
                       const partyBalBadge = linkedParty ? formatBalanceBadge(linkedParty.net_balance) : null
+                      const modeStyle = e.payment_mode === 'online'
+                        ? { bg: 'rgba(59,130,246,0.14)', color: '#3b82f6', label: '🏦 ONLINE' }
+                        : e.payment_mode === 'discount'
+                          ? { bg: 'rgba(168,85,247,0.14)', color: '#a855f7', label: '🏷️ KASSAR' }
+                          : { bg: 'var(--bg-elevated)', color: 'var(--text-primary)', label: '💵 CASH' }
                       return (
-                      <tr key={e.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
-                        <td style={{ padding: '10px 12px' }}>
-                          <span
-                            style={{
-                              padding: '3px 8px',
-                              borderRadius: 12,
-                              fontSize: '0.7rem',
-                              fontWeight: 800,
-                              background: e.direction === 'in' ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)',
-                              color: e.direction === 'in' ? 'var(--green)' : 'var(--red)'
-                            }}
-                          >
-                            {e.direction === 'in' ? '🟢 IN' : '🔴 OUT'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '10px 12px' }}>
-                          <span
-                            style={{
-                              padding: '3px 8px',
-                              borderRadius: 12,
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              background: e.payment_mode === 'online' ? 'rgba(59,130,246,0.14)' : 'var(--bg-elevated)',
-                              color: e.payment_mode === 'online' ? '#3b82f6' : 'var(--text-primary)'
-                            }}
-                          >
-                            {e.payment_mode === 'online' ? '🏦 ONLINE' : '💵 CASH'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '10px 12px', fontWeight: 600 }}>
-                          {e.party_name ? (
-                            <span>
-                              📒 {e.party_name}
-                              {e.party_city ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({e.party_city})</span> : null}
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--text-secondary)' }}>🏪 Shop / General Cash</span>
-                          )}
-                        </td>
-                        <td style={{ padding: '10px 12px', textAlign: 'right' }}>
-                          {partyBalBadge ? (
+                        <tr key={e.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                          <td style={{ padding: '10px 12px' }}>
                             <span
                               style={{
-                                padding: '3px 9px',
-                                borderRadius: 8,
-                                fontSize: '0.74rem',
+                                padding: '3px 8px',
+                                borderRadius: 12,
+                                fontSize: '0.7rem',
                                 fontWeight: 800,
-                                background: partyBalBadge.bg,
-                                color: partyBalBadge.color,
-                                border: `1px solid ${partyBalBadge.border}`
+                                background: e.direction === 'in' ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)',
+                                color: e.direction === 'in' ? 'var(--green)' : 'var(--red)'
                               }}
                             >
-                              {partyBalBadge.text}
+                              {e.direction === 'in' ? '🟢 IN' : '🔴 OUT'}
                             </span>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>—</span>
-                          )}
-                        </td>
-                        <td style={{ padding: '10px 12px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
-                          {e.description || '—'}
-                          {e.reference_no ? <span style={{ marginLeft: 6, color: 'var(--brand)', fontWeight: 600 }}>[Ref: {e.reference_no}]</span> : null}
-                        </td>
-                        <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, color: e.direction === 'in' ? 'var(--green)' : 'var(--red)' }}>
-                          {e.direction === 'in' ? '+' : '-'}{fmtRs(e.amount)}
-                        </td>
-                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
-                          {e.photo_url ? (
+                          </td>
+                          <td style={{ padding: '10px 12px' }}>
+                            <span
+                              style={{
+                                padding: '3px 8px',
+                                borderRadius: 12,
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                background: modeStyle.bg,
+                                color: modeStyle.color
+                              }}
+                            >
+                              {modeStyle.label}
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 12px', fontWeight: 600 }}>
+                            {e.party_name ? (
+                              <span>
+                                📒 {e.party_name}
+                                {e.party_city ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({e.party_city})</span> : null}
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--text-secondary)' }}>🏪 Shop / General Cash</span>
+                            )}
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'right' }}>
+                            {partyBalBadge ? (
+                              <span
+                                style={{
+                                  padding: '3px 9px',
+                                  borderRadius: 8,
+                                  fontSize: '0.74rem',
+                                  fontWeight: 800,
+                                  background: partyBalBadge.bg,
+                                  color: partyBalBadge.color,
+                                  border: `1px solid ${partyBalBadge.border}`
+                                }}
+                              >
+                                {partyBalBadge.text}
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>—</span>
+                            )}
+                          </td>
+                          <td style={{ padding: '10px 12px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
+                            {e.description || '—'}
+                            {e.reference_no ? <span style={{ marginLeft: 6, color: 'var(--brand)', fontWeight: 600 }}>[Ref: {e.reference_no}]</span> : null}
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, color: e.payment_mode === 'discount' ? '#a855f7' : (e.direction === 'in' ? 'var(--green)' : 'var(--red)') }}>
+                            {e.direction === 'in' ? '+' : '-'}{fmtRs(e.amount)}
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                            {e.photo_url ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => onPreviewPhoto(e.photo_url, `Payment Slip — ${e.party_name || e.description}`)}
+                              >
+                                🖼️
+                              </button>
+                            ) : '—'}
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'center' }}>
                             <button
                               type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => onPreviewPhoto(e.photo_url, `Payment Slip — ${e.party_name || e.description}`)}
+                              onClick={() => isAdmin && handleToggleVerify(e)}
+                              disabled={!isAdmin}
+                              style={{
+                                border: 'none',
+                                borderRadius: 12,
+                                padding: '3px 8px',
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                cursor: isAdmin ? 'pointer' : 'default',
+                                background: e.is_verified ? 'rgba(34,197,94,0.15)' : 'var(--bg-elevated)',
+                                color: e.is_verified ? 'var(--green)' : 'var(--text-muted)'
+                              }}
                             >
-                              🖼️
+                              {e.is_verified ? '✅' : '⏳'}
                             </button>
-                          ) : '—'}
-                        </td>
-                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            onClick={() => isAdmin && handleToggleVerify(e)}
-                            disabled={!isAdmin}
-                            style={{
-                              border: 'none',
-                              borderRadius: 12,
-                              padding: '3px 8px',
-                              fontSize: '0.68rem',
-                              fontWeight: 700,
-                              cursor: isAdmin ? 'pointer' : 'default',
-                              background: e.is_verified ? 'rgba(34,197,94,0.15)' : 'var(--bg-elevated)',
-                              color: e.is_verified ? 'var(--green)' : 'var(--text-muted)'
-                            }}
-                          >
-                            {e.is_verified ? '✅' : '⏳'}
-                          </button>
-                        </td>
-                        <td style={{ padding: '10px 12px', textAlign: 'right' }}>
-                          {!isDayClosed && (
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              onClick={() => handleDeleteEntry(e)}
-                            >
-                              🗑️
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    )
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'right' }}>
+                            {!isDayClosed && (
+                              <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => setEditingEntry({ ...e })}
+                                  title="Edit Day Book Entry"
+                                >
+                                  ✏️
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-sm"
+                                  onClick={() => handleDeleteEntry(e)}
+                                  title="Delete Entry"
+                                >
+                                  🗑️
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )
                     })
                   )}
                 </tbody>
@@ -716,6 +773,112 @@ export default function WholesaleDayBookTab({
           </div>
         </div>
       </div>
+
+      {/* Edit Day Book Modal */}
+      {editingEntry && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1050, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 24, width: '100%', maxWidth: 480 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h3 style={{ margin: 0, fontSize: '1rem' }}>✏️ Edit Day Book Entry #{editingEntry.id}</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setEditingEntry(null)}>✕</button>
+            </div>
+            <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label">Date</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={editingEntry.entry_date}
+                    onChange={(e) => setEditingEntry({ ...editingEntry, entry_date: e.target.value })}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="form-label">In / Out</label>
+                  <select
+                    className="form-select"
+                    value={editingEntry.direction}
+                    onChange={(e) => setEditingEntry({ ...editingEntry, direction: e.target.value })}
+                  >
+                    <option value="in">🟢 IN (Aamad)</option>
+                    <option value="out">🔴 OUT (Paid)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label">Mode</label>
+                  <select
+                    className="form-select"
+                    value={editingEntry.payment_mode}
+                    onChange={(e) => setEditingEntry({ ...editingEntry, payment_mode: e.target.value })}
+                  >
+                    <option value="cash">💵 Cash</option>
+                    <option value="online">🏦 Online</option>
+                    <option value="discount">🏷️ Kassar / Discount</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="form-label">Amount (Rs)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    className="form-input"
+                    value={editingEntry.amount}
+                    onChange={(e) => setEditingEntry({ ...editingEntry, amount: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="form-label">Party Ledger</label>
+                <select
+                  className="form-select"
+                  value={editingEntry.party_id || ''}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, party_id: e.target.value ? Number(e.target.value) : null })}
+                  required={editingEntry.payment_mode === 'discount'}
+                >
+                  <option value="">— General Cash / Shop Expense —</option>
+                  {parties.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name} {p.city ? `(${p.city})` : ''}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label">Description</label>
+                  <input
+                    className="form-input"
+                    value={editingEntry.description || ''}
+                    onChange={(e) => setEditingEntry({ ...editingEntry, description: e.target.value })}
+                    required={!editingEntry.party_id}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Ref / TID #</label>
+                  <input
+                    className="form-input"
+                    value={editingEntry.reference_no || ''}
+                    onChange={(e) => setEditingEntry({ ...editingEntry, reference_no: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+                <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setEditingEntry(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} disabled={saving}>
+                  {saving ? 'Saving...' : '💾 Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -171,5 +171,91 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #7 (initial_balance_confirmed) failed:', e.message);
     }
+  },
+
+  // 8. Add is_void column to wholesale_bills (Cancelled / Spoiled Bill Book Serial Support)
+  (db) => {
+    try {
+      const cols = db.prepare("PRAGMA table_info(wholesale_bills)").all();
+      if (!cols.some((c) => c.name === 'is_void')) {
+        db.exec("ALTER TABLE wholesale_bills ADD COLUMN is_void INTEGER NOT NULL DEFAULT 0");
+        console.log('✅ [Wholesale Migration #8] Added is_void column to wholesale_bills.');
+      }
+    } catch (e) {
+      console.error('Wholesale Migration #8 (is_void) failed:', e.message);
+    }
+  },
+
+  // 9. Add Weekly Vasooli Reminder & Credit Limit columns to wholesale_parties
+  (db) => {
+    try {
+      const cols = db.prepare("PRAGMA table_info(wholesale_parties)").all();
+      const hasCol = (n) => cols.some((c) => c.name === n);
+      if (!hasCol('vasooli_day')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN vasooli_day TEXT DEFAULT ''");
+      }
+      if (!hasCol('credit_limit')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN credit_limit REAL DEFAULT 0");
+      }
+      if (!hasCol('last_reminded_at')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN last_reminded_at TEXT DEFAULT ''");
+      }
+      if (!hasCol('last_reminded_by')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN last_reminded_by TEXT DEFAULT ''");
+      }
+    } catch (e) {
+      console.error('Wholesale Migration #9 (party vasooli columns) failed:', e.message);
+    }
+  },
+
+  // 10. Post-Dated Cheque (PDC) Reminder & Clearing Table
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_cheques (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          party_id INTEGER NOT NULL REFERENCES wholesale_parties(id) ON DELETE RESTRICT,
+          direction TEXT NOT NULL DEFAULT 'in',
+          bank_name TEXT DEFAULT '',
+          cheque_number TEXT NOT NULL,
+          amount REAL NOT NULL DEFAULT 0,
+          issue_date TEXT NOT NULL,
+          due_date TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          cleared_daybook_id INTEGER DEFAULT NULL,
+          photo_url TEXT DEFAULT '',
+          notes TEXT DEFAULT '',
+          created_by TEXT DEFAULT '',
+          created_at TEXT DEFAULT (datetime('now', '+5 hours')),
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_cheques_status_due ON wholesale_cheques(status, due_date);
+        CREATE INDEX IF NOT EXISTS idx_ws_cheques_party ON wholesale_cheques(party_id);
+      `);
+    } catch (e) {
+      console.error('Wholesale Migration #10 (wholesale_cheques) failed:', e.message);
+    }
+  },
+
+  // 11. Wholesale Tamper-Proof Audit Logs (Admin Edit / Delete / Void / Reopen History)
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_audit_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          entity_type TEXT NOT NULL,
+          entity_id INTEGER,
+          action TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          old_snapshot TEXT DEFAULT '',
+          new_snapshot TEXT DEFAULT '',
+          actor TEXT DEFAULT '',
+          created_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_audit_created ON wholesale_audit_logs(created_at DESC);
+      `);
+    } catch (e) {
+      console.error('Wholesale Migration #11 (wholesale_audit_logs) failed:', e.message);
+    }
   }
 ];

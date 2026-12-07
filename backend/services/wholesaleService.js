@@ -11,13 +11,28 @@ const fs = require('fs');
 const path = require('path');
 const { db, DB_DIR } = require('../db');
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
 function todayPkt() {
   return new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function todayWeekdayPkt() {
+  const pktNow = new Date(Date.now() + 5 * 60 * 60 * 1000);
+  return WEEKDAYS[pktNow.getUTCDay()];
 }
 
 function sanitizeDate(d) {
   const s = String(d || '').trim().slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : todayPkt();
+}
+
+function daysBetweenDates(earlierYmd, laterYmd) {
+  if (!earlierYmd || !laterYmd) return 0;
+  const d1 = new Date(`${String(earlierYmd).slice(0, 10)}T00:00:00Z`);
+  const d2 = new Date(`${String(laterYmd).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return 0;
+  return Math.max(0, Math.round((d2.getTime() - d1.getTime()) / 86400000));
 }
 
 function fmtNum(n) {
@@ -32,6 +47,35 @@ function formatReadableDate(ymd) {
   } catch (_) {
     return ymd;
   }
+}
+
+// ── Tamper-Proof Audit Logger ────────────────────────────────────────────────
+function writeAuditLog({ entity_type, entity_id = null, action, summary, old_snapshot = null, new_snapshot = null, actor = '' }) {
+  try {
+    db.prepare(`
+      INSERT INTO wholesale_audit_logs (entity_type, entity_id, action, summary, old_snapshot, new_snapshot, actor)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      String(entity_type || 'system'),
+      entity_id ? Number(entity_id) : null,
+      String(action || 'INFO'),
+      String(summary || '').slice(0, 500),
+      old_snapshot ? JSON.stringify(old_snapshot) : '',
+      new_snapshot ? JSON.stringify(new_snapshot) : '',
+      String(actor || 'System')
+    );
+  } catch (err) {
+    console.error('[WholesaleAudit] Log failed:', err.message);
+  }
+}
+
+function listAuditLogs(limit = 200) {
+  const safeLimit = Math.min(500, Math.max(20, Number(limit) || 200));
+  return db.prepare(`
+    SELECT * FROM wholesale_audit_logs
+    ORDER BY id DESC
+    LIMIT ?
+  `).all(safeLimit);
 }
 
 // ── Closed-Date Guard ────────────────────────────────────────────────────────
@@ -63,7 +107,6 @@ function saveBase64Photo(imageBase64, prefix = 'ws') {
   const b64Data = match[2];
   const buffer = Buffer.from(b64Data, 'base64');
 
-  // Hard cap 1.5 MB per compressed upload to protect Railway disk & RAM
   if (buffer.length > 1.5 * 1024 * 1024) {
     throw new Error('Image size exceeds 1.5 MB limit. Please upload a compressed image.');
   }
@@ -99,10 +142,12 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
       COALESCE(b.total_credit_purchases, 0) AS total_credit_purchases,
       COALESCE(b.total_cash_bills, 0) AS total_cash_bills,
       COALESCE(b.cash_bills_count, 0) AS cash_bills_count,
+      COALESCE(b.first_bill_date, '') AS first_bill_date,
       COALESCE(b.last_bill_date, '') AS last_bill_date,
       COALESCE(d.daybook_impact, 0) AS daybook_impact,
       COALESCE(d.total_received, 0) AS total_received,
       COALESCE(d.total_paid, 0) AS total_paid,
+      COALESCE(d.total_discount_in, 0) AS total_discount_in,
       COALESCE(d.last_payment_date, '') AS last_payment_date
     FROM wholesale_parties p
     LEFT JOIN (
@@ -110,6 +155,7 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
         party_id,
         SUM(
           CASE
+            WHEN COALESCE(is_void, 0) = 1 THEN 0
             WHEN payment_terms != 'credit' THEN 0
             WHEN bill_category = 'sale' THEN total_amount
             WHEN bill_category = 'purchase' THEN -total_amount
@@ -118,11 +164,12 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
             ELSE 0
           END
         ) AS bill_impact,
-        SUM(CASE WHEN payment_terms = 'credit' AND bill_category = 'sale' THEN total_amount ELSE 0 END) AS total_credit_sales,
-        SUM(CASE WHEN payment_terms = 'credit' AND bill_category = 'purchase' THEN total_amount ELSE 0 END) AS total_credit_purchases,
-        SUM(CASE WHEN payment_terms = 'cash' THEN total_amount ELSE 0 END) AS total_cash_bills,
-        COUNT(CASE WHEN payment_terms = 'cash' THEN 1 END) AS cash_bills_count,
-        MAX(bill_date) AS last_bill_date
+        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND payment_terms = 'credit' AND bill_category = 'sale' THEN total_amount ELSE 0 END) AS total_credit_sales,
+        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND payment_terms = 'credit' AND bill_category = 'purchase' THEN total_amount ELSE 0 END) AS total_credit_purchases,
+        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND payment_terms = 'cash' THEN total_amount ELSE 0 END) AS total_cash_bills,
+        COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND payment_terms = 'cash' THEN 1 END) AS cash_bills_count,
+        MIN(CASE WHEN COALESCE(is_void, 0) = 0 THEN bill_date END) AS first_bill_date,
+        MAX(CASE WHEN COALESCE(is_void, 0) = 0 THEN bill_date END) AS last_bill_date
       FROM wholesale_bills
       WHERE party_id IS NOT NULL ${dateClauseBills}
       GROUP BY party_id
@@ -131,9 +178,10 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
       SELECT
         party_id,
         SUM(CASE WHEN direction = 'in' THEN -amount WHEN direction = 'out' THEN amount ELSE 0 END) AS daybook_impact,
-        SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END) AS total_received,
-        SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END) AS total_paid,
-        MAX(entry_date) AS last_payment_date
+        SUM(CASE WHEN direction = 'in' AND payment_mode != 'discount' THEN amount ELSE 0 END) AS total_received,
+        SUM(CASE WHEN direction = 'out' AND payment_mode != 'discount' THEN amount ELSE 0 END) AS total_paid,
+        SUM(CASE WHEN direction = 'in' AND payment_mode = 'discount' THEN amount ELSE 0 END) AS total_discount_in,
+        MAX(CASE WHEN direction = 'in' AND payment_mode != 'discount' THEN entry_date END) AS last_payment_date
       FROM wholesale_daybook
       WHERE party_id IS NOT NULL ${dateClauseDaybook}
       GROUP BY party_id
@@ -147,15 +195,22 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
     params.push(sanitizeDate(upToDate), sanitizeDate(upToDate));
   }
 
+  const today = todayPkt();
   let rows = db.prepare(sql).all(...params).map((r) => {
     const netBalance = Math.round(((Number(r.signed_opening) || 0) + (Number(r.bill_impact) || 0) + (Number(r.daybook_impact) || 0)) * 100) / 100;
     const lastActivity = [r.last_bill_date, r.last_payment_date].filter(Boolean).sort().pop() || '';
+    const refDateForAging = r.last_payment_date || r.first_bill_date || String(r.created_at || '').slice(0, 10) || today;
+    const daysSincePayment = netBalance > 0.01 ? daysBetweenDates(refDateForAging, today) : 0;
+
     return {
       ...r,
       net_balance: netBalance,
       balance_status: netBalance > 0.01 ? 'receivable' : netBalance < -0.01 ? 'payable' : 'settled',
       abs_balance: Math.abs(netBalance),
-      last_activity_date: lastActivity
+      last_activity_date: lastActivity,
+      days_since_payment: daysSincePayment,
+      over_credit_limit: Number(r.credit_limit) > 0 && netBalance > Number(r.credit_limit),
+      reminded_today: Boolean(r.last_reminded_at && String(r.last_reminded_at).slice(0, 10) === today)
     };
   });
 
@@ -209,13 +264,15 @@ function createParty(payload, actor = '') {
 
   const partyType = ['customer', 'vendor', 'both'].includes(payload.party_type) ? payload.party_type : 'customer';
   const { openingBalance, openingType } = validatePartyInitialBalance(payload);
+  const vasooliDay = String(payload.vasooli_day || '').trim();
+  const creditLimit = Math.max(0, Number(payload.credit_limit) || 0);
 
   const res = db.prepare(`
     INSERT INTO wholesale_parties (
       name, phone, city, party_type, opening_balance, opening_balance_type,
-      initial_balance_confirmed, notes, created_by
+      initial_balance_confirmed, vasooli_day, credit_limit, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
   `).run(
     name,
     String(payload.phone || '').trim(),
@@ -223,6 +280,8 @@ function createParty(payload, actor = '') {
     partyType,
     openingBalance,
     openingType,
+    vasooliDay,
+    creditLimit,
     String(payload.notes || '').trim(),
     actor
   );
@@ -231,7 +290,7 @@ function createParty(payload, actor = '') {
   return listParties({ includeInactive: true }).find((p) => p.id === createdId);
 }
 
-function updateParty(id, payload) {
+function updateParty(id, payload, actor = '') {
   const partyId = Number(id);
   const existing = db.prepare('SELECT * FROM wholesale_parties WHERE id = ?').get(partyId);
   if (!existing) throw new Error('Party nahi mili');
@@ -254,12 +313,16 @@ function updateParty(id, payload) {
     openingBalance = validated.openingBalance;
     openingType = validated.openingType;
   }
+
+  const vasooliDay = payload.vasooli_day !== undefined ? String(payload.vasooli_day || '').trim() : (existing.vasooli_day || '');
+  const creditLimit = payload.credit_limit !== undefined ? Math.max(0, Number(payload.credit_limit) || 0) : (existing.credit_limit || 0);
   const isActive = payload.is_active !== undefined ? (payload.is_active ? 1 : 0) : existing.is_active;
 
   db.prepare(`
     UPDATE wholesale_parties
     SET name = ?, phone = ?, city = ?, party_type = ?, opening_balance = ?, opening_balance_type = ?,
-        initial_balance_confirmed = 1, notes = ?, is_active = ?, updated_at = datetime('now', '+5 hours')
+        initial_balance_confirmed = 1, vasooli_day = ?, credit_limit = ?, notes = ?, is_active = ?,
+        updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
     name,
@@ -268,26 +331,68 @@ function updateParty(id, payload) {
     partyType,
     openingBalance,
     openingType,
+    vasooliDay,
+    creditLimit,
     String(payload.notes ?? existing.notes).trim(),
     isActive,
     partyId
   );
 
+  if (Number(existing.opening_balance) !== Number(openingBalance) || existing.opening_balance_type !== openingType || existing.name !== name) {
+    writeAuditLog({
+      entity_type: 'party',
+      entity_id: partyId,
+      action: 'UPDATE',
+      summary: `Party "${name}" updated (Initial Bal: Rs. ${fmtNum(existing.opening_balance)} ${existing.opening_balance_type} → Rs. ${fmtNum(openingBalance)} ${openingType})`,
+      old_snapshot: existing,
+      new_snapshot: { name, openingBalance, openingType, vasooliDay, creditLimit },
+      actor
+    });
+  }
+
   return listParties({ includeInactive: true }).find((p) => p.id === partyId);
 }
 
-function deleteParty(id) {
+function markPartyReminded(id, actor = '') {
   const partyId = Number(id);
+  const existing = db.prepare('SELECT id, name FROM wholesale_parties WHERE id = ?').get(partyId);
+  if (!existing) throw new Error('Party nahi mili');
+  db.prepare(`
+    UPDATE wholesale_parties
+    SET last_reminded_at = datetime('now', '+5 hours'), last_reminded_by = ?
+    WHERE id = ?
+  `).run(actor, partyId);
+  return { id: partyId, reminded_today: true, last_reminded_by: actor };
+}
+
+function deleteParty(id, actor = '') {
+  const partyId = Number(id);
+  const existing = db.prepare('SELECT * FROM wholesale_parties WHERE id = ?').get(partyId);
   const billCount = db.prepare('SELECT COUNT(*) AS cnt FROM wholesale_bills WHERE party_id = ?').get(partyId)?.cnt || 0;
   const daybookCount = db.prepare('SELECT COUNT(*) AS cnt FROM wholesale_daybook WHERE party_id = ?').get(partyId)?.cnt || 0;
 
   if (Number(billCount) > 0 || Number(daybookCount) > 0) {
-    // Soft archive to protect historical ledger integrity
     db.prepare("UPDATE wholesale_parties SET is_active = 0, updated_at = datetime('now', '+5 hours') WHERE id = ?").run(partyId);
+    writeAuditLog({
+      entity_type: 'party',
+      entity_id: partyId,
+      action: 'ARCHIVE',
+      summary: `Party "${existing?.name || partyId}" archived`,
+      old_snapshot: existing,
+      actor
+    });
     return { archived: true, deleted: false };
   }
 
   db.prepare('DELETE FROM wholesale_parties WHERE id = ?').run(partyId);
+  writeAuditLog({
+    entity_type: 'party',
+    entity_id: partyId,
+    action: 'DELETE',
+    summary: `Party "${existing?.name || partyId}" deleted`,
+    old_snapshot: existing,
+    actor
+  });
   return { archived: false, deleted: true };
 }
 
@@ -301,6 +406,7 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       id, bill_date AS tx_date, created_at,
       'bill' AS source, bill_category, payment_terms,
       bill_number AS ref_no, total_amount AS amount,
+      COALESCE(is_void, 0) AS is_void,
       notes AS description, photo_url, is_verified, created_by
     FROM wholesale_bills
     WHERE party_id = ?
@@ -318,16 +424,18 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
     ORDER BY entry_date ASC, id ASC
   `).all(id);
 
-  // Merge chronologically and compute Dr / Cr / Impact
   const combined = [];
 
   for (const b of allBills) {
-    let debit = 0;   // + Receivable / Reduces Payable
-    let credit = 0;  // + Payable / Reduces Receivable
+    let debit = 0;
+    let credit = 0;
     let impact = 0;
     let label = 'Sales Bill';
+    const isVoid = Number(b.is_void) === 1;
 
-    if (b.bill_category === 'sale') {
+    if (isVoid) {
+      label = `${b.bill_category === 'purchase' ? 'Vendor Bill' : 'Sales Bill'} (🚫 VOID)`;
+    } else if (b.bill_category === 'sale') {
       label = b.payment_terms === 'cash' ? 'Sales Bill (Cash)' : 'Sales Bill (Credit)';
       debit = Number(b.amount) || 0;
       credit = b.payment_terms === 'cash' ? debit : 0;
@@ -354,12 +462,13 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       tx_date: b.tx_date,
       created_at: b.created_at,
       type_label: label,
-      payment_badge: b.payment_terms,
+      payment_badge: isVoid ? 'void' : b.payment_terms,
       ref_no: b.ref_no,
       description: b.description || '',
       debit,
       credit,
       impact,
+      is_void: isVoid ? 1 : 0,
       photo_url: b.photo_url || '',
       is_verified: b.is_verified,
       created_by: b.created_by
@@ -372,7 +481,14 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
     const debit = isIn ? 0 : amt;
     const credit = isIn ? amt : 0;
     const impact = debit - credit;
-    const modeLabel = p.payment_mode === 'online' ? 'Online' : 'Cash';
+
+    let typeLabel = '';
+    if (p.payment_mode === 'discount') {
+      typeLabel = isIn ? '🏷️ Discount / Kassar Allowed' : '🏷️ Supplier Discount Received';
+    } else {
+      const modeLabel = p.payment_mode === 'online' ? 'Online' : 'Cash';
+      typeLabel = isIn ? `Payment IN (${modeLabel})` : `Payment OUT (${modeLabel})`;
+    }
 
     combined.push({
       uid: `daybook-${p.id}`,
@@ -380,7 +496,7 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       source: 'daybook',
       tx_date: p.tx_date,
       created_at: p.created_at,
-      type_label: isIn ? `Payment IN (${modeLabel})` : `Payment OUT (${modeLabel})`,
+      type_label: typeLabel,
       payment_badge: p.payment_mode,
       ref_no: p.ref_no || '',
       description: p.description || '',
@@ -432,6 +548,105 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
   };
 }
 
+// ── Bill Book Sequence Gap & Duplicate Detector ──────────────────────────────
+function analyzeBillSequence(dateStr) {
+  const d = sanitizeDate(dateStr);
+  const saleBills = db.prepare(`
+    SELECT id, bill_number, COALESCE(is_void, 0) AS is_void
+    FROM wholesale_bills
+    WHERE bill_date = ? AND bill_category IN ('sale', 'sale_return')
+    ORDER BY id ASC
+  `).all(d);
+
+  const seenCounts = new Map();
+  const seriesGroups = new Map(); // prefix -> { padLen, nums: Set }
+  let voidCount = 0;
+
+  for (const b of saleBills) {
+    if (Number(b.is_void) === 1) voidCount += 1;
+    const raw = String(b.bill_number || '').trim();
+    if (!raw) continue;
+    const keyUpper = raw.toUpperCase();
+    seenCounts.set(keyUpper, (seenCounts.get(keyUpper) || 0) + 1);
+
+    const m = raw.match(/^([A-Za-z-]*?)(\d+)$/);
+    if (m) {
+      const prefix = m[1].toUpperCase();
+      const numStr = m[2];
+      const num = parseInt(numStr, 10);
+      if (Number.isFinite(num)) {
+        if (!seriesGroups.has(prefix)) {
+          seriesGroups.set(prefix, { padLen: numStr.length, nums: new Set() });
+        }
+        seriesGroups.get(prefix).nums.add(num);
+      }
+    }
+  }
+
+  const duplicates = [];
+  for (const [billNo, count] of seenCounts.entries()) {
+    if (count > 1) duplicates.push(billNo);
+  }
+
+  // Also check if any of today's bill numbers already appeared on an EARLIER date
+  const crossDateDuplicates = [];
+  if (seenCounts.size > 0) {
+    const checkStmt = db.prepare(`
+      SELECT bill_date FROM wholesale_bills
+      WHERE UPPER(bill_number) = ? AND bill_date != ? AND bill_category IN ('sale', 'sale_return')
+      LIMIT 1
+    `);
+    for (const billNo of seenCounts.keys()) {
+      const prev = checkStmt.get(billNo, d);
+      if (prev) {
+        crossDateDuplicates.push({ bill_number: billNo, other_date: prev.bill_date });
+      }
+    }
+  }
+
+  const missingNumbers = [];
+  const seriesRanges = [];
+  const largeJumps = [];
+
+  for (const [prefix, group] of seriesGroups.entries()) {
+    const sorted = Array.from(group.nums).sort((a, b) => a - b);
+    if (sorted.length < 2) {
+      if (sorted.length === 1) {
+        const fmtSingle = `${prefix}${String(sorted[0]).padStart(group.padLen, '0')}`;
+        seriesRanges.push({ prefix, min: fmtSingle, max: fmtSingle, count: 1 });
+      }
+      continue;
+    }
+    const minN = sorted[0];
+    const maxN = sorted[sorted.length - 1];
+    const fmt = (n) => `${prefix}${String(n).padStart(group.padLen, '0')}`;
+    seriesRanges.push({ prefix, min: fmt(minN), max: fmt(maxN), count: sorted.length });
+
+    const span = maxN - minN;
+    if (span > 250) {
+      largeJumps.push(`${fmt(minN)} → ${fmt(maxN)}`);
+      continue;
+    }
+    for (let n = minN + 1; n < maxN; n++) {
+      if (!group.nums.has(n) && missingNumbers.length < 100) {
+        missingNumbers.push(fmt(n));
+      }
+    }
+  }
+
+  return {
+    date: d,
+    total_sale_bills: saleBills.length,
+    void_count: voidCount,
+    series_ranges: seriesRanges,
+    missing_numbers: missingNumbers,
+    duplicates,
+    cross_date_duplicates: crossDateDuplicates,
+    large_jumps: largeJumps,
+    has_issues: missingNumbers.length > 0 || duplicates.length > 0 || crossDateDuplicates.length > 0
+  };
+}
+
 // ── Sales & Vendor Purchase Bills ────────────────────────────────────────────
 function listBills({ date = '', from = '', to = '', category = 'all', payment_terms = 'all', party_id = '', search = '' } = {}) {
   const clauses = ['1=1'];
@@ -463,8 +678,12 @@ function listBills({ date = '', from = '', to = '', category = 'all', payment_te
   }
 
   if (payment_terms && payment_terms !== 'all') {
-    clauses.push('b.payment_terms = ?');
-    params.push(payment_terms);
+    if (payment_terms === 'void') {
+      clauses.push('COALESCE(b.is_void, 0) = 1');
+    } else {
+      clauses.push('b.payment_terms = ? AND COALESCE(b.is_void, 0) = 0');
+      params.push(payment_terms);
+    }
   }
 
   if (party_id) {
@@ -481,7 +700,7 @@ function listBills({ date = '', from = '', to = '', category = 'all', payment_te
   return db.prepare(`
     SELECT
       b.*,
-      COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name,
+      COALESCE(p.name, b.party_snapshot_name, CASE WHEN COALESCE(b.is_void, 0) = 1 THEN 'Cancelled / Void Bill' ELSE 'Walk-in Cash' END) AS party_name,
       COALESCE(p.city, '') AS party_city,
       COALESCE(p.phone, '') AS party_phone
     FROM wholesale_bills b
@@ -499,17 +718,19 @@ function createBill(payload, actor = '') {
   const billNumber = String(payload.bill_number || '').trim();
   if (!billNumber) throw new Error('Bill number zaroori hai');
 
+  const isVoid = payload.is_void ? 1 : 0;
   const category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : 'sale';
-  const paymentTerms = payload.payment_terms === 'cash' ? 'cash' : 'credit';
-  const amount = Number(payload.total_amount);
-  if (!Number.isFinite(amount) || amount <= 0) {
+  const paymentTerms = isVoid ? 'cash' : (payload.payment_terms === 'cash' ? 'cash' : 'credit');
+  const amount = isVoid ? 0 : Number(payload.total_amount);
+
+  if (!isVoid && (!Number.isFinite(amount) || amount <= 0)) {
     throw new Error('Bill amount 0 se bari honi chahiye');
   }
 
   const partyId = payload.party_id ? Number(payload.party_id) : null;
-  if (paymentTerms === 'credit' && !partyId) {
+  if (!isVoid && paymentTerms === 'credit' && !partyId) {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
 
@@ -517,18 +738,20 @@ function createBill(payload, actor = '') {
   if (partyId) {
     const party = db.prepare('SELECT id, name, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
     if (!party) throw new Error('Selected Party nahi mili');
-    if (paymentTerms === 'credit' && !Number(party.initial_balance_confirmed)) {
+    if (!isVoid && paymentTerms === 'credit' && !Number(party.initial_balance_confirmed)) {
       throw new Error(`Credit bill save karne se pehle "${party.name}" ka Initial Balance confirm karna zaroori hai`);
     }
     partySnapshot = party.name;
+  } else if (isVoid && !partySnapshot) {
+    partySnapshot = 'Cancelled / Void Bill';
   }
 
   const res = db.prepare(`
     INSERT INTO wholesale_bills (
       bill_date, bill_number, bill_category, payment_terms, party_id,
-      party_snapshot_name, total_amount, photo_url, notes, created_by
+      party_snapshot_name, total_amount, is_void, photo_url, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     billDate,
     billNumber,
@@ -537,20 +760,33 @@ function createBill(payload, actor = '') {
     partyId,
     partySnapshot,
     Math.round(amount * 100) / 100,
+    isVoid,
     String(payload.photo_url || '').trim(),
-    String(payload.notes || '').trim(),
+    String(payload.notes || (isVoid ? 'Cancelled in physical bill book' : '')).trim(),
     actor
   );
+
+  const newId = Number(res.lastInsertRowid);
+  if (isVoid) {
+    writeAuditLog({
+      entity_type: 'bill',
+      entity_id: newId,
+      action: 'VOID',
+      summary: `Bill #${billNumber} (${billDate}) recorded as VOID / Cancelled`,
+      new_snapshot: { bill_date: billDate, bill_number: billNumber, is_void: 1 },
+      actor
+    });
+  }
 
   return db.prepare(`
     SELECT b.*, COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name
     FROM wholesale_bills b
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
     WHERE b.id = ?
-  `).get(Number(res.lastInsertRowid));
+  `).get(newId);
 }
 
-function updateBill(id, payload) {
+function updateBill(id, payload, actor = '') {
   const billId = Number(id);
   const existing = db.prepare('SELECT * FROM wholesale_bills WHERE id = ?').get(billId);
   if (!existing) throw new Error('Bill nahi mila');
@@ -562,6 +798,7 @@ function updateBill(id, payload) {
   const billNumber = String(payload.bill_number ?? existing.bill_number).trim();
   if (!billNumber) throw new Error('Bill number zaroori hai');
 
+  const isVoid = payload.is_void !== undefined ? (payload.is_void ? 1 : 0) : Number(existing.is_void || 0);
   const category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : existing.bill_category;
@@ -569,14 +806,18 @@ function updateBill(id, payload) {
     ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
     : existing.payment_terms;
 
-  const amount = payload.total_amount !== undefined ? Number(payload.total_amount) : Number(existing.total_amount);
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Valid amount enter karein');
+  const amount = isVoid
+    ? 0
+    : (payload.total_amount !== undefined ? Number(payload.total_amount) : Number(existing.total_amount));
+  if (!isVoid && (!Number.isFinite(amount) || amount <= 0)) {
+    throw new Error('Valid amount enter karein');
+  }
 
   const partyId = payload.party_id !== undefined
     ? (payload.party_id ? Number(payload.party_id) : null)
     : existing.party_id;
 
-  if (paymentTerms === 'credit' && !partyId) {
+  if (!isVoid && paymentTerms === 'credit' && !partyId) {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
 
@@ -590,7 +831,7 @@ function updateBill(id, payload) {
   db.prepare(`
     UPDATE wholesale_bills
     SET bill_date = ?, bill_number = ?, bill_category = ?, payment_terms = ?,
-        party_id = ?, party_snapshot_name = ?, total_amount = ?, photo_url = ?,
+        party_id = ?, party_snapshot_name = ?, total_amount = ?, is_void = ?, photo_url = ?,
         notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -601,17 +842,60 @@ function updateBill(id, payload) {
     partyId,
     partySnapshot,
     Math.round(amount * 100) / 100,
+    isVoid,
     String(payload.photo_url ?? existing.photo_url).trim(),
     String(payload.notes ?? existing.notes).trim(),
     billId
   );
 
-  return db.prepare(`
+  const updated = db.prepare(`
     SELECT b.*, COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name
     FROM wholesale_bills b
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
     WHERE b.id = ?
   `).get(billId);
+
+  writeAuditLog({
+    entity_type: 'bill',
+    entity_id: billId,
+    action: 'UPDATE',
+    summary: `Bill #${existing.bill_number} edited (Rs. ${fmtNum(existing.total_amount)} ${existing.payment_terms} → Rs. ${fmtNum(updated.total_amount)} ${updated.payment_terms})`,
+    old_snapshot: existing,
+    new_snapshot: updated,
+    actor
+  });
+
+  return updated;
+}
+
+function toggleBillVoid(id, actor = '') {
+  const billId = Number(id);
+  const existing = db.prepare('SELECT * FROM wholesale_bills WHERE id = ?').get(billId);
+  if (!existing) throw new Error('Bill nahi mila');
+  assertDateOpen(existing.bill_date);
+
+  const nextVoid = Number(existing.is_void) ? 0 : 1;
+  if (nextVoid === 0 && Number(existing.total_amount) <= 0) {
+    throw new Error('Zero amount wale void bill ko restore karne ke liye Edit karke amount likhein');
+  }
+
+  db.prepare(`
+    UPDATE wholesale_bills
+    SET is_void = ?, updated_at = datetime('now', '+5 hours')
+    WHERE id = ?
+  `).run(nextVoid, billId);
+
+  writeAuditLog({
+    entity_type: 'bill',
+    entity_id: billId,
+    action: nextVoid ? 'VOID' : 'UNVOID',
+    summary: `Bill #${existing.bill_number} (${existing.bill_date}, Rs. ${fmtNum(existing.total_amount)}) marked as ${nextVoid ? 'VOID / Cancelled' : 'ACTIVE'}`,
+    old_snapshot: existing,
+    new_snapshot: { ...existing, is_void: nextVoid },
+    actor
+  });
+
+  return { id: billId, is_void: nextVoid };
 }
 
 function toggleBillVerify(id, actor = '') {
@@ -627,16 +911,26 @@ function toggleBillVerify(id, actor = '') {
   return { id: billId, is_verified: nextVal };
 }
 
-function deleteBill(id) {
+function deleteBill(id, actor = '') {
   const billId = Number(id);
-  const existing = db.prepare('SELECT id, bill_date FROM wholesale_bills WHERE id = ?').get(billId);
+  const existing = db.prepare('SELECT * FROM wholesale_bills WHERE id = ?').get(billId);
   if (!existing) throw new Error('Bill nahi mila');
   assertDateOpen(existing.bill_date);
   db.prepare('DELETE FROM wholesale_bills WHERE id = ?').run(billId);
+
+  writeAuditLog({
+    entity_type: 'bill',
+    entity_id: billId,
+    action: 'DELETE',
+    summary: `Bill #${existing.bill_number} (${existing.bill_date}, Rs. ${fmtNum(existing.total_amount)} ${existing.payment_terms}) deleted`,
+    old_snapshot: existing,
+    actor
+  });
+
   return { deleted: true, id: billId };
 }
 
-// ── Day Book (In / Out Cash & Online) & Register Sheets ──────────────────────
+// ── Day Book (In / Out Cash, Online & Kassar/Discount) & Register Sheets ─────
 function getDayBook(dateStr) {
   const d = sanitizeDate(dateStr);
   const entries = db.prepare(`
@@ -658,16 +952,20 @@ function getDayBook(dateStr) {
 
   let cashIn = 0;
   let onlineIn = 0;
+  let discountIn = 0;
   let cashOut = 0;
   let onlineOut = 0;
+  let discountOut = 0;
 
   for (const e of entries) {
     const amt = Number(e.amount) || 0;
     if (e.direction === 'in') {
       if (e.payment_mode === 'online') onlineIn += amt;
+      else if (e.payment_mode === 'discount') discountIn += amt;
       else cashIn += amt;
     } else {
       if (e.payment_mode === 'online') onlineOut += amt;
+      else if (e.payment_mode === 'discount') discountOut += amt;
       else cashOut += amt;
     }
   }
@@ -680,9 +978,11 @@ function getDayBook(dateStr) {
     totals: {
       cash_in: cashIn,
       online_in: onlineIn,
+      discount_in: discountIn,
       total_in: cashIn + onlineIn,
       cash_out: cashOut,
       online_out: onlineOut,
+      discount_out: discountOut,
       total_out: cashOut + onlineOut,
       net_daybook_cash: cashIn - cashOut
     }
@@ -694,23 +994,28 @@ function createDayBookEntry(payload, actor = '') {
   assertDateOpen(entryDate);
 
   const direction = payload.direction === 'out' ? 'out' : 'in';
-  const paymentMode = payload.payment_mode === 'online' ? 'online' : 'cash';
+  const paymentMode = ['cash', 'online', 'discount'].includes(payload.payment_mode) ? payload.payment_mode : 'cash';
   const amount = Number(payload.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
     throw new Error('Amount 0 se bari honi chahiye');
   }
 
   const partyId = payload.party_id ? Number(payload.party_id) : null;
+  if (paymentMode === 'discount' && !partyId) {
+    throw new Error('Discount / Kassar entry ke liye Party select karna zaroori hai');
+  }
   if (partyId) {
     const party = db.prepare('SELECT id FROM wholesale_parties WHERE id = ?').get(partyId);
     if (!party) throw new Error('Selected Party nahi mili');
   }
 
-  const entryType = partyId
-    ? 'party_payment'
-    : (['expense', 'cash_adjustment', 'other'].includes(payload.entry_type) ? payload.entry_type : (direction === 'out' ? 'expense' : 'other'));
+  const entryType = paymentMode === 'discount'
+    ? 'discount'
+    : partyId
+      ? 'party_payment'
+      : (['expense', 'cash_adjustment', 'other'].includes(payload.entry_type) ? payload.entry_type : (direction === 'out' ? 'expense' : 'other'));
 
-  const description = String(payload.description || '').trim();
+  const description = String(payload.description || (paymentMode === 'discount' ? 'Kassar / Settlement Discount' : '')).trim();
   if (!partyId && !description) {
     throw new Error('General/Expense entry ke liye tafseel (description) likhna zaroori hai');
   }
@@ -742,7 +1047,7 @@ function createDayBookEntry(payload, actor = '') {
   `).get(Number(res.lastInsertRowid));
 }
 
-function updateDayBookEntry(id, payload) {
+function updateDayBookEntry(id, payload, actor = '') {
   const entryId = Number(id);
   const existing = db.prepare('SELECT * FROM wholesale_daybook WHERE id = ?').get(entryId);
   if (!existing) throw new Error('Day Book entry nahi mili');
@@ -752,7 +1057,9 @@ function updateDayBookEntry(id, payload) {
   assertDateOpen(entryDate);
 
   const direction = payload.direction ? (payload.direction === 'out' ? 'out' : 'in') : existing.direction;
-  const paymentMode = payload.payment_mode ? (payload.payment_mode === 'online' ? 'online' : 'cash') : existing.payment_mode;
+  const paymentMode = payload.payment_mode
+    ? (['cash', 'online', 'discount'].includes(payload.payment_mode) ? payload.payment_mode : 'cash')
+    : existing.payment_mode;
   const amount = payload.amount !== undefined ? Number(payload.amount) : Number(existing.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('Valid amount enter karein');
 
@@ -760,9 +1067,15 @@ function updateDayBookEntry(id, payload) {
     ? (payload.party_id ? Number(payload.party_id) : null)
     : existing.party_id;
 
-  const entryType = partyId
-    ? 'party_payment'
-    : (payload.entry_type || (direction === 'out' ? 'expense' : 'other'));
+  if (paymentMode === 'discount' && !partyId) {
+    throw new Error('Discount / Kassar entry ke liye Party select karna zaroori hai');
+  }
+
+  const entryType = paymentMode === 'discount'
+    ? 'discount'
+    : partyId
+      ? 'party_payment'
+      : (payload.entry_type || (direction === 'out' ? 'expense' : 'other'));
   const description = String(payload.description ?? existing.description).trim();
 
   if (!partyId && !description) {
@@ -788,12 +1101,24 @@ function updateDayBookEntry(id, payload) {
     entryId
   );
 
-  return db.prepare(`
+  const updated = db.prepare(`
     SELECT w.*, COALESCE(p.name, '') AS party_name
     FROM wholesale_daybook w
     LEFT JOIN wholesale_parties p ON p.id = w.party_id
     WHERE w.id = ?
   `).get(entryId);
+
+  writeAuditLog({
+    entity_type: 'daybook',
+    entity_id: entryId,
+    action: 'UPDATE',
+    summary: `DayBook #${entryId} (${existing.entry_date}) edited: Rs. ${fmtNum(existing.amount)} ${existing.direction.toUpperCase()}/${existing.payment_mode} → Rs. ${fmtNum(updated.amount)} ${updated.direction.toUpperCase()}/${updated.payment_mode}`,
+    old_snapshot: existing,
+    new_snapshot: updated,
+    actor
+  });
+
+  return updated;
 }
 
 function toggleDayBookVerify(id, actor = '') {
@@ -809,12 +1134,25 @@ function toggleDayBookVerify(id, actor = '') {
   return { id: entryId, is_verified: nextVal };
 }
 
-function deleteDayBookEntry(id) {
+function deleteDayBookEntry(id, actor = '') {
   const entryId = Number(id);
-  const existing = db.prepare('SELECT id, entry_date FROM wholesale_daybook WHERE id = ?').get(entryId);
+  const existing = db.prepare('SELECT * FROM wholesale_daybook WHERE id = ?').get(entryId);
   if (!existing) throw new Error('Entry nahi mili');
   assertDateOpen(existing.entry_date);
+
+  // Unlink any PDC cheque referencing this cleared_daybook_id
+  db.prepare("UPDATE wholesale_cheques SET status = 'pending', cleared_daybook_id = NULL WHERE cleared_daybook_id = ?").run(entryId);
   db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(entryId);
+
+  writeAuditLog({
+    entity_type: 'daybook',
+    entity_id: entryId,
+    action: 'DELETE',
+    summary: `DayBook entry (${existing.entry_date}, Rs. ${fmtNum(existing.amount)} ${existing.direction.toUpperCase()} ${existing.payment_mode}) deleted`,
+    old_snapshot: existing,
+    actor
+  });
+
   return { deleted: true, id: entryId };
 }
 
@@ -832,13 +1170,330 @@ function addDayBookSheet({ sheet_date, photo_url, caption = '' }, actor = '') {
   return db.prepare('SELECT * FROM wholesale_daybook_sheets WHERE id = ?').get(Number(res.lastInsertRowid));
 }
 
-function deleteDayBookSheet(id) {
+function deleteDayBookSheet(id, actor = '') {
   const sheetId = Number(id);
   const existing = db.prepare('SELECT * FROM wholesale_daybook_sheets WHERE id = ?').get(sheetId);
   if (!existing) throw new Error('Sheet photo nahi mili');
   assertDateOpen(existing.sheet_date);
   db.prepare('DELETE FROM wholesale_daybook_sheets WHERE id = ?').run(sheetId);
+  writeAuditLog({
+    entity_type: 'daybook_sheet',
+    entity_id: sheetId,
+    action: 'DELETE',
+    summary: `Register page photo deleted for ${existing.sheet_date}`,
+    old_snapshot: existing,
+    actor
+  });
   return { deleted: true, id: sheetId };
+}
+
+// ── Post-Dated Cheque (PDC) Tracker ──────────────────────────────────────────
+function listCheques({ status = 'all' } = {}) {
+  const clauses = ['1=1'];
+  const params = [];
+  if (status && status !== 'all') {
+    clauses.push('c.status = ?');
+    params.push(status);
+  }
+  const today = todayPkt();
+  const rows = db.prepare(`
+    SELECT
+      c.*,
+      p.name AS party_name,
+      COALESCE(p.city, '') AS party_city,
+      COALESCE(p.phone, '') AS party_phone
+    FROM wholesale_cheques c
+    JOIN wholesale_parties p ON p.id = c.party_id
+    WHERE ${clauses.join(' AND ')}
+    ORDER BY
+      CASE WHEN c.status = 'pending' THEN 0 ELSE 1 END ASC,
+      c.due_date ASC,
+      c.id DESC
+    LIMIT 500
+  `).all(...params);
+
+  return rows.map((r) => ({
+    ...r,
+    is_due_today: r.status === 'pending' && r.due_date === today,
+    is_overdue: r.status === 'pending' && r.due_date < today,
+    days_until_due: daysBetweenDates(today, r.due_date)
+  }));
+}
+
+function createCheque(payload, actor = '') {
+  const partyId = Number(payload.party_id);
+  if (!partyId) throw new Error('Cheque ke liye Party select karna zaroori hai');
+  const party = db.prepare('SELECT id, name FROM wholesale_parties WHERE id = ?').get(partyId);
+  if (!party) throw new Error('Selected Party nahi mili');
+
+  const chequeNumber = String(payload.cheque_number || '').trim();
+  if (!chequeNumber) throw new Error('Cheque number zaroori hai');
+
+  const amount = Number(payload.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Valid cheque amount enter karein');
+
+  const direction = payload.direction === 'out' ? 'out' : 'in';
+  const issueDate = sanitizeDate(payload.issue_date);
+  const dueDate = sanitizeDate(payload.due_date);
+
+  const res = db.prepare(`
+    INSERT INTO wholesale_cheques (
+      party_id, direction, bank_name, cheque_number, amount,
+      issue_date, due_date, status, photo_url, notes, created_by
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+  `).run(
+    partyId,
+    direction,
+    String(payload.bank_name || '').trim(),
+    chequeNumber,
+    Math.round(amount * 100) / 100,
+    issueDate,
+    dueDate,
+    String(payload.photo_url || '').trim(),
+    String(payload.notes || '').trim(),
+    actor
+  );
+
+  return listCheques().find((c) => c.id === Number(res.lastInsertRowid));
+}
+
+function updateChequeStatus(id, { status, clear_date }, actor = '') {
+  const chequeId = Number(id);
+  const existing = db.prepare('SELECT * FROM wholesale_cheques WHERE id = ?').get(chequeId);
+  if (!existing) throw new Error('Cheque nahi mila');
+
+  const nextStatus = ['pending', 'cleared', 'bounced', 'cancelled'].includes(status) ? status : existing.status;
+  if (nextStatus === existing.status) {
+    return listCheques().find((c) => c.id === chequeId);
+  }
+
+  const effectiveClearDate = sanitizeDate(clear_date || todayPkt());
+
+  db.exec('BEGIN');
+  try {
+    let linkedDaybookId = existing.cleared_daybook_id;
+
+    // If moving away from 'cleared', reverse its DayBook entry
+    if (existing.status === 'cleared' && linkedDaybookId) {
+      const dbEntry = db.prepare('SELECT entry_date FROM wholesale_daybook WHERE id = ?').get(linkedDaybookId);
+      if (dbEntry) assertDateOpen(dbEntry.entry_date);
+      db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(linkedDaybookId);
+      linkedDaybookId = null;
+    }
+
+    // If moving INTO 'cleared', post an Online DayBook payment automatically
+    if (nextStatus === 'cleared') {
+      assertDateOpen(effectiveClearDate);
+      const dbRes = db.prepare(`
+        INSERT INTO wholesale_daybook (
+          entry_date, direction, payment_mode, amount, party_id,
+          entry_type, reference_no, description, photo_url, created_by
+        )
+        VALUES (?, ?, 'online', ?, ?, 'party_payment', ?, ?, ?, ?)
+      `).run(
+        effectiveClearDate,
+        existing.direction,
+        existing.amount,
+        existing.party_id,
+        `CHQ-${existing.cheque_number}`,
+        `PDC Cheque Cleared (${existing.bank_name || 'Bank'})`,
+        existing.photo_url || '',
+        actor
+      );
+      linkedDaybookId = Number(dbRes.lastInsertRowid);
+    }
+
+    db.prepare(`
+      UPDATE wholesale_cheques
+      SET status = ?, cleared_daybook_id = ?, updated_at = datetime('now', '+5 hours')
+      WHERE id = ?
+    `).run(nextStatus, linkedDaybookId, chequeId);
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  writeAuditLog({
+    entity_type: 'cheque',
+    entity_id: chequeId,
+    action: 'CHEQUE_STATUS',
+    summary: `Cheque #${existing.cheque_number} (Rs. ${fmtNum(existing.amount)}) status: ${existing.status.toUpperCase()} → ${nextStatus.toUpperCase()}`,
+    old_snapshot: existing,
+    new_snapshot: { status: nextStatus },
+    actor
+  });
+
+  return listCheques().find((c) => c.id === chequeId);
+}
+
+function deleteCheque(id, actor = '') {
+  const chequeId = Number(id);
+  const existing = db.prepare('SELECT * FROM wholesale_cheques WHERE id = ?').get(chequeId);
+  if (!existing) throw new Error('Cheque nahi mila');
+  if (existing.status === 'cleared' && existing.cleared_daybook_id) {
+    throw new Error('Cleared cheque delete karne se pehle status ko Pending ya Cancelled par wapas karein');
+  }
+  db.prepare('DELETE FROM wholesale_cheques WHERE id = ?').run(chequeId);
+  writeAuditLog({
+    entity_type: 'cheque',
+    entity_id: chequeId,
+    action: 'DELETE',
+    summary: `PDC Cheque #${existing.cheque_number} (Rs. ${fmtNum(existing.amount)}) deleted`,
+    old_snapshot: existing,
+    actor
+  });
+  return { deleted: true, id: chequeId };
+}
+
+// ── Weekly Payment Reminder & Vasooli Schedule ───────────────────────────────
+function getVasooliSchedule() {
+  const today = todayPkt();
+  const todayDay = todayWeekdayPkt();
+  const receivables = listParties({ type: 'receivable' });
+
+  const enriched = receivables.map((p) => {
+    const vDay = p.vasooli_day || '';
+    const daysUnpaid = Number(p.days_since_payment) || 0;
+    const isScheduledToday = vDay === todayDay || (vDay === 'Weekly' && daysUnpaid >= 7) || (!vDay && daysUnpaid >= 7);
+    const agingBucket = daysUnpaid > 30 ? '30+d' : daysUnpaid >= 15 ? '15-30d' : daysUnpaid >= 8 ? '8-14d' : '0-7d';
+    return {
+      ...p,
+      is_due_today: isScheduledToday,
+      aging_bucket: agingBucket
+    };
+  });
+
+  // Sort: Overdue/Stuck + Due Today first, then highest balance
+  enriched.sort((a, b) => {
+    if (a.is_due_today !== b.is_due_today) return a.is_due_today ? -1 : 1;
+    return b.net_balance - a.net_balance;
+  });
+
+  const dueCheques = listCheques({ status: 'pending' }).filter((c) => c.due_date <= shiftDateIso(today, 3));
+
+  return {
+    today_date: today,
+    today_weekday: todayDay,
+    parties: enriched,
+    due_today_count: enriched.filter((p) => p.is_due_today && !p.reminded_today).length,
+    stuck_15d_count: enriched.filter((p) => p.days_since_payment >= 15).length,
+    due_cheques: dueCheques
+  };
+}
+
+function shiftDateIso(ymd, days) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + days)).toISOString().slice(0, 10);
+}
+
+// ── Monthly / Date-Range Analytics & Stuck Aging Summary ─────────────────────
+function getAnalytics({ from = '', to = '' } = {}) {
+  const today = todayPkt();
+  const startDate = from ? sanitizeDate(from) : `${today.slice(0, 8)}01`;
+  const endDate = to ? sanitizeDate(to) : today;
+
+  const billAgg = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_sales,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN 1 END) AS cash_sales_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_sales,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN 1 END) AS credit_sales_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale_return' THEN total_amount ELSE 0 END), 0) AS sale_returns,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_purchases,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_purchases,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase_return' THEN total_amount ELSE 0 END), 0) AS purchase_returns,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 1 THEN 1 END) AS void_bills_count
+    FROM wholesale_bills
+    WHERE bill_date >= ? AND bill_date <= ?
+  `).get(startDate, endDate);
+
+  const daybookAgg = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN direction = 'in' AND payment_mode = 'cash' THEN amount ELSE 0 END), 0) AS cash_in,
+      COALESCE(SUM(CASE WHEN direction = 'in' AND payment_mode = 'online' THEN amount ELSE 0 END), 0) AS online_in,
+      COALESCE(SUM(CASE WHEN direction = 'in' AND payment_mode = 'discount' THEN amount ELSE 0 END), 0) AS discount_in,
+      COALESCE(SUM(CASE WHEN direction = 'out' AND payment_mode = 'cash' THEN amount ELSE 0 END), 0) AS cash_out,
+      COALESCE(SUM(CASE WHEN direction = 'out' AND payment_mode = 'online' THEN amount ELSE 0 END), 0) AS online_out,
+      COALESCE(SUM(CASE WHEN direction = 'out' AND payment_mode = 'discount' THEN amount ELSE 0 END), 0) AS discount_out,
+      COALESCE(SUM(CASE WHEN direction = 'out' AND party_id IS NULL AND payment_mode != 'discount' THEN amount ELSE 0 END), 0) AS shop_expenses
+    FROM wholesale_daybook
+    WHERE entry_date >= ? AND entry_date <= ?
+  `).get(startDate, endDate);
+
+  // Daily breakdown rows across [startDate..endDate]
+  const dailyBills = db.prepare(`
+    SELECT
+      bill_date AS dt,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END) AS cash_sales,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_sales,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' THEN total_amount ELSE 0 END) AS purchases
+    FROM wholesale_bills
+    WHERE bill_date >= ? AND bill_date <= ?
+    GROUP BY bill_date
+  `).all(startDate, endDate);
+
+  const dailyDaybook = db.prepare(`
+    SELECT
+      entry_date AS dt,
+      SUM(CASE WHEN direction = 'in' AND payment_mode != 'discount' THEN amount ELSE 0 END) AS total_in,
+      SUM(CASE WHEN direction = 'out' AND payment_mode != 'discount' THEN amount ELSE 0 END) AS total_out,
+      SUM(CASE WHEN direction = 'out' AND party_id IS NULL AND payment_mode != 'discount' THEN amount ELSE 0 END) AS expenses
+    FROM wholesale_daybook
+    WHERE entry_date >= ? AND entry_date <= ?
+    GROUP BY entry_date
+  `).all(startDate, endDate);
+
+  const dayMap = new Map();
+  for (const r of dailyBills) {
+    dayMap.set(r.dt, {
+      date: r.dt,
+      cash_sales: r.cash_sales || 0,
+      credit_sales: r.credit_sales || 0,
+      purchases: r.purchases || 0,
+      total_in: 0,
+      total_out: 0,
+      expenses: 0
+    });
+  }
+  for (const r of dailyDaybook) {
+    const cur = dayMap.get(r.dt) || { date: r.dt, cash_sales: 0, credit_sales: 0, purchases: 0, total_in: 0, total_out: 0, expenses: 0 };
+    cur.total_in = r.total_in || 0;
+    cur.total_out = r.total_out || 0;
+    cur.expenses = r.expenses || 0;
+    dayMap.set(r.dt, cur);
+  }
+  const dailyRows = Array.from(dayMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+
+  // Receivable Aging Buckets
+  const receivables = listParties({ type: 'receivable' });
+  const aging = {
+    fresh_0_7: { count: 0, amount: 0 },
+    due_8_14: { count: 0, amount: 0 },
+    warning_15_30: { count: 0, amount: 0 },
+    stuck_30_plus: { count: 0, amount: 0 }
+  };
+  for (const p of receivables) {
+    const d = p.days_since_payment;
+    if (d > 30) { aging.stuck_30_plus.count += 1; aging.stuck_30_plus.amount += p.net_balance; }
+    else if (d >= 15) { aging.warning_15_30.count += 1; aging.warning_15_30.amount += p.net_balance; }
+    else if (d >= 8) { aging.due_8_14.count += 1; aging.due_8_14.amount += p.net_balance; }
+    else { aging.fresh_0_7.count += 1; aging.fresh_0_7.amount += p.net_balance; }
+  }
+
+  return {
+    from: startDate,
+    to: endDate,
+    bills: billAgg,
+    daybook: daybookAgg,
+    net_total_sales: (billAgg.cash_sales || 0) + (billAgg.credit_sales || 0) - (billAgg.sale_returns || 0),
+    net_total_purchases: (billAgg.credit_purchases || 0) + (billAgg.cash_purchases || 0) - (billAgg.purchase_returns || 0),
+    daily_rows: dailyRows,
+    aging,
+    stuck_parties: receivables.filter((p) => p.days_since_payment >= 15).sort((a, b) => b.days_since_payment - a.days_since_payment)
+  };
 }
 
 // ── Daily Cross-Check Summary & Bulk Verify ──────────────────────────────────
@@ -847,13 +1502,14 @@ function getDailySummary(dateStr) {
 
   const billStats = db.prepare(`
     SELECT
-      COUNT(CASE WHEN bill_category = 'sale' AND payment_terms = 'cash' THEN 1 END) AS cash_sales_count,
-      COALESCE(SUM(CASE WHEN bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_sales_total,
-      COUNT(CASE WHEN bill_category = 'sale' AND payment_terms = 'credit' THEN 1 END) AS credit_sales_count,
-      COALESCE(SUM(CASE WHEN bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_sales_total,
-      COUNT(CASE WHEN bill_category = 'purchase' THEN 1 END) AS purchases_count,
-      COALESCE(SUM(CASE WHEN bill_category = 'purchase' THEN total_amount ELSE 0 END), 0) AS purchases_total,
-      COALESCE(SUM(CASE WHEN bill_category = 'purchase' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_purchases_total,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN 1 END) AS cash_sales_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_sales_total,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN 1 END) AS credit_sales_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_sales_total,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' THEN 1 END) AS purchases_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' THEN total_amount ELSE 0 END), 0) AS purchases_total,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_purchases_total,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 1 THEN 1 END) AS void_bills_count,
       COUNT(*) AS total_bills_count,
       COUNT(CASE WHEN is_verified = 1 THEN 1 END) AS verified_bills_count
     FROM wholesale_bills
@@ -864,8 +1520,10 @@ function getDailySummary(dateStr) {
     SELECT
       COALESCE(SUM(CASE WHEN direction = 'in' AND payment_mode = 'cash' THEN amount ELSE 0 END), 0) AS cash_in,
       COALESCE(SUM(CASE WHEN direction = 'in' AND payment_mode = 'online' THEN amount ELSE 0 END), 0) AS online_in,
+      COALESCE(SUM(CASE WHEN direction = 'in' AND payment_mode = 'discount' THEN amount ELSE 0 END), 0) AS discount_in,
       COALESCE(SUM(CASE WHEN direction = 'out' AND payment_mode = 'cash' THEN amount ELSE 0 END), 0) AS cash_out,
       COALESCE(SUM(CASE WHEN direction = 'out' AND payment_mode = 'online' THEN amount ELSE 0 END), 0) AS online_out,
+      COALESCE(SUM(CASE WHEN direction = 'out' AND payment_mode = 'discount' THEN amount ELSE 0 END), 0) AS discount_out,
       COUNT(*) AS total_entries_count,
       COUNT(CASE WHEN is_verified = 1 THEN 1 END) AS verified_entries_count
     FROM wholesale_daybook
@@ -873,17 +1531,26 @@ function getDailySummary(dateStr) {
   `).get(d);
 
   const sheetCount = db.prepare('SELECT COUNT(*) AS cnt FROM wholesale_daybook_sheets WHERE sheet_date = ?').get(d)?.cnt || 0;
+  const sequenceCheck = analyzeBillSequence(d);
+
+  const dueChequesCount = db.prepare(
+    "SELECT COUNT(*) AS cnt FROM wholesale_cheques WHERE status = 'pending' AND due_date <= ?"
+  ).get(todayPkt())?.cnt || 0;
 
   const parties = listParties();
   let totalReceivable = 0;
   let receivablePartiesCount = 0;
   let totalPayable = 0;
   let payablePartiesCount = 0;
+  const todayDay = todayWeekdayPkt();
+  let vasooliDueTodayCount = 0;
 
   for (const p of parties) {
     if (p.net_balance > 0.01) {
       totalReceivable += p.net_balance;
       receivablePartiesCount += 1;
+      const isDue = p.vasooli_day === todayDay || (p.vasooli_day === 'Weekly' && p.days_since_payment >= 7) || (!p.vasooli_day && p.days_since_payment >= 7);
+      if (isDue && !p.reminded_today) vasooliDueTodayCount += 1;
     } else if (p.net_balance < -0.01) {
       totalPayable += Math.abs(p.net_balance);
       payablePartiesCount += 1;
@@ -904,6 +1571,9 @@ function getDailySummary(dateStr) {
     closing: getDayClosing(d),
     bills: billStats,
     daybook: daybookStats,
+    sequence_check: sequenceCheck,
+    due_cheques_count: Number(dueChequesCount),
+    vasooli_due_today_count: vasooliDueTodayCount,
     register_sheets_count: Number(sheetCount),
     expected_shop_cash: Math.round(expectedShopCash * 100) / 100,
     verification: {
@@ -946,13 +1616,12 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false } = {}) 
   const summary = getDailySummary(d);
   const partiesAsOfDate = listParties({ upToDate: d });
 
-  // Today's per-party movements so physical shopkeeper sees WHY balance changed today
   const todayBillsByParty = db.prepare(`
     SELECT
       party_id,
-      SUM(CASE WHEN bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_sale,
-      SUM(CASE WHEN bill_category = 'purchase' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_purchase,
-      SUM(CASE WHEN bill_category IN ('sale_return', 'purchase_return') THEN total_amount ELSE 0 END) AS returns_amt
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_sale,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_purchase,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category IN ('sale_return', 'purchase_return') THEN total_amount ELSE 0 END) AS returns_amt
     FROM wholesale_bills
     WHERE bill_date = ? AND party_id IS NOT NULL
     GROUP BY party_id
@@ -963,8 +1632,10 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false } = {}) 
       party_id,
       SUM(CASE WHEN direction = 'in' AND payment_mode = 'cash' THEN amount ELSE 0 END) AS cash_in,
       SUM(CASE WHEN direction = 'in' AND payment_mode = 'online' THEN amount ELSE 0 END) AS online_in,
+      SUM(CASE WHEN direction = 'in' AND payment_mode = 'discount' THEN amount ELSE 0 END) AS discount_in,
       SUM(CASE WHEN direction = 'out' AND payment_mode = 'cash' THEN amount ELSE 0 END) AS cash_out,
-      SUM(CASE WHEN direction = 'out' AND payment_mode = 'online' THEN amount ELSE 0 END) AS online_out
+      SUM(CASE WHEN direction = 'out' AND payment_mode = 'online' THEN amount ELSE 0 END) AS online_out,
+      SUM(CASE WHEN direction = 'out' AND payment_mode = 'discount' THEN amount ELSE 0 END) AS discount_out
     FROM wholesale_daybook
     WHERE entry_date = ? AND party_id IS NOT NULL
     GROUP BY party_id
@@ -982,8 +1653,10 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false } = {}) 
     const tags = moveMap.get(p.party_id) || [];
     if (p.cash_in > 0) tags.push(`-${fmtNum(p.cash_in)} Cash IN`);
     if (p.online_in > 0) tags.push(`-${fmtNum(p.online_in)} Online IN`);
+    if (p.discount_in > 0) tags.push(`-${fmtNum(p.discount_in)} Kassar`);
     if (p.cash_out > 0) tags.push(`-${fmtNum(p.cash_out)} Cash OUT`);
     if (p.online_out > 0) tags.push(`-${fmtNum(p.online_out)} Online OUT`);
+    if (p.discount_out > 0) tags.push(`-${fmtNum(p.discount_out)} Discount`);
     if (tags.length) moveMap.set(p.party_id, tags);
   }
 
@@ -1009,6 +1682,13 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false } = {}) 
     }
   }
 
+  const seq = summary.sequence_check;
+  const seqLine = seq?.missing_numbers?.length > 0
+    ? `⚠️ Missing Bill #: ${seq.missing_numbers.slice(0, 15).join(', ')}`
+    : seq?.series_ranges?.length > 0
+      ? `✅ Bill Series: ${seq.series_ranges.map((r) => `${r.min}..${r.max}`).join(' | ')}${seq.void_count > 0 ? ` (${seq.void_count} Void)` : ''}`
+      : '';
+
   const lines = [
     `🏪 *TRACE WHOLESALE — DAY CLOSE REPORT*`,
     `📅 Date: ${formatReadableDate(d)}${actor ? ` | By: ${actor}` : ''}`,
@@ -1016,8 +1696,9 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false } = {}) 
     `📊 *AAJ KA KHULASA (TODAY SUMMARY)*`,
     `• Cash Bills (${summary.bills.cash_sales_count || 0}): Rs. ${fmtNum(summary.bills.cash_sales_total)}`,
     `• Credit Bills (${summary.bills.credit_sales_count || 0}): Rs. ${fmtNum(summary.bills.credit_sales_total)}`,
+    ...(seqLine ? [`• ${seqLine}`] : []),
     `• Vendor Stock Bills (${summary.bills.purchases_count || 0}): Rs. ${fmtNum(summary.bills.purchases_total)}`,
-    `• DayBook IN: Cash Rs. ${fmtNum(summary.daybook.cash_in)} | Online Rs. ${fmtNum(summary.daybook.online_in)}`,
+    `• DayBook IN: Cash Rs. ${fmtNum(summary.daybook.cash_in)} | Online Rs. ${fmtNum(summary.daybook.online_in)}${summary.daybook.discount_in > 0 ? ` | Kassar Rs. ${fmtNum(summary.daybook.discount_in)}` : ''}`,
     `• DayBook OUT: Cash Rs. ${fmtNum(summary.daybook.cash_out)} | Online Rs. ${fmtNum(summary.daybook.online_out)}`,
     `• Net Shop Cash Flow: Rs. ${fmtNum(summary.expected_shop_cash)}`,
     `━━━━━━━━━━━━━━━━━━━━`,
@@ -1081,6 +1762,7 @@ function getDayCloseInfo(dateStr, { actor = '', includeZero = false } = {}) {
     closing: existing,
     remembered_phone: existing?.whatsapp_phone || getLastSavedWhatsappPhone(),
     live_report_text: live.report_text,
+    sequence_check: live.summary.sequence_check,
     counts: live.counts,
     totals: live.totals
   };
@@ -1150,20 +1832,35 @@ function reopenDay(dateStr, actor = '') {
     SET status = 'reopened', reopened_by = ?, reopened_at = datetime('now', '+5 hours')
     WHERE close_date = ?
   `).run(actor, d);
+
+  writeAuditLog({
+    entity_type: 'day_close',
+    entity_id: existing.id,
+    action: 'REOPEN',
+    summary: `Closed date ${d} reopened for edits`,
+    old_snapshot: { status: existing.status, closed_by: existing.closed_by },
+    new_snapshot: { status: 'reopened' },
+    actor
+  });
+
   return getDayCloseInfo(d, { actor });
 }
 
 module.exports = {
   todayPkt,
+  todayWeekdayPkt,
   saveBase64Photo,
   listParties,
   createParty,
   updateParty,
+  markPartyReminded,
   deleteParty,
   getPartyLedger,
+  analyzeBillSequence,
   listBills,
   createBill,
   updateBill,
+  toggleBillVoid,
   toggleBillVerify,
   deleteBill,
   getDayBook,
@@ -1173,6 +1870,13 @@ module.exports = {
   deleteDayBookEntry,
   addDayBookSheet,
   deleteDayBookSheet,
+  listCheques,
+  createCheque,
+  updateChequeStatus,
+  deleteCheque,
+  getVasooliSchedule,
+  getAnalytics,
+  listAuditLogs,
   getDailySummary,
   verifyAllForDate,
   getDayCloseInfo,

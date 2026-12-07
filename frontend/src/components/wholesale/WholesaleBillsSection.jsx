@@ -16,6 +16,7 @@ export default function WholesaleBillsSection({
   addToast,
   bills = [],
   parties = [],
+  sequenceCheck = null,
   onRefresh,
   onOpenNewParty,
   onPreviewPhoto
@@ -70,32 +71,16 @@ export default function WholesaleBillsSection({
     return current
   }, [selectedPartyObj, amount, paymentTerms, billCategory])
 
-  const handleQuickSwitchTerms = async (bill, nextTerms) => {
-    try {
-      await wsFetch(`/bills/${bill.id}`, {
-        method: 'PUT',
-        token,
-        body: { payment_terms: nextTerms }
-      })
-      addToast(
-        nextTerms === 'credit'
-          ? `📒 Bill #${bill.bill_number} Credit mein shift ho gaya — Party Running Balance update ho gaya!`
-          : `💵 Bill #${bill.bill_number} Cash mein shift ho gaya`,
-        'success'
-      )
-      onRefresh()
-    } catch (err) {
-      addToast(err.message, 'error')
-    }
-  }
-
   const filteredBills = useMemo(() => {
     return bills.filter((b) => {
       const catMatch = isSale
         ? b.bill_category === 'sale' || b.bill_category === 'sale_return'
         : b.bill_category === 'purchase' || b.bill_category === 'purchase_return'
       if (!catMatch) return false
-      if (termsFilter !== 'all' && b.payment_terms !== termsFilter) return false
+      const isVoid = Number(b.is_void) === 1
+      if (termsFilter === 'void' && !isVoid) return false
+      if (termsFilter === 'cash' && (isVoid || b.payment_terms !== 'cash')) return false
+      if (termsFilter === 'credit' && (isVoid || b.payment_terms !== 'credit')) return false
       if (search.trim()) {
         const q = search.trim().toLowerCase()
         return (
@@ -114,7 +99,12 @@ export default function WholesaleBillsSection({
     let returnTotal = 0
     let cashCount = 0
     let creditCount = 0
+    let voidCount = 0
     for (const b of filteredBills) {
+      if (Number(b.is_void) === 1) {
+        voidCount += 1
+        continue
+      }
       const amt = Number(b.total_amount) || 0
       if (b.bill_category.endsWith('_return')) {
         returnTotal += amt
@@ -126,7 +116,7 @@ export default function WholesaleBillsSection({
         creditCount += 1
       }
     }
-    return { cashTotal, creditTotal, returnTotal, cashCount, creditCount }
+    return { cashTotal, creditTotal, returnTotal, cashCount, creditCount, voidCount }
   }, [filteredBills])
 
   const handlePhotoFile = async (file) => {
@@ -204,6 +194,63 @@ export default function WholesaleBillsSection({
     }
   }
 
+  const handleQuickRecordVoid = async (missingNo) => {
+    const targetNo = missingNo || billNumber.trim()
+    if (!targetNo) return addToast('Void mark karne ke liye pehle Bill # likhein', 'error')
+    if (!window.confirm(`Kya physical Bill #${targetNo} cancelled / void hai? (Rs. 0 ke sath serial complete ho jayega)`)) return
+    try {
+      await wsFetch('/bills', {
+        method: 'POST',
+        token,
+        body: {
+          bill_date: selectedDate,
+          bill_number: targetNo,
+          bill_category: isSale ? 'sale' : 'purchase',
+          payment_terms: 'cash',
+          total_amount: 0,
+          is_void: 1,
+          notes: 'Cancelled / Spoiled physical bill'
+        }
+      })
+      addToast(`🚫 Bill #${targetNo} VOID / Cancelled record ho gaya`, 'success')
+      if (!missingNo) setBillNumber(incrementBillNumberHint(targetNo))
+      onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleToggleVoid = async (bill) => {
+    const actionLabel = Number(bill.is_void) ? 'Active restore' : 'VOID / Cancelled mark'
+    if (!window.confirm(`Kya aap Bill #${bill.bill_number} ko ${actionLabel} karna chahte hain?`)) return
+    try {
+      await wsFetch(`/bills/${bill.id}/void`, { method: 'PUT', token })
+      addToast('Bill status update ho gaya', 'success')
+      onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleQuickSwitchTerms = async (bill, nextTerms) => {
+    try {
+      await wsFetch(`/bills/${bill.id}`, {
+        method: 'PUT',
+        token,
+        body: { payment_terms: nextTerms }
+      })
+      addToast(
+        nextTerms === 'credit'
+          ? `📒 Bill #${bill.bill_number} Credit mein shift ho gaya — Party Running Balance update ho gaya!`
+          : `💵 Bill #${bill.bill_number} Cash mein shift ho gaya`,
+        'success'
+      )
+      onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
   const handleSaveEdit = async (e) => {
     e.preventDefault()
     if (!editingBill) return
@@ -256,6 +303,92 @@ export default function WholesaleBillsSection({
 
   return (
     <div onPaste={handlePaste}>
+      {/* Bill Book Sequence Gap & Duplicate Detector Banner (Sales Bills Only) */}
+      {isSale && sequenceCheck && sequenceCheck.total_sale_bills > 0 && (
+        <div
+          style={{
+            background: sequenceCheck.has_issues ? 'rgba(239, 68, 68, 0.09)' : 'rgba(34, 197, 94, 0.08)',
+            border: `1px solid ${sequenceCheck.has_issues ? 'rgba(239, 68, 68, 0.35)' : 'rgba(34, 197, 94, 0.28)'}`,
+            borderRadius: 'var(--radius)',
+            padding: '12px 16px',
+            marginBottom: 14
+          }}
+        >
+          {!sequenceCheck.has_issues ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: '0.82rem' }}>
+              <span style={{ color: 'var(--green)', fontWeight: 700 }}>
+                ✅ Bill Book Serial Sequence Complete:{' '}
+                {sequenceCheck.series_ranges.map((r) => `#${r.min} → #${r.max} (${r.count} bills)`).join('  |  ')}
+                {sequenceCheck.void_count > 0 ? ` • 🚫 ${sequenceCheck.void_count} Void` : ''}
+              </span>
+              <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Zero Missing • Zero Duplicate Bills</span>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--red)' }}>
+                🚨 Physical Bill Book Sequence Cross-Check Alert!
+              </div>
+
+              {sequenceCheck.missing_numbers?.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: '0.79rem' }}>
+                  <span style={{ fontWeight: 700, color: '#f59e0b' }}>
+                    ⚠️ Missing Serial ({sequenceCheck.missing_numbers.length}):
+                  </span>
+                  {sequenceCheck.missing_numbers.slice(0, 20).map((mNo) => (
+                    <span
+                      key={mNo}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid rgba(245, 158, 11, 0.4)',
+                        borderRadius: 8,
+                        padding: '2px 8px'
+                      }}
+                    >
+                      <strong
+                        onClick={() => { setBillNumber(mNo); billNoRef.current?.focus() }}
+                        style={{ cursor: 'pointer', color: '#f59e0b' }}
+                        title="Click to enter this missing bill #"
+                      >
+                        #{mNo}
+                      </strong>
+                      {!isDayClosed && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickRecordVoid(mNo)}
+                          title={`Mark Bill #${mNo} as Cancelled/Void in physical bill book`}
+                          style={{
+                            border: 'none', background: 'rgba(239,68,68,0.15)', color: 'var(--red)',
+                            borderRadius: 4, padding: '1px 5px', fontSize: '0.66rem', fontWeight: 700, cursor: 'pointer'
+                          }}
+                        >
+                          Void
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {sequenceCheck.duplicates?.length > 0 && (
+                <div style={{ fontSize: '0.79rem', color: 'var(--red)', fontWeight: 700 }}>
+                  🔁 Duplicate Bill # (Isi Date Par 2 Dafa Enter Hua): {sequenceCheck.duplicates.map((d) => `#${d}`).join(', ')}
+                </div>
+              )}
+
+              {sequenceCheck.cross_date_duplicates?.length > 0 && (
+                <div style={{ fontSize: '0.78rem', color: '#f97316', fontWeight: 600 }}>
+                  ⚠️ Purani Date Par Pehle Se Maujood Bill #:{' '}
+                  {sequenceCheck.cross_date_duplicates.map((c) => `#${c.bill_number} (${c.other_date})`).join(', ')}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Summary Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 16 }}>
         {isSale && (
@@ -272,14 +405,10 @@ export default function WholesaleBillsSection({
             {fmtRs(totals.creditTotal)}
           </div>
         </div>
-        {!isSale && totals.cashCount > 0 && (
-          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
-            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>💵 CASH VENDOR BILLS ({totals.cashCount})</div>
-            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 4 }}>{fmtRs(totals.cashTotal)}</div>
-          </div>
-        )}
         <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>🧾 TOTAL BILLS ({filteredBills.length})</div>
+          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            🧾 NET TOTAL ({filteredBills.length - totals.voidCount} Active{totals.voidCount > 0 ? ` • ${totals.voidCount} Void` : ''})
+          </div>
           <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 4 }}>
             {fmtRs(totals.cashTotal + totals.creditTotal - totals.returnTotal)}
           </div>
@@ -309,6 +438,16 @@ export default function WholesaleBillsSection({
             </div>
 
             <div style={{ display: 'flex', gap: 6 }}>
+              {isSale && billNumber.trim() && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleQuickRecordVoid()}
+                  style={{ color: 'var(--red)' }}
+                >
+                  🚫 Mark #{billNumber.trim()} Void
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -414,7 +553,6 @@ export default function WholesaleBillsSection({
                   onChange={(e) => {
                     const val = e.target.value
                     setPartyId(val)
-                    // Auto-switch to Credit whenever a Khata Party is selected so Running Balance updates!
                     if (val && paymentTerms === 'cash') {
                       setPaymentTerms('credit')
                     }
@@ -526,11 +664,12 @@ export default function WholesaleBillsSection({
 
       {/* Filter & Search Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {[
             { id: 'all', label: `All (${filteredBills.length})` },
             { id: 'cash', label: '💵 Cash Only' },
-            { id: 'credit', label: '📒 Credit / Khata Only' }
+            { id: 'credit', label: '📒 Credit / Khata Only' },
+            { id: 'void', label: '🚫 Void / Cancelled' }
           ].map((t) => (
             <button
               key={t.id}
@@ -579,44 +718,64 @@ export default function WholesaleBillsSection({
               ) : (
                 filteredBills.map((b) => {
                   const isReturn = b.bill_category.endsWith('_return')
+                  const isVoid = Number(b.is_void) === 1
+                  const isDup = sequenceCheck?.duplicates?.includes(String(b.bill_number || '').trim().toUpperCase())
                   const linkedParty = b.party_id ? partyByIdMap.get(Number(b.party_id)) : null
                   const partyBalBadge = linkedParty ? formatBalanceBadge(linkedParty.net_balance) : null
                   return (
-                    <tr key={b.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
-                      <td style={{ padding: '10px 14px', fontWeight: 700 }}>
+                    <tr
+                      key={b.id}
+                      style={{
+                        borderTop: '1px solid var(--border)',
+                        fontSize: '0.83rem',
+                        opacity: isVoid ? 0.58 : 1
+                      }}
+                    >
+                      <td style={{ padding: '10px 14px', fontWeight: 700, textDecoration: isVoid ? 'line-through' : 'none' }}>
                         #{b.bill_number}
-                        {isReturn && (
+                        {isDup && (
+                          <span style={{ marginLeft: 6, fontSize: '0.65rem', background: 'rgba(239,68,68,0.18)', color: 'var(--red)', padding: '2px 5px', borderRadius: 4 }}>
+                            DUP
+                          </span>
+                        )}
+                        {isReturn && !isVoid && (
                           <span style={{ marginLeft: 6, fontSize: '0.66rem', background: 'rgba(239,68,68,0.14)', color: 'var(--red)', padding: '2px 6px', borderRadius: 4 }}>
                             RETURN
                           </span>
                         )}
                       </td>
                       <td style={{ padding: '10px 14px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span
-                            style={{
-                              padding: '3px 9px',
-                              borderRadius: 12,
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              background: b.payment_terms === 'cash' ? 'rgba(34,197,94,0.14)' : 'rgba(245,158,11,0.15)',
-                              color: b.payment_terms === 'cash' ? 'var(--green)' : '#f59e0b'
-                            }}
-                          >
-                            {b.payment_terms === 'cash' ? '💵 CASH' : '📒 CREDIT'}
+                        {isVoid ? (
+                          <span style={{ padding: '3px 9px', borderRadius: 12, fontSize: '0.7rem', fontWeight: 800, background: 'rgba(239,68,68,0.16)', color: 'var(--red)' }}>
+                            🚫 VOID / CANCELLED
                           </span>
-                          {!isDayClosed && b.party_id && b.payment_terms === 'cash' && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => handleQuickSwitchTerms(b, 'credit')}
-                              title="Is bill ko Party ke Credit Khata / Running Balance mein add karein"
-                              style={{ padding: '2px 7px', fontSize: '0.68rem', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.4)' }}
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span
+                              style={{
+                                padding: '3px 9px',
+                                borderRadius: 12,
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                background: b.payment_terms === 'cash' ? 'rgba(34,197,94,0.14)' : 'rgba(245,158,11,0.15)',
+                                color: b.payment_terms === 'cash' ? 'var(--green)' : '#f59e0b'
+                              }}
                             >
-                              ⇄ Shift to Credit
-                            </button>
-                          )}
-                        </div>
+                              {b.payment_terms === 'cash' ? '💵 CASH' : '📒 CREDIT'}
+                            </span>
+                            {!isDayClosed && b.party_id && b.payment_terms === 'cash' && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleQuickSwitchTerms(b, 'credit')}
+                                title="Is bill ko Party ke Credit Khata / Running Balance mein add karein"
+                                style={{ padding: '2px 7px', fontSize: '0.68rem', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.4)' }}
+                              >
+                                ⇄ Shift to Credit
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: '10px 14px', fontWeight: 600 }}>
                         {b.party_name}
@@ -645,7 +804,7 @@ export default function WholesaleBillsSection({
                         {b.notes || '—'}
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 800 }}>
-                        {fmtRs(b.total_amount)}
+                        {isVoid ? 'Rs. 0 (Void)' : fmtRs(b.total_amount)}
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'center' }}>
                         {b.photo_url ? (
@@ -682,18 +841,30 @@ export default function WholesaleBillsSection({
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'right' }}>
                         {!isDayClosed && (
-                          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                          <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
+                            {!isVoid && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => setEditingBill({ ...b })}
+                                title="Edit Bill"
+                              >
+                                ✏️
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              onClick={() => setEditingBill({ ...b })}
+                              onClick={() => handleToggleVoid(b)}
+                              title={isVoid ? 'Restore Bill' : 'Mark Cancelled / Void'}
                             >
-                              ✏️
+                              {isVoid ? '♻️' : '🚫'}
                             </button>
                             <button
                               type="button"
                               className="btn btn-danger btn-sm"
                               onClick={() => handleDelete(b)}
+                              title="Delete Bill"
                             >
                               🗑️
                             </button>

@@ -10,6 +10,12 @@ import WholesaleBillsSection from '../components/wholesale/WholesaleBillsSection
 import WholesaleDayBookTab from '../components/wholesale/WholesaleDayBookTab'
 import WholesalePartiesTab, { PartyFormModal } from '../components/wholesale/WholesalePartiesTab'
 import WholesaleDayCloseModal from '../components/wholesale/WholesaleDayCloseModal'
+import {
+  WholesaleVasooliTab,
+  WholesaleChequesTab,
+  WholesaleAnalyticsTab,
+  WholesaleAuditTab
+} from '../components/wholesale/WholesaleOpsTabs'
 
 export default function WholesaleManager() {
   const { token, user, addToast } = useApp()
@@ -209,7 +215,11 @@ export default function WholesaleManager() {
           { id: 'sales', label: `🧾 Sales Bills (${salesCount})` },
           { id: 'purchases', label: `📦 Vendor Bills (${vendorCount})` },
           { id: 'daybook', label: `📒 Day Book (${daybookCount})` },
-          { id: 'parties', label: `👥 Parties & Khata (${parties.length})` }
+          { id: 'parties', label: `👥 Parties & Khata (${parties.length})` },
+          { id: 'vasooli', label: `📅 Vasooli Reminders${summary?.vasooli_due_today_count > 0 ? ` (${summary.vasooli_due_today_count})` : ''}` },
+          { id: 'cheques', label: `🏦 PDC Cheques${summary?.due_cheques_count > 0 ? ` (${summary.due_cheques_count} Due)` : ''}` },
+          { id: 'analytics', label: '📈 Monthly & Aging' },
+          ...(isAdmin ? [{ id: 'audit', label: '🛡️ Audit Log' }] : [])
         ].map((t) => (
           <button
             key={t.id}
@@ -362,6 +372,7 @@ export default function WholesaleManager() {
           addToast={addToast}
           bills={bills}
           parties={parties}
+          sequenceCheck={summary?.sequence_check}
           onRefresh={refreshAll}
           onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
@@ -412,6 +423,42 @@ export default function WholesaleManager() {
           onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
           onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+        />
+      )}
+
+      {/* TAB 6: WEEKLY VASOOLI & PAYMENT REMINDERS */}
+      {activeTab === 'vasooli' && (
+        <WholesaleVasooliTab
+          token={token}
+          addToast={addToast}
+          onRefreshAll={refreshAll}
+        />
+      )}
+
+      {/* TAB 7: POST-DATED CHEQUES (PDC) */}
+      {activeTab === 'cheques' && (
+        <WholesaleChequesTab
+          token={token}
+          addToast={addToast}
+          parties={parties}
+          onRefreshAll={refreshAll}
+          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+        />
+      )}
+
+      {/* TAB 8: MONTHLY & AGING ANALYTICS */}
+      {activeTab === 'analytics' && (
+        <WholesaleAnalyticsTab
+          token={token}
+          addToast={addToast}
+        />
+      )}
+
+      {/* TAB 9: ADMIN AUDIT LOG */}
+      {activeTab === 'audit' && isAdmin && (
+        <WholesaleAuditTab
+          token={token}
+          addToast={addToast}
         />
       )}
 

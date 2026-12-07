@@ -1,5 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react'
-import { fmtRs, formatBalanceBadge, wsFetch } from './wholesaleHelpers'
+import {
+  WEEKDAY_OPTIONS,
+  fmtRs,
+  formatBalanceBadge,
+  wsFetch,
+  openWhatsAppDirect,
+  printHtmlDocument
+} from './wholesaleHelpers'
 
 export function PartyFormModal({ initialParty, defaultType = 'customer', token, addToast, onClose, onSaved }) {
   const isEdit = Boolean(initialParty?.id)
@@ -12,6 +19,8 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
     opening_balance: isEdit ? (initialParty?.opening_balance ?? '') : '',
     opening_balance_type: isEdit ? (initialParty?.opening_balance_type || 'receivable') : '',
     confirm_zero_balance: isEdit && Number(initialParty?.opening_balance) === 0,
+    vasooli_day: initialParty?.vasooli_day || '',
+    credit_limit: initialParty?.credit_limit ?? '',
     notes: initialParty?.notes || ''
   }))
   const [saving, setSaving] = useState(false)
@@ -103,13 +112,40 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
             </div>
           </div>
 
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <label className="form-label">WhatsApp / Phone Number</label>
+              <input
+                className="form-input"
+                placeholder="e.g. 03001234567"
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label">Weekly Vasooli Day</label>
+              <select
+                className="form-select"
+                value={form.vasooli_day}
+                onChange={(e) => setForm({ ...form, vasooli_day: e.target.value })}
+              >
+                {WEEKDAY_OPTIONS.map((w) => (
+                  <option key={w.value} value={w.value}>{w.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div>
-            <label className="form-label">WhatsApp / Phone Number</label>
+            <label className="form-label">Credit Limit Alert (Optional Rs)</label>
             <input
+              type="number"
+              min="0"
+              step="any"
               className="form-input"
-              placeholder="e.g. 03001234567"
-              value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              placeholder="e.g. 500000 (0 = No Limit)"
+              value={form.credit_limit}
+              onChange={(e) => setForm({ ...form, credit_limit: e.target.value })}
             />
           </div>
 
@@ -214,11 +250,11 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
     if (partyId) loadLedger()
   }, [partyId, fromDate, toDate])
 
-  const copyPartyWhatsappStatement = () => {
-    if (!ledger) return
+  const buildWhatsappStatementText = () => {
+    if (!ledger) return ''
     const p = ledger.party
     const badge = formatBalanceBadge(ledger.closing_balance)
-    const recent = ledger.entries.slice(-10)
+    const recent = ledger.entries.slice(-15)
     const lines = [
       `📒 *KHATA STATEMENT — ${p.name}${p.city ? ` (${p.city})` : ''}*`,
       `Current Balance: *${badge.text}*`,
@@ -232,8 +268,84 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
         return `• ${r.tx_date} | ${r.type_label}${r.ref_no ? ` #${r.ref_no}` : ''}: ${amtStr} → Bal: ${formatBalanceBadge(r.running_balance).text}`
       })
     ]
-    navigator.clipboard.writeText(lines.join('\n'))
+    return lines.join('\n')
+  }
+
+  const copyPartyWhatsappStatement = () => {
+    const text = buildWhatsappStatementText()
+    if (!text) return
+    navigator.clipboard.writeText(text)
     addToast('📋 Party Khata statement WhatsApp ke liye copy ho gayi!', 'success')
+  }
+
+  const sendPartyWhatsappDirect = () => {
+    if (!ledger) return
+    const text = buildWhatsappStatementText()
+    openWhatsAppDirect(ledger.party.phone, text, addToast)
+  }
+
+  const handlePrintPdf = () => {
+    if (!ledger) return
+    const p = ledger.party
+    const closingBadge = formatBalanceBadge(ledger.closing_balance)
+    const bfBadge = formatBalanceBadge(ledger.brought_forward)
+
+    const rowsHtml = ledger.entries.map((r) => `
+      <tr>
+        <td>${r.tx_date}</td>
+        <td>${r.type_label}</td>
+        <td>${r.ref_no ? `#${r.ref_no}` : '—'}</td>
+        <td>${(r.description || '—').replace(/</g, '&lt;')}</td>
+        <td class="right dr">${r.debit > 0 ? fmtRs(r.debit) : '—'}</td>
+        <td class="right cr">${r.credit > 0 ? fmtRs(r.credit) : '—'}</td>
+        <td class="right"><strong>${formatBalanceBadge(r.running_balance).text}</strong></td>
+      </tr>
+    `).join('')
+
+    const bodyHtml = `
+      <div class="header">
+        <div>
+          <div class="brand">🏪 TRACE WHOLESALE — KHATA STATEMENT</div>
+          <div class="sub">Party: <strong>${p.name}</strong> ${p.city ? `(${p.city})` : ''} ${p.phone ? `• 📞 ${p.phone}` : ''}</div>
+          <div class="sub">Period: ${fromDate || 'Start'} to ${toDate || 'Today'}</div>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:11px; color:#6b7280;">CURRENT CLOSING BALANCE</div>
+          <div style="font-size:18px; font-weight:800; color:${ledger.closing_balance > 0 ? '#15803d' : ledger.closing_balance < 0 ? '#b91c1c' : '#374151'};">
+            ${closingBadge.text}
+          </div>
+        </div>
+      </div>
+
+      <div class="cards">
+        <div class="card"><div class="card-label">Opening / Brought Fwd</div><div class="card-val">${bfBadge.text}</div></div>
+        <div class="card"><div class="card-label">Period Debit (+Lene)</div><div class="card-val dr">${fmtRs(ledger.period_debit)}</div></div>
+        <div class="card"><div class="card-label">Period Credit (-Jama)</div><div class="card-val cr">${fmtRs(ledger.period_credit)}</div></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th><th>Transaction</th><th>Bill / Ref #</th><th>Note</th>
+            <th class="right">Debit (+Lene)</th><th class="right">Credit (-Jama)</th><th class="right">Running Balance</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="background:#f9fafb; font-weight:700;">
+            <td>${fromDate || 'Opening'}</td>
+            <td colspan="5">Opening / Brought Forward Balance</td>
+            <td class="right">${bfBadge.text}</td>
+          </tr>
+          ${rowsHtml}
+        </tbody>
+      </table>
+
+      <div class="footer">
+        <span>Generated by TRACE WHOLESALE ERP</span>
+        <span>Printed: ${new Date().toLocaleString()}</span>
+      </div>
+    `
+    printHtmlDocument(`Khata Statement — ${p.name}`, bodyHtml)
   }
 
   return (
@@ -269,8 +381,14 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                 Closing: {formatBalanceBadge(ledger.closing_balance).text}
               </span>
             )}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handlePrintPdf} disabled={loading || !ledger}>
+              🖨️ Print / PDF
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={sendPartyWhatsappDirect} disabled={loading || !ledger} style={{ background: '#16a34a', borderColor: '#16a34a' }}>
+              📲 Send WhatsApp
+            </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={copyPartyWhatsappStatement}>
-              📋 Copy for WhatsApp
+              📋 Copy
             </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
           </div>
@@ -529,11 +647,23 @@ export default function WholesalePartiesTab({
                           >
                             {p.name}
                           </span>
-                          {p.last_activity_date && (
-                            <span style={{ fontSize: '0.69rem', color: 'var(--text-muted)', fontWeight: 400 }}>
-                              Last: {p.last_activity_date}
-                            </span>
-                          )}
+                          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 2 }}>
+                            {p.last_activity_date && (
+                              <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+                                Last: {p.last_activity_date}
+                              </span>
+                            )}
+                            {p.vasooli_day && (
+                              <span style={{ fontSize: '0.65rem', background: 'rgba(59,130,246,0.12)', color: '#3b82f6', padding: '1px 6px', borderRadius: 6, fontWeight: 700 }}>
+                                📅 {p.vasooli_day}
+                              </span>
+                            )}
+                            {p.over_credit_limit && (
+                              <span style={{ fontSize: '0.65rem', background: 'rgba(239,68,68,0.14)', color: 'var(--red)', padding: '1px 6px', borderRadius: 6, fontWeight: 700 }}>
+                                🚨 Over Limit
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </td>
                       <td style={{ padding: '12px 14px' }}>
