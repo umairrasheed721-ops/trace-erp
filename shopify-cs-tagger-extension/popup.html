@@ -139,12 +139,76 @@
       padding: 1px 4px;
       border-radius: 3px;
     }
+    .module-card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.76rem;
+      color: #e2e8f0;
+      font-weight: 600;
+    }
+    .toggle-sub {
+      font-size: 0.65rem;
+      color: #94a3b8;
+      font-weight: 400;
+      display: block;
+    }
+    .size-pills {
+      display: flex;
+      gap: 4px;
+    }
+    .size-pill {
+      background: #0f172a;
+      color: #94a3b8;
+      border: 1px solid #334155;
+      border-radius: 5px;
+      padding: 3px 8px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .size-pill.active {
+      background: #0284c7;
+      color: #ffffff;
+      border-color: #38bdf8;
+    }
   </style>
 </head>
 <body>
   <div class="header">
     <h3>⚡ TRACE CS Assistant</h3>
-    <span class="status-badge">🟢 ERP Connected</span>
+    <span class="status-badge">🟢 v1.2.3</span>
+  </div>
+
+  <div class="module-card">
+    <div class="section-title" style="margin-bottom: 2px;">This Laptop Modules</div>
+    <label class="toggle-row" for="toggle-order-detail" style="cursor: pointer; margin: 0;">
+      <span>Inside Order Assistant <span class="toggle-sub">Floating widget inside order page</span></span>
+      <input type="checkbox" id="toggle-order-detail" checked />
+    </label>
+    <label class="toggle-row" for="toggle-order-list" style="cursor: pointer; margin: 0;">
+      <span>Orders List Row Actions <span class="toggle-sub">Off = Fast speed on Windows</span></span>
+      <input type="checkbox" id="toggle-order-list" checked />
+    </label>
+    <div class="toggle-row" style="margin-top: 2px;">
+      <span>Widget Size</span>
+      <div class="size-pills" id="size-pills">
+        <button type="button" class="size-pill" data-size="full">Full</button>
+        <button type="button" class="size-pill" data-size="compact">Compact</button>
+        <button type="button" class="size-pill" data-size="mini">Mini</button>
+      </div>
+    </div>
   </div>
 
   <div class="input-group">

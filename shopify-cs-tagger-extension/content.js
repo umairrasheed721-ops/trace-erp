@@ -26,6 +26,164 @@
     { label: '🔁 Re-attempt Req', note: 'CS: Re-attempt requested with courier.' }
   ];
 
+  const WIDGET_VERSION = '10.9';
+  const SIZE_MODES = ['full', 'compact', 'mini'];
+  const MINI_KEEP_TAGS = new Set(['WhatsApp', 'Ready to Book', 'Cancel Request', 'Hold']);
+
+  const moduleConfig = {
+    orderDetail: true,
+    orderList: true,
+    widgetSize: 'full'
+  };
+
+  function getSavedWidgetSize() {
+    try {
+      const local = localStorage.getItem('trace_cs_widget_size');
+      if (SIZE_MODES.includes(local)) return local;
+    } catch (e) {}
+    return SIZE_MODES.includes(moduleConfig.widgetSize) ? moduleConfig.widgetSize : 'full';
+  }
+
+  function applyWidgetSizeMode(bar, mode) {
+    if (!bar) return;
+    const safeMode = SIZE_MODES.includes(mode) ? mode : 'full';
+    bar.setAttribute('data-size', safeMode);
+
+    const sizeBtn = bar.querySelector('#trace-cs-size-btn');
+    const titleSpan = bar.querySelector('#trace-cs-title-text');
+    const banner = bar.querySelector('#trace-cs-tracking-banner');
+    const tagsLabel = bar.querySelector('#trace-cs-tags-label');
+    const notesWrap = bar.querySelector('#trace-cs-notes-wrap');
+    const confirmBtn = bar.querySelector('#trace-cs-confirm-btn');
+    const waBtn = bar.querySelector('#trace-cs-wa-btn');
+    const simBtn = bar.querySelector('#trace-cs-sim-btn');
+    const tagBtns = bar.querySelectorAll('.trace-tag-btn');
+
+    if (safeMode === 'mini') {
+      bar.style.setProperty('width', '164px', 'important');
+      bar.style.setProperty('padding', '5px 7px', 'important');
+      bar.style.setProperty('gap', '4px', 'important');
+      if (titleSpan) titleSpan.textContent = '⚡ CS';
+      if (sizeBtn) sizeBtn.textContent = 'Mini';
+      if (banner) banner.style.setProperty('display', 'none', 'important');
+      if (tagsLabel) tagsLabel.style.setProperty('display', 'none', 'important');
+      if (notesWrap) notesWrap.style.setProperty('display', 'none', 'important');
+      tagBtns.forEach(btn => {
+        const keep = MINI_KEEP_TAGS.has(btn.getAttribute('data-tag'));
+        btn.style.setProperty('display', keep ? 'block' : 'none', 'important');
+        btn.style.setProperty('font-size', '8.5px', 'important');
+        btn.style.setProperty('padding', '3px 2px', 'important');
+      });
+      if (confirmBtn) {
+        confirmBtn.style.setProperty('font-size', '9px', 'important');
+        confirmBtn.style.setProperty('padding', '4px', 'important');
+        confirmBtn.textContent = '📦 Confirm';
+      }
+      if (waBtn) {
+        waBtn.style.setProperty('font-size', '9px', 'important');
+        waBtn.style.setProperty('padding', '4px 2px', 'important');
+        waBtn.textContent = '💬 WA';
+      }
+      if (simBtn) {
+        simBtn.style.setProperty('font-size', '9px', 'important');
+        simBtn.style.setProperty('padding', '4px 2px', 'important');
+        simBtn.textContent = '📞 Call';
+      }
+    } else if (safeMode === 'compact') {
+      bar.style.setProperty('width', '196px', 'important');
+      bar.style.setProperty('padding', '6px 8px', 'important');
+      bar.style.setProperty('gap', '4px', 'important');
+      if (titleSpan) titleSpan.textContent = '⚡ CS';
+      if (sizeBtn) sizeBtn.textContent = 'Compact';
+      if (banner) banner.style.setProperty('display', 'flex', 'important');
+      if (tagsLabel) tagsLabel.style.setProperty('display', 'block', 'important');
+      if (notesWrap) notesWrap.style.setProperty('display', 'none', 'important');
+      tagBtns.forEach(btn => {
+        btn.style.setProperty('display', 'block', 'important');
+        btn.style.setProperty('font-size', '8.5px', 'important');
+        btn.style.setProperty('padding', '3px 2px', 'important');
+      });
+      if (confirmBtn) {
+        confirmBtn.style.setProperty('font-size', '9.5px', 'important');
+        confirmBtn.style.setProperty('padding', '5px', 'important');
+        confirmBtn.textContent = '📦 Confirm Order';
+      }
+      if (waBtn) {
+        waBtn.style.setProperty('font-size', '9px', 'important');
+        waBtn.style.setProperty('padding', '5px 3px', 'important');
+        waBtn.textContent = '💬 WA App';
+      }
+      if (simBtn) {
+        simBtn.style.setProperty('font-size', '9px', 'important');
+        simBtn.style.setProperty('padding', '5px 3px', 'important');
+        simBtn.textContent = '📞 SIM Call';
+      }
+    } else {
+      bar.style.setProperty('width', '240px', 'important');
+      bar.style.setProperty('padding', '8px 10px', 'important');
+      bar.style.setProperty('gap', '6px', 'important');
+      if (titleSpan) titleSpan.textContent = '⚡ CS ASSISTANT';
+      if (sizeBtn) sizeBtn.textContent = 'Full';
+      if (banner) banner.style.setProperty('display', 'flex', 'important');
+      if (tagsLabel) tagsLabel.style.setProperty('display', 'block', 'important');
+      if (notesWrap) notesWrap.style.setProperty('display', 'block', 'important');
+      tagBtns.forEach(btn => {
+        btn.style.setProperty('display', 'block', 'important');
+        btn.style.setProperty('font-size', '9.5px', 'important');
+        btn.style.setProperty('padding', '4px 2px', 'important');
+      });
+      if (confirmBtn) {
+        confirmBtn.style.setProperty('font-size', '10.5px', 'important');
+        confirmBtn.style.setProperty('padding', '7px', 'important');
+        confirmBtn.textContent = '📦 Send Order Confirmation';
+      }
+      if (waBtn) {
+        waBtn.style.setProperty('font-size', '10px', 'important');
+        waBtn.style.setProperty('padding', '6px 4px', 'important');
+        waBtn.textContent = '💬 WhatsApp App';
+      }
+      if (simBtn) {
+        simBtn.style.setProperty('font-size', '10px', 'important');
+        simBtn.style.setProperty('padding', '6px 4px', 'important');
+        simBtn.textContent = '📞 Direct SIM Call';
+      }
+    }
+  }
+
+  function removeAllOrderListRowActions() {
+    document.querySelectorAll('.trace-row-action-bar').forEach(el => el.remove());
+    document.querySelectorAll('[data-trace-cs-injected]').forEach(el => el.removeAttribute('data-trace-cs-injected'));
+  }
+
+  // Lightweight concurrency limiter for Orders List ERP fetches (prevents Windows CPU/network spikes)
+  const MAX_CONCURRENT_INFO_FETCHES = 4;
+  let activeInfoFetches = 0;
+  const infoFetchQueue = [];
+
+  function enqueueOrderInfoFetch(task) {
+    return new Promise((resolve) => {
+      const run = () => {
+        activeInfoFetches++;
+        Promise.resolve()
+          .then(task)
+          .catch(() => {})
+          .finally(() => {
+            activeInfoFetches--;
+            resolve();
+            if (infoFetchQueue.length > 0 && activeInfoFetches < MAX_CONCURRENT_INFO_FETCHES) {
+              const next = infoFetchQueue.shift();
+              next();
+            }
+          });
+      };
+      if (activeInfoFetches < MAX_CONCURRENT_INFO_FETCHES) {
+        run();
+      } else {
+        infoFetchQueue.push(run);
+      }
+    });
+  }
+
   function extractShopifyOrderId() {
     const url = window.location.href;
     const match = url.match(/\/orders\/(\d+)/);
@@ -691,20 +849,26 @@
 
   async function injectTaggingWidget() {
     const oldBar = document.getElementById('trace-cs-tagger-bar');
-    if (oldBar) {
-      if (oldBar.getAttribute('data-version') === '10.7') return;
-      oldBar.remove();
+    if (!moduleConfig.orderDetail) {
+      if (oldBar) oldBar.remove();
+      return;
     }
 
     const orderId = extractShopifyOrderId();
     if (!orderId) return;
+
+    if (oldBar) {
+      if (oldBar.getAttribute('data-version') === WIDGET_VERSION && oldBar.getAttribute('data-order-id') === orderId) return;
+      oldBar.remove();
+    }
 
     const orderName = extractShopifyOrderName() || `#${orderId.slice(-6)}`;
     const initialWaUrl = buildRichWhatsAppLink(null, orderName);
 
     const bar = document.createElement('div');
     bar.id = 'trace-cs-tagger-bar';
-    bar.setAttribute('data-version', '10.8');
+    bar.setAttribute('data-version', WIDGET_VERSION);
+    bar.setAttribute('data-order-id', orderId);
     bar.className = 'trace-cs-tagger-bar';
 
     bar.style.cssText = `
@@ -741,10 +905,13 @@
     } catch (err) {}
 
     let html = `
-      <div id="trace-cs-drag-handle" style="display: flex !important; align-items: center !important; justify-content: space-between !important; border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important; padding-bottom: 5px !important; height: auto !important; cursor: grab !important;" title="Click & Drag to move screen position">
-        <span style="font-weight: 800 !important; font-size: 11px !important; color: #38bdf8 !important;">⚡ CS ASSISTANT</span>
-        <span id="trace-cs-order-name" style="font-size: 10.5px !important; font-weight: 700 !important; color: #38bdf8 !important; font-family: monospace !important; background: rgba(56, 189, 248, 0.15) !important; border: 1px solid rgba(56, 189, 248, 0.4) !important; padding: 1px 6px !important; border-radius: 4px !important;">${orderName}</span>
-        <button type="button" id="trace-cs-min-btn" style="background: transparent !important; border: none !important; color: #94a3b8 !important; font-size: 14px !important; font-weight: bold !important; cursor: pointer !important; padding: 0 4px !important;" title="Minimize/Expand">—</button>
+      <div id="trace-cs-drag-handle" style="display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 4px !important; border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important; padding-bottom: 5px !important; height: auto !important; cursor: grab !important;" title="Click & Drag to move screen position">
+        <span id="trace-cs-title-text" style="font-weight: 800 !important; font-size: 11px !important; color: #38bdf8 !important; white-space: nowrap !important;">⚡ CS ASSISTANT</span>
+        <span id="trace-cs-order-name" style="font-size: 10.5px !important; font-weight: 700 !important; color: #38bdf8 !important; font-family: monospace !important; background: rgba(56, 189, 248, 0.15) !important; border: 1px solid rgba(56, 189, 248, 0.4) !important; padding: 1px 5px !important; border-radius: 4px !important;">${orderName}</span>
+        <div style="display: flex !important; align-items: center !important; gap: 3px !important;">
+          <button type="button" id="trace-cs-size-btn" style="background: rgba(56, 189, 248, 0.15) !important; border: 1px solid rgba(56, 189, 248, 0.35) !important; border-radius: 4px !important; color: #38bdf8 !important; font-size: 9px !important; font-weight: 700 !important; cursor: pointer !important; padding: 1px 4px !important; line-height: 1.2 !important;" title="Switch Size: Full / Compact / Mini">Full</button>
+          <button type="button" id="trace-cs-min-btn" style="background: transparent !important; border: none !important; color: #94a3b8 !important; font-size: 14px !important; font-weight: bold !important; cursor: pointer !important; padding: 0 4px !important;" title="Minimize/Expand">—</button>
+        </div>
       </div>
 
       <div id="trace-cs-tracking-banner" style="font-size: 9.5px !important; color: #93c5fd !important; background: rgba(59, 130, 246, 0.12) !important; border: 1px solid rgba(59, 130, 246, 0.3) !important; padding: 4px 6px !important; border-radius: 6px !important; display: flex !important; align-items: center !important; justify-content: space-between !important;">
@@ -752,7 +919,7 @@
       </div>
 
       <div id="trace-cs-body" style="display: block !important; height: auto !important; min-height: 0 !important; max-height: fit-content !important;">
-        <div style="font-size: 9px !important; font-weight: 700 !important; color: #64748b !important; text-transform: uppercase !important; margin-bottom: 3px !important;">Tag Buttons:</div>
+        <div id="trace-cs-tags-label" style="font-size: 9px !important; font-weight: 700 !important; color: #64748b !important; text-transform: uppercase !important; margin-bottom: 3px !important;">Tag Buttons:</div>
         <div style="display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 4px !important; height: auto !important; margin-bottom: 6px !important;">
     `;
 
@@ -767,8 +934,9 @@
     html += `
         </div>
 
-        <div style="font-size: 9px !important; font-weight: 700 !important; color: #64748b !important; text-transform: uppercase !important; margin-bottom: 3px !important;">Quick Notes:</div>
-        <div style="display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 4px !important; height: auto !important; margin-bottom: 6px !important;">
+        <div id="trace-cs-notes-wrap">
+          <div style="font-size: 9px !important; font-weight: 700 !important; color: #64748b !important; text-transform: uppercase !important; margin-bottom: 3px !important;">Quick Notes:</div>
+          <div style="display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 4px !important; height: auto !important; margin-bottom: 6px !important;">
     `;
 
     QUICK_NOTES.forEach(qn => {
@@ -780,6 +948,7 @@
     });
 
     html += `
+          </div>
         </div>
 
         <div id="trace-cs-confirm-container" style="display: block !important; margin-top: 6px !important;">
@@ -821,6 +990,21 @@
         const isHidden = body.style.display === 'none';
         body.style.display = isHidden ? 'block' : 'none';
         minBtn.innerText = isHidden ? '—' : '+';
+      });
+    }
+
+    // Size Mode Cycle (Full -> Compact -> Mini)
+    applyWidgetSizeMode(bar, getSavedWidgetSize());
+    const sizeBtn = bar.querySelector('#trace-cs-size-btn');
+    if (sizeBtn) {
+      sizeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const current = bar.getAttribute('data-size') || 'full';
+        const next = SIZE_MODES[(SIZE_MODES.indexOf(current) + 1) % SIZE_MODES.length];
+        moduleConfig.widgetSize = next;
+        try { localStorage.setItem('trace_cs_widget_size', next); } catch (err) {}
+        try { chrome.storage.local.set({ trace_widget_size: next }); } catch (err) {}
+        applyWidgetSizeMode(bar, next);
       });
     }
 
@@ -972,6 +1156,8 @@
   // ORDERS LIST VIEW — DIRECT WHATSAPP RICH CHAT LINK + READY TO BOOK
   // -------------------------------------------------------------
   function injectOrderListRowActions() {
+    if (!moduleConfig.orderList) return;
+    if (extractShopifyOrderId()) return; // Skip list scanning on inside-order page
     const orderLinks = document.querySelectorAll('a[href*="/orders/"]');
     orderLinks.forEach(link => {
       if (link.getAttribute('data-trace-cs-injected') === 'true') return;
@@ -1070,9 +1256,10 @@
       const notesLineEl = actionContainer.querySelector('.trace-row-notes-line');
       const notesValEl = actionContainer.querySelector('.trace-notes-val');
 
-      fetch(`${ERP_INFO_URL}?shopify_order_id=${shopifyOrderId}&ref_number=${encodeURIComponent(orderText)}`)
-        .then(res => res.json())
-        .then(infoData => {
+      enqueueOrderInfoFetch(() =>
+        fetch(`${ERP_INFO_URL}?shopify_order_id=${shopifyOrderId}&ref_number=${encodeURIComponent(orderText)}`)
+          .then(res => res.json())
+          .then(infoData => {
           const ord = (infoData && infoData.success && infoData.order) ? infoData.order : null;
           if (confirmBtnEl) confirmBtnEl.href = buildConfirmLink(ord, orderText);
           if (shipBtnEl) {
@@ -1133,7 +1320,8 @@
           }
         }).catch(() => {
           if (phoneBadge) phoneBadge.textContent = '📱 —';
-        });
+        })
+      );
 
       if (link.parentNode) {
         link.parentNode.appendChild(actionContainer);
@@ -1167,7 +1355,83 @@
     }
   });
 
-  // Observe URL changes & DOM updates
+  let listScanTimer = null;
+  function scheduleOrderListScan() {
+    if (!moduleConfig.orderList || extractShopifyOrderId()) return;
+    if (listScanTimer) clearTimeout(listScanTimer);
+    listScanTimer = setTimeout(() => {
+      listScanTimer = null;
+      injectOrderListRowActions();
+    }, 350);
+  }
+
+  function runForCurrentRoute() {
+    if (extractShopifyOrderId()) {
+      injectTaggingWidget();
+    } else {
+      const existing = document.getElementById('trace-cs-tagger-bar');
+      if (existing) existing.remove();
+      scheduleOrderListScan();
+    }
+  }
+
+  // Load saved module toggles for this laptop & listen for live popup updates
+  try {
+    chrome.storage.local.get({
+      trace_mod_order_detail: true,
+      trace_mod_order_list: true,
+      trace_widget_size: 'full'
+    }, (stored) => {
+      moduleConfig.orderDetail = stored.trace_mod_order_detail !== false;
+      moduleConfig.orderList = stored.trace_mod_order_list !== false;
+      if (SIZE_MODES.includes(stored.trace_widget_size)) {
+        moduleConfig.widgetSize = stored.trace_widget_size;
+        try { localStorage.setItem('trace_cs_widget_size', stored.trace_widget_size); } catch (e) {}
+      }
+      runForCurrentRoute();
+    });
+
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return;
+      if (changes.trace_mod_order_detail) {
+        moduleConfig.orderDetail = changes.trace_mod_order_detail.newValue !== false;
+        if (!moduleConfig.orderDetail) {
+          const existing = document.getElementById('trace-cs-tagger-bar');
+          if (existing) existing.remove();
+        } else {
+          injectTaggingWidget();
+        }
+      }
+      if (changes.trace_mod_order_list) {
+        moduleConfig.orderList = changes.trace_mod_order_list.newValue !== false;
+        if (!moduleConfig.orderList) {
+          removeAllOrderListRowActions();
+        } else {
+          scheduleOrderListScan();
+        }
+      }
+      if (changes.trace_widget_size) {
+        const next = changes.trace_widget_size.newValue || 'full';
+        moduleConfig.widgetSize = next;
+        try { localStorage.setItem('trace_cs_widget_size', next); } catch (e) {}
+        const bar = document.getElementById('trace-cs-tagger-bar');
+        if (bar) applyWidgetSizeMode(bar, next);
+      }
+    });
+  } catch (e) {
+    runForCurrentRoute();
+  }
+
+  // Debounced DOM observer for dynamically loaded Orders List rows (zero polling overhead)
+  const listObserver = new MutationObserver(() => {
+    if (!moduleConfig.orderList || extractShopifyOrderId()) return;
+    scheduleOrderListScan();
+  });
+  if (document.body) {
+    listObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
+  // Lightweight SPA URL-change watcher (cheap string compare only; zero DOM queries unless URL changes)
   let lastUrl = location.href;
   setInterval(() => {
     const url = location.href;
@@ -1175,18 +1439,7 @@
       lastUrl = url;
       const existing = document.getElementById('trace-cs-tagger-bar');
       if (existing) existing.remove();
-      setTimeout(injectTaggingWidget, 800);
-    } else {
-      if (extractShopifyOrderId()) {
-        injectTaggingWidget();
-      }
-      injectOrderListRowActions();
+      setTimeout(runForCurrentRoute, 600);
     }
-  }, 1200);
-
-  // Initial Run
-  setTimeout(() => {
-    injectTaggingWidget();
-    injectOrderListRowActions();
-  }, 800);
+  }, 1000);
 })();

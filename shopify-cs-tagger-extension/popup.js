@@ -3,6 +3,49 @@ document.addEventListener('DOMContentLoaded', async () => {
   const orderInput = document.getElementById('order-id-input');
   const toast = document.getElementById('status-toast');
   const buttons = document.querySelectorAll('.tag-btn');
+  const toggleOrderDetail = document.getElementById('toggle-order-detail');
+  const toggleOrderList = document.getElementById('toggle-order-list');
+  const sizePills = document.querySelectorAll('.size-pill');
+
+  function updateSizePillsUI(activeSize) {
+    sizePills.forEach(pill => {
+      pill.classList.toggle('active', pill.getAttribute('data-size') === activeSize);
+    });
+  }
+
+  try {
+    const stored = await chrome.storage.local.get({
+      trace_mod_order_detail: true,
+      trace_mod_order_list: true,
+      trace_widget_size: 'full'
+    });
+    if (toggleOrderDetail) toggleOrderDetail.checked = stored.trace_mod_order_detail !== false;
+    if (toggleOrderList) toggleOrderList.checked = stored.trace_mod_order_list !== false;
+    updateSizePillsUI(stored.trace_widget_size || 'full');
+  } catch (e) {}
+
+  if (toggleOrderDetail) {
+    toggleOrderDetail.addEventListener('change', async () => {
+      await chrome.storage.local.set({ trace_mod_order_detail: toggleOrderDetail.checked });
+      showToast(toggleOrderDetail.checked ? '✅ Inside Order Assistant ON' : '⏸️ Inside Order Assistant OFF');
+    });
+  }
+
+  if (toggleOrderList) {
+    toggleOrderList.addEventListener('change', async () => {
+      await chrome.storage.local.set({ trace_mod_order_list: toggleOrderList.checked });
+      showToast(toggleOrderList.checked ? '✅ Orders List Row Actions ON' : '⚡ Orders List OFF (Fast Mode)');
+    });
+  }
+
+  sizePills.forEach(pill => {
+    pill.addEventListener('click', async () => {
+      const nextSize = pill.getAttribute('data-size') || 'full';
+      updateSizePillsUI(nextSize);
+      await chrome.storage.local.set({ trace_widget_size: nextSize });
+      showToast(`📐 Widget size: <strong>${nextSize.toUpperCase()}</strong>`);
+    });
+  });
 
   function showToast(msg, type = 'success') {
     toast.style.display = 'block';

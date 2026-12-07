@@ -160,7 +160,7 @@ export default function SetupGuide() {
   const [activeTab, setActiveTab] = useState(initialTab)
   const [extMeta, setExtMeta] = useState({
     name: 'Trace ERP WhatsApp Web Helper',
-    version: '1.2.2',
+    version: '1.2.3',
     description: 'Auto-paste order messages and product images into WhatsApp Web from TRACE ERP Bulk Queue & Shopify Admin CS tagging.',
     filename: 'trace-erp-extension-latest.zip',
     downloadUrl: '/downloads/trace-erp-extension-latest.zip',
