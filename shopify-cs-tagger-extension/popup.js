@@ -6,6 +6,41 @@ document.addEventListener('DOMContentLoaded', async () => {
   const toggleOrderDetail = document.getElementById('toggle-order-detail');
   const toggleOrderList = document.getElementById('toggle-order-list');
   const sizePills = document.querySelectorAll('.size-pill');
+  const updateBanner = document.getElementById('update-banner');
+
+  function isNewerVersion(remote, local) {
+    if (!remote || !local) return false;
+    const r = String(remote).split('.').map(n => parseInt(n, 10) || 0);
+    const l = String(local).split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(r.length, l.length); i++) {
+      if ((r[i] || 0) > (l[i] || 0)) return true;
+      if ((r[i] || 0) < (l[i] || 0)) return false;
+    }
+    return false;
+  }
+
+  async function checkExtensionUpdate() {
+    if (!updateBanner) return;
+    try {
+      const localVer = chrome.runtime.getManifest().version || '1.0.0';
+      const now = Date.now();
+      const cached = await chrome.storage.local.get(['trace_latest_version', 'trace_update_check_ts']);
+      let latestVer = cached.trace_latest_version;
+      if (!latestVer || !cached.trace_update_check_ts || (now - cached.trace_update_check_ts) > 1800000) {
+        const res = await fetch('https://trace-erp-production.up.railway.app/downloads/extension-meta.json', { cache: 'no-store' });
+        const meta = await res.json();
+        if (meta && meta.version) {
+          latestVer = meta.version;
+          await chrome.storage.local.set({ trace_latest_version: latestVer, trace_update_check_ts: now });
+        }
+      }
+      if (isNewerVersion(latestVer, localVer)) {
+        updateBanner.textContent = `🔄 Update v${latestVer} Available — Download ZIP`;
+        updateBanner.style.display = 'block';
+      }
+    } catch (e) {}
+  }
+  checkExtensionUpdate();
 
   function updateSizePillsUI(activeSize) {
     sizePills.forEach(pill => {

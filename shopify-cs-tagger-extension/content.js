@@ -5,6 +5,8 @@
   const ERP_INFO_URL = 'https://trace-erp-production.up.railway.app/api/public/extension-order-info';
   const ERP_NOTE_URL = 'https://trace-erp-production.up.railway.app/api/public/extension-add-note';
   const ERP_CANCEL_BOOKING_URL = 'https://trace-erp-production.up.railway.app/api/public/extension-cancel-booking';
+  const ERP_EXT_META_URL = 'https://trace-erp-production.up.railway.app/downloads/extension-meta.json';
+  const ERP_EXT_ZIP_URL = 'https://trace-erp-production.up.railway.app/downloads/trace-erp-extension-latest.zip';
 
   const PRESET_TAGS = [
     { label: '🟢 WhatsApp', tag: 'WhatsApp', color: '#10b981', shortcut: 'Alt+W' },
@@ -153,6 +155,43 @@
   function removeAllOrderListRowActions() {
     document.querySelectorAll('.trace-row-action-bar').forEach(el => el.remove());
     document.querySelectorAll('[data-trace-cs-injected]').forEach(el => el.removeAttribute('data-trace-cs-injected'));
+  }
+
+  function isNewerSemver(remote, local) {
+    if (!remote || !local) return false;
+    const r = String(remote).split('.').map(n => parseInt(n, 10) || 0);
+    const l = String(local).split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(r.length, l.length); i++) {
+      if ((r[i] || 0) > (l[i] || 0)) return true;
+      if ((r[i] || 0) < (l[i] || 0)) return false;
+    }
+    return false;
+  }
+
+  async function checkWidgetUpdateBanner(bar) {
+    try {
+      const bannerEl = bar && bar.querySelector('#trace-cs-update-banner');
+      if (!bannerEl || !chrome.runtime || !chrome.runtime.getManifest) return;
+      const localVer = chrome.runtime.getManifest().version || '1.0.0';
+      const now = Date.now();
+      chrome.storage.local.get(['trace_latest_version', 'trace_update_check_ts'], async (cached) => {
+        let latestVer = cached.trace_latest_version;
+        if (!latestVer || !cached.trace_update_check_ts || (now - cached.trace_update_check_ts) > 1800000) {
+          try {
+            const res = await fetch(ERP_EXT_META_URL, { cache: 'no-store' });
+            const meta = await res.json();
+            if (meta && meta.version) {
+              latestVer = meta.version;
+              chrome.storage.local.set({ trace_latest_version: latestVer, trace_update_check_ts: now });
+            }
+          } catch (err) {}
+        }
+        if (isNewerSemver(latestVer, localVer)) {
+          bannerEl.textContent = `🔄 Update v${latestVer} — Download ZIP`;
+          bannerEl.style.setProperty('display', 'block', 'important');
+        }
+      });
+    } catch (e) {}
   }
 
   // Lightweight concurrency limiter for Orders List ERP fetches (prevents Windows CPU/network spikes)
@@ -918,6 +957,10 @@
         <span>🚚 Fetching TRACE ERP Data...</span>
       </div>
 
+      <a id="trace-cs-update-banner" href="${ERP_EXT_ZIP_URL}" target="_blank" style="display: none !important; font-size: 9.5px !important; font-weight: 700 !important; color: #fde68a !important; background: rgba(245, 158, 11, 0.18) !important; border: 1px solid #f59e0b !important; padding: 4px 6px !important; border-radius: 6px !important; text-decoration: none !important; text-align: center !important; cursor: pointer !important;" title="New extension version available on ERP">
+        🔄 Update Available — Download ZIP
+      </a>
+
       <div id="trace-cs-body" style="display: block !important; height: auto !important; min-height: 0 !important; max-height: fit-content !important;">
         <div id="trace-cs-tags-label" style="font-size: 9px !important; font-weight: 700 !important; color: #64748b !important; text-transform: uppercase !important; margin-bottom: 3px !important;">Tag Buttons:</div>
         <div style="display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 4px !important; height: auto !important; margin-bottom: 6px !important;">
@@ -995,6 +1038,7 @@
 
     // Size Mode Cycle (Full -> Compact -> Mini)
     applyWidgetSizeMode(bar, getSavedWidgetSize());
+    checkWidgetUpdateBanner(bar);
     const sizeBtn = bar.querySelector('#trace-cs-size-btn');
     if (sizeBtn) {
       sizeBtn.addEventListener('click', (e) => {

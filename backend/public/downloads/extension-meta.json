@@ -1,11 +1,11 @@
 {
   "name": "Trace ERP WhatsApp Web Helper",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Auto-paste order messages and product images into WhatsApp Web from TRACE ERP Bulk Queue.",
-  "filename": "trace-erp-extension-v1.2.3.zip",
-  "downloadUrl": "/downloads/trace-erp-extension-v1.2.3.zip",
+  "filename": "trace-erp-extension-v1.2.4.zip",
+  "downloadUrl": "/downloads/trace-erp-extension-v1.2.4.zip",
   "latestUrl": "/downloads/trace-erp-extension-latest.zip",
-  "sizeBytes": 26910,
+  "sizeBytes": 28248,
   "fileCount": 8,
   "files": [
     "README.md",
@@ -23,5 +23,5 @@
     "https://trace-erp-production.up.railway.app/*",
     "https://web.whatsapp.com/*"
   ],
-  "builtAt": "2026-12-07T06:06:22.207Z"
+  "builtAt": "2026-12-07T06:35:35.214Z"
 }

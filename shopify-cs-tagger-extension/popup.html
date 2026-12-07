@@ -183,13 +183,34 @@
       color: #ffffff;
       border-color: #38bdf8;
     }
+    #update-banner {
+      display: none;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid #f59e0b;
+      color: #fde68a;
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-decoration: none;
+      text-align: center;
+      cursor: pointer;
+    }
+    #update-banner:hover {
+      background: rgba(245, 158, 11, 0.28);
+    }
   </style>
 </head>
 <body>
   <div class="header">
     <h3>⚡ TRACE CS Assistant</h3>
-    <span class="status-badge">🟢 v1.2.3</span>
+    <span class="status-badge">🟢 v1.2.4</span>
   </div>
+
+  <a id="update-banner" href="https://trace-erp-production.up.railway.app/downloads/trace-erp-extension-latest.zip" target="_blank">
+    🔄 Update Available — Download Latest ZIP
+  </a>
 
   <div class="module-card">
     <div class="section-title" style="margin-bottom: 2px;">This Laptop Modules</div>
