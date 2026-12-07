@@ -86,7 +86,7 @@ export default function Topbar() {
 
   // 🔔 Live Monitor Alert Counters Engine (skips background tabs & dead /api/monitors endpoints)
   useEffect(() => {
-    if (!activeStoreId) return;
+    if (!activeStoreId || user?.role === 'wholesale') return;
     const fetchCounts = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
@@ -253,6 +253,38 @@ export default function Topbar() {
     if (isYest) return `Yesterday · ${timeStr}`;
     return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${timeStr}`;
   };
+
+  if (user?.role === 'wholesale') {
+    return (
+      <header className="topbar" style={{ borderBottom: 'none' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 20px', height: '100%', width: '100%' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: 8,
+              padding: '6px 14px', borderRadius: 20,
+              background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.28)',
+              color: '#f59e0b', fontWeight: 800, fontSize: '0.84rem'
+            }}>
+              🏪 Trace Wholesale Portal
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={toggleTheme}
+              title="Toggle Dark / Light Theme"
+            >
+              {theme === 'dark' ? '☀️ Light' : '🌙 Dark'}
+            </button>
+            <Link to="/profile" className="btn btn-secondary btn-sm" style={{ textDecoration: 'none' }}>
+              👤 {user.username}
+            </Link>
+          </div>
+        </div>
+      </header>
+    )
+  }
 
   return (
     <header className="topbar" style={{ borderBottom: 'none' }}>

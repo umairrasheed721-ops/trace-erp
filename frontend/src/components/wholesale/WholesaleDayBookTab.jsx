@@ -1,0 +1,678 @@
+import React, { useState, useRef, useMemo } from 'react'
+import {
+  fmtRs,
+  formatBalanceBadge,
+  wsFetch,
+  uploadCompressedPhoto
+} from './wholesaleHelpers'
+
+export default function WholesaleDayBookTab({
+  selectedDate,
+  isDayClosed,
+  isAdmin,
+  token,
+  addToast,
+  daybookData,
+  parties = [],
+  onRefresh,
+  onOpenNewParty,
+  onPreviewPhoto
+}) {
+  const sheetInputRef = useRef(null)
+  const slipInputRef = useRef(null)
+
+  const [splitView, setSplitView] = useState(true)
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0)
+  const [uploadingSheet, setUploadingSheet] = useState(false)
+
+  // Entry Form State
+  const [direction, setDirection] = useState('in') // 'in' | 'out'
+  const [paymentMode, setPaymentMode] = useState('cash') // 'cash' | 'online'
+  const [partyId, setPartyId] = useState('')
+  const [amount, setAmount] = useState('')
+  const [referenceNo, setReferenceNo] = useState('')
+  const [description, setDescription] = useState('')
+  const [photoUrl, setPhotoUrl] = useState('')
+  const [uploadingSlip, setUploadingSlip] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  const [dirFilter, setDirFilter] = useState('all')
+  const [modeFilter, setModeFilter] = useState('all')
+
+  const sheets = daybookData?.sheets || []
+  const entries = daybookData?.entries || []
+  const totals = daybookData?.totals || {
+    cash_in: 0, online_in: 0, total_in: 0,
+    cash_out: 0, online_out: 0, total_out: 0, net_daybook_cash: 0
+  }
+
+  const activeSheet = sheets[activeSheetIdx] || sheets[0] || null
+
+  const selectedPartyObj = useMemo(
+    () => parties.find((p) => String(p.id) === String(partyId)) || null,
+    [parties, partyId]
+  )
+
+  const filteredEntries = useMemo(() => {
+    return entries.filter((e) => {
+      if (dirFilter !== 'all' && e.direction !== dirFilter) return false
+      if (modeFilter !== 'all' && e.payment_mode !== modeFilter) return false
+      return true
+    })
+  }, [entries, dirFilter, modeFilter])
+
+  const handleUploadRegisterSheet = async (file) => {
+    if (!file) return
+    setUploadingSheet(true)
+    try {
+      const url = await uploadCompressedPhoto(file, `register_${selectedDate}`, token)
+      await wsFetch('/daybook/sheets', {
+        method: 'POST',
+        token,
+        body: {
+          sheet_date: selectedDate,
+          photo_url: url,
+          caption: `Page ${sheets.length + 1}`
+        }
+      })
+      addToast('📖 Day Book Register page photo upload ho gayi!', 'success')
+      await onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setUploadingSheet(false)
+    }
+  }
+
+  const handleDeleteSheet = async (sheet) => {
+    if (!window.confirm('Kya aap register page ki tasveer remove karna chahte hain?')) return
+    try {
+      await wsFetch(`/daybook/sheets/${sheet.id}`, { method: 'DELETE', token })
+      addToast('🗑️ Register photo remove ho gayi', 'success')
+      setActiveSheetIdx(0)
+      onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleUploadSlip = async (file) => {
+    if (!file) return
+    setUploadingSlip(true)
+    try {
+      const url = await uploadCompressedPhoto(file, 'daybook_slip', token)
+      setPhotoUrl(url)
+      addToast('📷 Payment slip attach ho gayi', 'success')
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setUploadingSlip(false)
+    }
+  }
+
+  const handlePaste = (e) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        e.preventDefault()
+        const file = item.getAsFile()
+        if (file) {
+          if (sheets.length === 0) handleUploadRegisterSheet(file)
+          else handleUploadSlip(file)
+        }
+        break
+      }
+    }
+  }
+
+  const handleCreateEntry = async (e) => {
+    e.preventDefault()
+    if (isDayClosed) return addToast('Yeh date close ho chuki hai', 'error')
+    if (!amount || Number(amount) <= 0) return addToast('Valid amount enter karein', 'error')
+    if (!partyId && !description.trim()) {
+      return addToast('Agar Party select nahi ki to Description (e.g. Shop Kharch / Cash Detail) zaroori hai', 'error')
+    }
+
+    setSaving(true)
+    try {
+      await wsFetch('/daybook', {
+        method: 'POST',
+        token,
+        body: {
+          entry_date: selectedDate,
+          direction,
+          payment_mode: paymentMode,
+          amount: Number(amount),
+          party_id: partyId ? Number(partyId) : null,
+          reference_no: referenceNo.trim(),
+          description: description.trim(),
+          photo_url: photoUrl
+        }
+      })
+      addToast(`✅ Day Book ${direction.toUpperCase()} (${paymentMode.toUpperCase()}) entry save ho gayi`, 'success')
+      setAmount('')
+      setReferenceNo('')
+      setDescription('')
+      setPhotoUrl('')
+      await onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDeleteEntry = async (entry) => {
+    if (!window.confirm(`Kya aap ${fmtRs(entry.amount)} ki Day Book entry delete karna chahte hain?`)) return
+    try {
+      await wsFetch(`/daybook/${entry.id}`, { method: 'DELETE', token })
+      addToast('🗑️ Entry delete ho gayi', 'success')
+      onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleToggleVerify = async (entry) => {
+    try {
+      await wsFetch(`/daybook/${entry.id}/verify`, { method: 'PUT', token })
+      onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  return (
+    <div onPaste={handlePaste}>
+      {/* Summary Totals Strip */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 12, marginBottom: 16 }}>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🟢 CASH IN (VASOOLI)</div>
+          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(totals.cash_in)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(59,130,246,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE IN</div>
+          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#3b82f6', marginTop: 4 }}>{fmtRs(totals.online_in)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🔴 CASH OUT (KHARCH/PAID)</div>
+          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{fmtRs(totals.cash_out)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(249,115,22,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE OUT</div>
+          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#f97316', marginTop: 4 }}>{fmtRs(totals.online_out)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>💵 NET DAYBOOK CASH</div>
+          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: totals.net_daybook_cash >= 0 ? 'var(--green)' : 'var(--red)', marginTop: 4 }}>
+            {fmtRs(totals.net_daybook_cash)}
+          </div>
+        </div>
+      </div>
+
+      {/* Physical Register Photo Header Bar */}
+      <div
+        style={{
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius)',
+          padding: '12px 16px',
+          marginBottom: 16,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 10
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>📖 Physical Day Book Register ({sheets.length} Page Photos)</span>
+          {sheets.map((s, idx) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`btn btn-sm ${activeSheet?.id === s.id ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => {
+                setActiveSheetIdx(idx)
+                if (!splitView) onPreviewPhoto(s.photo_url, `Day Book Register — ${selectedDate} (${s.caption || `Page ${idx + 1}`})`)
+              }}
+            >
+              📄 {s.caption || `Page ${idx + 1}`}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input
+            ref={sheetInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) handleUploadRegisterSheet(f)
+              e.target.value = ''
+            }}
+          />
+          {!isDayClosed && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => sheetInputRef.current?.click()}
+              disabled={uploadingSheet}
+            >
+              {uploadingSheet ? '⏳ Uploading...' : '📸 Upload Register Photo'}
+            </button>
+          )}
+          {sheets.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setSplitView((v) => !v)}
+            >
+              {splitView ? '🗖 Hide Split-View' : '📖 Show Split-Screen Register'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Layout: Optional Left Split-Screen Register Photo + Right Entry & Table */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: sheets.length > 0 && splitView ? 'minmax(300px, 38%) 1fr' : '1fr',
+          gap: 16,
+          alignItems: 'start'
+        }}
+      >
+        {/* Left: Zoomable Physical Register Photo Panel */}
+        {sheets.length > 0 && splitView && activeSheet && (
+          <div
+            style={{
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border-bright)',
+              borderRadius: 'var(--radius)',
+              padding: 12,
+              position: 'sticky',
+              top: 12
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                📖 {activeSheet.caption || 'Register Page'} ({selectedDate})
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onPreviewPhoto(activeSheet.photo_url, `Register ${selectedDate}`)}
+                >
+                  🔍 Full Zoom
+                </button>
+                {!isDayClosed && (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => handleDeleteSheet(activeSheet)}
+                  >
+                    🗑️
+                  </button>
+                )}
+              </div>
+            </div>
+            <div style={{ maxHeight: '68vh', overflow: 'auto', borderRadius: 8, border: '1px solid var(--border)' }}>
+              <img
+                src={activeSheet.photo_url}
+                alt="Physical Day Book Register"
+                style={{ width: '100%', display: 'block', cursor: 'zoom-in' }}
+                onClick={() => onPreviewPhoto(activeSheet.photo_url, `Register ${selectedDate}`)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Right: Day Book Entry Form + Entries Table */}
+        <div>
+          {!isDayClosed && (
+            <form
+              onSubmit={handleCreateEntry}
+              style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-bright)',
+                borderRadius: 'var(--radius)',
+                padding: 16,
+                marginBottom: 16
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>⚡ Add Day Book IN / OUT Payment</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onOpenNewParty('both')}
+                >
+                  ➕ New Party
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 10, alignItems: 'end' }}>
+                {/* Direction IN vs OUT */}
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>In / Out *</label>
+                  <div style={{ display: 'flex', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', padding: 3, border: '1px solid var(--border)' }}>
+                    <button
+                      type="button"
+                      onClick={() => setDirection('in')}
+                      style={{
+                        flex: 1, border: 'none', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 800,
+                        background: direction === 'in' ? 'var(--green)' : 'transparent',
+                        color: direction === 'in' ? '#fff' : 'var(--text-secondary)'
+                      }}
+                    >
+                      🟢 IN (Aamad)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirection('out')}
+                      style={{
+                        flex: 1, border: 'none', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 800,
+                        background: direction === 'out' ? 'var(--red)' : 'transparent',
+                        color: direction === 'out' ? '#fff' : 'var(--text-secondary)'
+                      }}
+                    >
+                      🔴 OUT (Paid)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Cash vs Online */}
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Mode *</label>
+                  <div style={{ display: 'flex', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', padding: 3, border: '1px solid var(--border)' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode('cash')}
+                      style={{
+                        flex: 1, border: 'none', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700,
+                        background: paymentMode === 'cash' ? 'var(--brand)' : 'transparent',
+                        color: paymentMode === 'cash' ? '#fff' : 'var(--text-secondary)'
+                      }}
+                    >
+                      💵 Cash
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode('online')}
+                      style={{
+                        flex: 1, border: 'none', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700,
+                        background: paymentMode === 'online' ? '#3b82f6' : 'transparent',
+                        color: paymentMode === 'online' ? '#fff' : 'var(--text-secondary)'
+                      }}
+                    >
+                      🏦 Online
+                    </button>
+                  </div>
+                </div>
+
+                {/* Party Link (Optional: if chosen, hits Khata!) */}
+                <div style={{ gridColumn: 'span 2' }}>
+                  <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Party Ledger (Select karein agar Khata hit karna hai)</span>
+                    {selectedPartyObj && (
+                      <span style={{ color: formatBalanceBadge(selectedPartyObj.net_balance).color, fontWeight: 700 }}>
+                        {formatBalanceBadge(selectedPartyObj.net_balance).text}
+                      </span>
+                    )}
+                  </label>
+                  <select
+                    className="form-select"
+                    value={partyId}
+                    onChange={(e) => setPartyId(e.target.value)}
+                  >
+                    <option value="">— General Cash / Shop Expense (No Party Ledger) —</option>
+                    {parties.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{p.city ? ` (${p.city})` : ''} [{p.party_type.toUpperCase()}] — {formatBalanceBadge(p.net_balance).text}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Amount */}
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Amount (Rs) *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    className="form-input"
+                    placeholder="e.g. 50000"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    required
+                  />
+                </div>
+
+                {/* Detail / Description */}
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>
+                    Description {!partyId ? '*' : '(Optional)'}
+                  </label>
+                  <input
+                    className="form-input"
+                    placeholder={!partyId ? 'e.g. Chai / Bijli Bill / Cash' : 'e.g. Meezan Bank TID'}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    required={!partyId}
+                  />
+                </div>
+
+                {/* Reference / TID */}
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Ref / TID #</label>
+                  <input
+                    className="form-input"
+                    placeholder="Optional"
+                    value={referenceNo}
+                    onChange={(e) => setReferenceNo(e.target.value)}
+                  />
+                </div>
+
+                {/* Slip Photo + Save */}
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    ref={slipInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) handleUploadSlip(f)
+                      e.target.value = ''
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => slipInputRef.current?.click()}
+                    disabled={uploadingSlip}
+                    style={{ color: photoUrl ? 'var(--green)' : undefined }}
+                    title="Attach online payment screenshot / slip"
+                  >
+                    {uploadingSlip ? '⏳' : photoUrl ? '✅ Slip' : '📷'}
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={saving || uploadingSlip}
+                    style={{ flex: 1, justifyContent: 'center', whiteSpace: 'nowrap' }}
+                  >
+                    {saving ? 'Saving...' : '➕ Add Entry'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* Filter Pills */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {[
+                { id: 'all', label: `All (${entries.length})` },
+                { id: 'in', label: '🟢 IN Only' },
+                { id: 'out', label: '🔴 OUT Only' }
+              ].map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  className={`btn btn-sm ${dirFilter === d.id ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setDirFilter(d.id)}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              {[
+                { id: 'all', label: 'All Modes' },
+                { id: 'cash', label: '💵 Cash' },
+                { id: 'online', label: '🏦 Online' }
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`btn btn-sm ${modeFilter === m.id ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setModeFilter(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Day Book Table */}
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                    <th style={{ padding: '10px 12px' }}>Type</th>
+                    <th style={{ padding: '10px 12px' }}>Mode</th>
+                    <th style={{ padding: '10px 12px' }}>Party / Head</th>
+                    <th style={{ padding: '10px 12px' }}>Description / Ref</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'right' }}>Amount</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'center' }}>Slip</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'center' }}>Verify</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'right' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredEntries.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
+                        Is date par koi Day Book IN / OUT entry nahi hai.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredEntries.map((e) => (
+                      <tr key={e.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                        <td style={{ padding: '10px 12px' }}>
+                          <span
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: 12,
+                              fontSize: '0.7rem',
+                              fontWeight: 800,
+                              background: e.direction === 'in' ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)',
+                              color: e.direction === 'in' ? 'var(--green)' : 'var(--red)'
+                            }}
+                          >
+                            {e.direction === 'in' ? '🟢 IN' : '🔴 OUT'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '10px 12px' }}>
+                          <span
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: 12,
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              background: e.payment_mode === 'online' ? 'rgba(59,130,246,0.14)' : 'var(--bg-elevated)',
+                              color: e.payment_mode === 'online' ? '#3b82f6' : 'var(--text-primary)'
+                            }}
+                          >
+                            {e.payment_mode === 'online' ? '🏦 ONLINE' : '💵 CASH'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '10px 12px', fontWeight: 600 }}>
+                          {e.party_name ? (
+                            <span>
+                              📒 {e.party_name}
+                              {e.party_city ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({e.party_city})</span> : null}
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--text-secondary)' }}>🏪 Shop / General Cash</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '10px 12px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
+                          {e.description || '—'}
+                          {e.reference_no ? <span style={{ marginLeft: 6, color: 'var(--brand)', fontWeight: 600 }}>[Ref: {e.reference_no}]</span> : null}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, color: e.direction === 'in' ? 'var(--green)' : 'var(--red)' }}>
+                          {e.direction === 'in' ? '+' : '-'}{fmtRs(e.amount)}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          {e.photo_url ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => onPreviewPhoto(e.photo_url, `Payment Slip — ${e.party_name || e.description}`)}
+                            >
+                              🖼️
+                            </button>
+                          ) : '—'}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => isAdmin && handleToggleVerify(e)}
+                            disabled={!isAdmin}
+                            style={{
+                              border: 'none',
+                              borderRadius: 12,
+                              padding: '3px 8px',
+                              fontSize: '0.68rem',
+                              fontWeight: 700,
+                              cursor: isAdmin ? 'pointer' : 'default',
+                              background: e.is_verified ? 'rgba(34,197,94,0.15)' : 'var(--bg-elevated)',
+                              color: e.is_verified ? 'var(--green)' : 'var(--text-muted)'
+                            }}
+                          >
+                            {e.is_verified ? '✅' : '⏳'}
+                          </button>
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'right' }}>
+                          {!isDayClosed && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDeleteEntry(e)}
+                            >
+                              🗑️
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

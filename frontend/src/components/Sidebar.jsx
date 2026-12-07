@@ -39,8 +39,8 @@ export default function Sidebar() {
       <div className="sidebar-logo">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
           <div style={{ overflow: 'hidden', display: isExpanded ? 'block' : 'none' }}>
-            <h1>TRACE ERP</h1>
-            <span>Multi-Store Dashboard</span>
+            <h1>{user?.role === 'wholesale' ? 'TRACE WHOLESALE' : 'TRACE ERP'}</h1>
+            <span>{user?.role === 'wholesale' ? 'Wholesale Cross-Checker' : 'Multi-Store Dashboard'}</span>
           </div>
           <button 
             onClick={toggleSidebar} 
@@ -76,32 +76,36 @@ export default function Sidebar() {
       </nav>
 
       <div className="store-switcher">
-        <span className="store-select-label" style={{ display: isExpanded ? 'inline' : 'none' }}>Active Store</span>
-        <NavLink 
-          to="/connect" 
-          className="btn btn-primary" 
-          style={{ 
-            width: '100%', justifyContent: 'center', marginTop: 4,
-            display: stores.length === 0 ? 'flex' : 'none'
-          }}
-        >
-          + {isExpanded ? 'Connect Store' : ''}
-        </NavLink>
-        <select
-          className="store-select"
-          value={activeStoreId || ''}
-          onChange={e => setActiveStoreId(parseInt(e.target.value))}
-          style={{
-            ...((!isExpanded ? { padding: '4px 2px', textAlign: 'center' } : {})),
-            display: stores.length > 0 ? 'block' : 'none'
-          }}
-        >
-          {stores.map(s => (
-            <option key={s.id} value={s.id}>
-              {isExpanded ? (s.store_name || s.shop_domain) : (s.store_name || s.shop_domain).substring(0,2).toUpperCase()}
-            </option>
-          ))}
-        </select>
+        {user?.role !== 'wholesale' && (
+          <>
+            <span className="store-select-label" style={{ display: isExpanded ? 'inline' : 'none' }}>Active Store</span>
+            <NavLink 
+              to="/connect" 
+              className="btn btn-primary" 
+              style={{ 
+                width: '100%', justifyContent: 'center', marginTop: 4,
+                display: stores.length === 0 ? 'flex' : 'none'
+              }}
+            >
+              + {isExpanded ? 'Connect Store' : ''}
+            </NavLink>
+            <select
+              className="store-select"
+              value={activeStoreId || ''}
+              onChange={e => setActiveStoreId(parseInt(e.target.value))}
+              style={{
+                ...((!isExpanded ? { padding: '4px 2px', textAlign: 'center' } : {})),
+                display: stores.length > 0 ? 'block' : 'none'
+              }}
+            >
+              {stores.map(s => (
+                <option key={s.id} value={s.id}>
+                  {isExpanded ? (s.store_name || s.shop_domain) : (s.store_name || s.shop_domain).substring(0,2).toUpperCase()}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <button 
           onClick={logout}
           className="btn btn-secondary btn-sm" 

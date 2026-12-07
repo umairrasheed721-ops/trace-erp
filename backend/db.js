@@ -108,7 +108,8 @@ function initDb(db) {
       require('./db/migrations/whatsapp'),
       require('./db/migrations/finance'),
       require('./db/migrations/tracking'),
-      require('./db/migrations/reviews')
+      require('./db/migrations/reviews'),
+      require('./db/migrations/wholesale')
     ];
 
     for (const batch of migrationBatches) {

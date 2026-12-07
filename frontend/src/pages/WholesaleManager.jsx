@@ -1,0 +1,477 @@
+import React, { useState, useEffect, useCallback } from 'react'
+import { useApp } from '../context/AppContext'
+import {
+  todayPktDate,
+  shiftPktDate,
+  fmtRs,
+  wsFetch
+} from '../components/wholesale/wholesaleHelpers'
+import WholesaleBillsSection from '../components/wholesale/WholesaleBillsSection'
+import WholesaleDayBookTab from '../components/wholesale/WholesaleDayBookTab'
+import WholesalePartiesTab, { PartyFormModal } from '../components/wholesale/WholesalePartiesTab'
+import WholesaleDayCloseModal from '../components/wholesale/WholesaleDayCloseModal'
+
+export default function WholesaleManager() {
+  const { token, user, addToast } = useApp()
+  const isAdmin = user?.role === 'admin' || user?.role === 'manager'
+
+  const [selectedDate, setSelectedDate] = useState(() => todayPktDate())
+  const [activeTab, setActiveTab] = useState('overview') // 'overview' | 'sales' | 'purchases' | 'daybook' | 'parties'
+
+  const [loading, setLoading] = useState(true)
+  const [summary, setSummary] = useState(null)
+  const [bills, setBills] = useState([])
+  const [daybookData, setDaybookData] = useState(null)
+  const [parties, setParties] = useState([])
+
+  // Modals
+  const [partyModal, setPartyModal] = useState(null) // { party: obj|null, defaultType: 'customer'|'vendor'|'both' }
+  const [showDayCloseModal, setShowDayCloseModal] = useState(false)
+  const [lightbox, setLightbox] = useState(null) // { url, title }
+
+  const refreshAll = useCallback(async () => {
+    if (!token) return
+    setLoading(true)
+    try {
+      const [sumRes, billsRes, dbkRes, partiesRes] = await Promise.all([
+        wsFetch(`/summary?date=${selectedDate}`, { token }),
+        wsFetch(`/bills?date=${selectedDate}`, { token }),
+        wsFetch(`/daybook?date=${selectedDate}`, { token }),
+        wsFetch('/parties', { token })
+      ])
+      setSummary(sumRes.data)
+      setBills(billsRes.data || [])
+      setDaybookData(dbkRes.data)
+      setParties(partiesRes.data || [])
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }, [token, selectedDate, addToast])
+
+  useEffect(() => {
+    refreshAll()
+  }, [refreshAll])
+
+  const isDayClosed = Boolean(summary?.closing && summary.closing.status === 'closed')
+
+  const handleVerifyAllDate = async () => {
+    try {
+      const res = await wsFetch('/verify-date', {
+        method: 'POST',
+        token,
+        body: { date: selectedDate }
+      })
+      addToast(`✅ ${res.data.bills_verified + res.data.daybook_verified} entries verified mark ho gayin!`, 'success')
+      refreshAll()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const salesCount = bills.filter((b) => b.bill_category === 'sale' || b.bill_category === 'sale_return').length
+  const vendorCount = bills.filter((b) => b.bill_category === 'purchase' || b.bill_category === 'purchase_return').length
+  const daybookCount = daybookData?.entries?.length || 0
+
+  return (
+    <div style={{ maxWidth: 1420, margin: '0 auto' }}>
+      {/* Top Header & Date Switcher */}
+      <div
+        style={{
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-lg)',
+          padding: '16px 20px',
+          marginBottom: 16,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12
+        }}
+      >
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>🏪 TRACE WHOLESALE</h2>
+            <span
+              style={{
+                padding: '3px 10px',
+                borderRadius: 14,
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                background: isDayClosed ? 'rgba(34,197,94,0.16)' : 'rgba(245,158,11,0.16)',
+                color: isDayClosed ? 'var(--green)' : '#f59e0b'
+              }}
+            >
+              {isDayClosed ? '🔒 DAY CLOSED' : '🟢 REPORTING OPEN'}
+            </span>
+          </div>
+          <p style={{ margin: 0, marginTop: 3, fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+            Digital Cross-Checker — Shop Sales Bills, WhatsApp Vendor Bills, Day Book & Khata Ledgers
+          </p>
+        </div>
+
+        {/* Date Controls & Day Close CTA */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setSelectedDate((d) => shiftPktDate(d, -1))}
+            title="Previous Day"
+          >
+            ◀ Prev
+          </button>
+          <input
+            type="date"
+            className="form-input"
+            value={selectedDate}
+            onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+            style={{ width: 152, fontWeight: 700 }}
+          />
+          {selectedDate !== todayPktDate() && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setSelectedDate(todayPktDate())}
+            >
+              Today
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setSelectedDate((d) => shiftPktDate(d, 1))}
+            title="Next Day"
+          >
+            Next ▶
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={refreshAll}
+            disabled={loading}
+          >
+            🔄 Refresh
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setShowDayCloseModal(true)}
+            style={{
+              background: isDayClosed ? '#16a34a' : undefined,
+              borderColor: isDayClosed ? '#16a34a' : undefined,
+              fontWeight: 700
+            }}
+          >
+            {isDayClosed ? '📲 WhatsApp Day Report' : '🔒 Close Day & WhatsApp'}
+          </button>
+        </div>
+      </div>
+
+      {/* Closed Day Notice Banner */}
+      {isDayClosed && (
+        <div
+          style={{
+            background: 'rgba(34,197,94,0.09)',
+            border: '1px solid rgba(34,197,94,0.28)',
+            borderRadius: 'var(--radius)',
+            padding: '10px 16px',
+            marginBottom: 14,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            fontSize: '0.82rem'
+          }}
+        >
+          <span>
+            ✅ <strong>{selectedDate}</strong> ki reporting close ho chuki hai
+            {summary?.closing?.closed_by ? ` (Closed by ${summary.closing.closed_by})` : ''}. Entries locked hain.
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowDayCloseModal(true)}
+          >
+            📲 View / Send WhatsApp Report or Reopen
+          </button>
+        </div>
+      )}
+
+      {/* Navigation Tabs */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+        {[
+          { id: 'overview', label: '📊 Daily Cross-Check' },
+          { id: 'sales', label: `🧾 Sales Bills (${salesCount})` },
+          { id: 'purchases', label: `📦 Vendor Bills (${vendorCount})` },
+          { id: 'daybook', label: `📒 Day Book (${daybookCount})` },
+          { id: 'parties', label: `👥 Parties & Khata (${parties.length})` }
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`btn ${activeTab === t.id ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveTab(t.id)}
+            style={{ borderRadius: 10, fontWeight: 700 }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: DAILY CROSS-CHECK OVERVIEW */}
+      {activeTab === 'overview' && (
+        <div>
+          {/* Row 1: Daily Billing & Cash Cross-Check Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 14, marginBottom: 16 }}>
+            <div
+              onClick={() => setActiveTab('sales')}
+              style={{ cursor: 'pointer', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 18 }}
+            >
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700 }}>💵 AAJ CASH SALES BILLS ({summary?.bills?.cash_sales_count || 0})</div>
+              <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--green)', marginTop: 6 }}>
+                {fmtRs(summary?.bills?.cash_sales_total)}
+              </div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 6 }}>Physical Cash Bill Book match →</div>
+            </div>
+
+            <div
+              onClick={() => setActiveTab('sales')}
+              style={{ cursor: 'pointer', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 18 }}
+            >
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700 }}>📒 AAJ CREDIT / KHATA SALES ({summary?.bills?.credit_sales_count || 0})</div>
+              <div style={{ fontSize: '1.45rem', fontWeight: 800, color: '#f59e0b', marginTop: 6 }}>
+                {fmtRs(summary?.bills?.credit_sales_total)}
+              </div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 6 }}>Posted to Customer Ledgers →</div>
+            </div>
+
+            <div
+              onClick={() => setActiveTab('purchases')}
+              style={{ cursor: 'pointer', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 18 }}
+            >
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700 }}>📦 VENDOR STOCK BILLS ({summary?.bills?.purchases_count || 0})</div>
+              <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--red)', marginTop: 6 }}>
+                {fmtRs(summary?.bills?.purchases_total)}
+              </div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 6 }}>WhatsApp Supplier Bills →</div>
+            </div>
+
+            <div
+              onClick={() => setActiveTab('daybook')}
+              style={{ cursor: 'pointer', background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius)', padding: 18 }}
+            >
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700 }}>💰 EXPECTED NET SHOP CASH FLOW</div>
+              <div style={{ fontSize: '1.45rem', fontWeight: 800, color: (summary?.expected_shop_cash || 0) >= 0 ? 'var(--green)' : 'var(--red)', marginTop: 6 }}>
+                {fmtRs(summary?.expected_shop_cash)}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 6 }}>
+                Cash Bills + DayBook Cash IN - Cash OUT
+              </div>
+            </div>
+          </div>
+
+          {/* Row 2: Day Book Breakdown & Overall Khata Totals */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 14, marginBottom: 16 }}>
+            {/* Day Book Card */}
+            <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 18 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                <h3 style={{ margin: 0, fontSize: '0.95rem' }}>📒 Day Book Breakdown ({selectedDate})</h3>
+                <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                  📖 {summary?.register_sheets_count || 0} Register Photos
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div style={{ background: 'var(--bg-elevated)', padding: 12, borderRadius: 8 }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>🟢 Cash IN</div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--green)', marginTop: 2 }}>{fmtRs(summary?.daybook?.cash_in)}</div>
+                </div>
+                <div style={{ background: 'var(--bg-elevated)', padding: 12, borderRadius: 8 }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>🏦 Online IN</div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#3b82f6', marginTop: 2 }}>{fmtRs(summary?.daybook?.online_in)}</div>
+                </div>
+                <div style={{ background: 'var(--bg-elevated)', padding: 12, borderRadius: 8 }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>🔴 Cash OUT</div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--red)', marginTop: 2 }}>{fmtRs(summary?.daybook?.cash_out)}</div>
+                </div>
+                <div style={{ background: 'var(--bg-elevated)', padding: 12, borderRadius: 8 }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>🏦 Online OUT</div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#f97316', marginTop: 2 }}>{fmtRs(summary?.daybook?.online_out)}</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Khata & Verification Card */}
+            <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 18, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>👥 Live Market Khata Position</h3>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActiveTab('parties')}>
+                    Open All Ledgers →
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
+                  <div style={{ background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.22)', padding: 12, borderRadius: 8 }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                      📗 Market se Lene ({summary?.khata_totals?.receivable_parties_count || 0})
+                    </div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--green)', marginTop: 2 }}>
+                      {fmtRs(summary?.khata_totals?.total_receivable)}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.22)', padding: 12, borderRadius: 8 }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                      📕 Suppliers ko Dene ({summary?.khata_totals?.payable_parties_count || 0})
+                    </div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--red)', marginTop: 2 }}>
+                      {fmtRs(summary?.khata_totals?.total_payable)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Admin Cross-Check Status */}
+              <div style={{ background: 'var(--bg-elevated)', padding: '10px 14px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: '0.78rem' }}>
+                  ✅ Cross-Checked: <strong>{summary?.verification?.verified || 0}</strong> / {summary?.verification?.total || 0} entries
+                </span>
+                {isAdmin && (summary?.verification?.unverified || 0) > 0 && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleVerifyAllDate}>
+                    ✅ Verify All ({summary.verification.unverified})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: SHOP SALES BILLS */}
+      {activeTab === 'sales' && (
+        <WholesaleBillsSection
+          mode="sale"
+          selectedDate={selectedDate}
+          isDayClosed={isDayClosed}
+          isAdmin={isAdmin}
+          token={token}
+          addToast={addToast}
+          bills={bills}
+          parties={parties}
+          onRefresh={refreshAll}
+          onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
+          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+        />
+      )}
+
+      {/* TAB 3: VENDOR WHATSAPP PURCHASE BILLS */}
+      {activeTab === 'purchases' && (
+        <WholesaleBillsSection
+          mode="purchase"
+          selectedDate={selectedDate}
+          isDayClosed={isDayClosed}
+          isAdmin={isAdmin}
+          token={token}
+          addToast={addToast}
+          bills={bills}
+          parties={parties}
+          onRefresh={refreshAll}
+          onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
+          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+        />
+      )}
+
+      {/* TAB 4: DAY BOOK (IN & OUT) */}
+      {activeTab === 'daybook' && (
+        <WholesaleDayBookTab
+          selectedDate={selectedDate}
+          isDayClosed={isDayClosed}
+          isAdmin={isAdmin}
+          token={token}
+          addToast={addToast}
+          daybookData={daybookData}
+          parties={parties}
+          onRefresh={refreshAll}
+          onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
+          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+        />
+      )}
+
+      {/* TAB 5: PARTIES & KHATA LEDGERS */}
+      {activeTab === 'parties' && (
+        <WholesalePartiesTab
+          parties={parties}
+          isAdmin={isAdmin}
+          token={token}
+          addToast={addToast}
+          onRefresh={refreshAll}
+          onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
+          onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
+          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+        />
+      )}
+
+      {/* Add / Edit Party Modal */}
+      {partyModal && (
+        <PartyFormModal
+          initialParty={partyModal.party}
+          defaultType={partyModal.defaultType}
+          token={token}
+          addToast={addToast}
+          onClose={() => setPartyModal(null)}
+          onSaved={() => refreshAll()}
+        />
+      )}
+
+      {/* Day Close & Searchable WhatsApp Report Modal */}
+      {showDayCloseModal && (
+        <WholesaleDayCloseModal
+          selectedDate={selectedDate}
+          token={token}
+          addToast={addToast}
+          onClose={() => setShowDayCloseModal(false)}
+          onDayStatusChanged={refreshAll}
+        />
+      )}
+
+      {/* Global Photo Lightbox */}
+      {lightbox && (
+        <div
+          onClick={() => setLightbox(null)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.88)',
+            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', maxWidth: 960, marginBottom: 10, color: '#fff' }}
+          >
+            <span style={{ fontWeight: 700 }}>{lightbox.title || 'Attached Photo'}</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <a
+                href={lightbox.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+              >
+                ↗ Open Original
+              </a>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLightbox(null)}>✕ Close</button>
+            </div>
+          </div>
+          <img
+            onClick={(e) => e.stopPropagation()}
+            src={lightbox.url}
+            alt={lightbox.title || 'Attachment'}
+            style={{ maxWidth: '94vw', maxHeight: '82vh', objectFit: 'contain', borderRadius: 10, border: '1px solid rgba(255,255,255,0.2)' }}
+          />
+        </div>
+      )}
+    </div>
+  )
+}

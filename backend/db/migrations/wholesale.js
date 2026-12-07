@@ -1,0 +1,162 @@
+/**
+ * db/migrations/wholesale.js
+ *
+ * Isolated Trace Wholesale Module Schema:
+ * 1. wholesale_parties         — Unified Customers & Vendors (Customer | Vendor | Both)
+ * 2. wholesale_bills           — Shop Sales Bills (Cash/Credit), Vendor Bills (WhatsApp), Returns
+ * 3. wholesale_daybook         — Daily Cash & Online In/Out entries (Party-linked or General/Expense)
+ * 4. wholesale_daybook_sheets  — Physical Day Book register page photos per date
+ * 5. wholesale_day_closings    — End-of-day closing lock & archived Searchable WhatsApp Ledger Report
+ */
+
+module.exports = [
+  // 1. Unified Wholesale Parties (Customers & Suppliers)
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_parties (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          phone TEXT DEFAULT '',
+          city TEXT DEFAULT '',
+          party_type TEXT NOT NULL DEFAULT 'customer',
+          opening_balance REAL NOT NULL DEFAULT 0,
+          opening_balance_type TEXT NOT NULL DEFAULT 'receivable',
+          notes TEXT DEFAULT '',
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_by TEXT DEFAULT '',
+          created_at TEXT DEFAULT (datetime('now', '+5 hours')),
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_parties_type_active ON wholesale_parties(party_type, is_active);
+        CREATE INDEX IF NOT EXISTS idx_ws_parties_name ON wholesale_parties(name);
+      `);
+    } catch (e) {
+      console.error('Wholesale Migration #1 (wholesale_parties) failed:', e.message);
+    }
+  },
+
+  // 2. Wholesale Sales & Vendor Purchase Bills
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_bills (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          bill_date TEXT NOT NULL,
+          bill_number TEXT NOT NULL,
+          bill_category TEXT NOT NULL DEFAULT 'sale',
+          payment_terms TEXT NOT NULL DEFAULT 'credit',
+          party_id INTEGER REFERENCES wholesale_parties(id) ON DELETE RESTRICT,
+          party_snapshot_name TEXT DEFAULT '',
+          total_amount REAL NOT NULL DEFAULT 0,
+          photo_url TEXT DEFAULT '',
+          notes TEXT DEFAULT '',
+          is_verified INTEGER NOT NULL DEFAULT 0,
+          verified_by TEXT DEFAULT '',
+          created_by TEXT DEFAULT '',
+          created_at TEXT DEFAULT (datetime('now', '+5 hours')),
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_bills_date_cat ON wholesale_bills(bill_date, bill_category);
+        CREATE INDEX IF NOT EXISTS idx_ws_bills_party_date ON wholesale_bills(party_id, bill_date);
+        CREATE INDEX IF NOT EXISTS idx_ws_bills_number ON wholesale_bills(bill_number);
+      `);
+    } catch (e) {
+      console.error('Wholesale Migration #2 (wholesale_bills) failed:', e.message);
+    }
+  },
+
+  // 3. Wholesale Day Book (Cash & Online In/Out)
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_daybook (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          entry_date TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          payment_mode TEXT NOT NULL DEFAULT 'cash',
+          amount REAL NOT NULL DEFAULT 0,
+          party_id INTEGER REFERENCES wholesale_parties(id) ON DELETE RESTRICT,
+          entry_type TEXT NOT NULL DEFAULT 'party_payment',
+          reference_no TEXT DEFAULT '',
+          description TEXT DEFAULT '',
+          photo_url TEXT DEFAULT '',
+          is_verified INTEGER NOT NULL DEFAULT 0,
+          verified_by TEXT DEFAULT '',
+          created_by TEXT DEFAULT '',
+          created_at TEXT DEFAULT (datetime('now', '+5 hours')),
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_daybook_date ON wholesale_daybook(entry_date, direction);
+        CREATE INDEX IF NOT EXISTS idx_ws_daybook_party_date ON wholesale_daybook(party_id, entry_date);
+      `);
+    } catch (e) {
+      console.error('Wholesale Migration #3 (wholesale_daybook) failed:', e.message);
+    }
+  },
+
+  // 4. Physical Day Book Register Page Photos
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_daybook_sheets (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sheet_date TEXT NOT NULL,
+          photo_url TEXT NOT NULL,
+          caption TEXT DEFAULT '',
+          uploaded_by TEXT DEFAULT '',
+          created_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_sheets_date ON wholesale_daybook_sheets(sheet_date);
+      `);
+    } catch (e) {
+      console.error('Wholesale Migration #4 (wholesale_daybook_sheets) failed:', e.message);
+    }
+  },
+
+  // 5. Wholesale End-of-Day Closings & Searchable WhatsApp Report Snapshots
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_day_closings (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          close_date TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'closed',
+          cash_sales_total REAL NOT NULL DEFAULT 0,
+          credit_sales_total REAL NOT NULL DEFAULT 0,
+          purchases_total REAL NOT NULL DEFAULT 0,
+          daybook_cash_in REAL NOT NULL DEFAULT 0,
+          daybook_online_in REAL NOT NULL DEFAULT 0,
+          daybook_cash_out REAL NOT NULL DEFAULT 0,
+          daybook_online_out REAL NOT NULL DEFAULT 0,
+          total_receivable REAL NOT NULL DEFAULT 0,
+          total_payable REAL NOT NULL DEFAULT 0,
+          whatsapp_phone TEXT DEFAULT '',
+          report_text TEXT DEFAULT '',
+          closing_notes TEXT DEFAULT '',
+          closed_by TEXT DEFAULT '',
+          closed_at TEXT DEFAULT (datetime('now', '+5 hours')),
+          reopened_by TEXT DEFAULT '',
+          reopened_at TEXT DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_closings_date ON wholesale_day_closings(close_date);
+      `);
+    } catch (e) {
+      console.error('Wholesale Migration #5 (wholesale_day_closings) failed:', e.message);
+    }
+  },
+
+  // 6. Seed Default Role Permissions for 'wholesale' Operator Role
+  (db) => {
+    try {
+      const existing = db.prepare("SELECT COUNT(*) AS cnt FROM role_permissions WHERE role_name = 'wholesale'").get();
+      if (!existing || Number(existing.cnt) === 0) {
+        db.prepare("INSERT INTO role_permissions (role_name, page_id) VALUES ('wholesale', '/wholesale')").run();
+        db.prepare("INSERT INTO role_permissions (role_name, page_id) VALUES ('wholesale', '/profile')").run();
+        console.log('✅ [Wholesale Migration] Seeded isolated permissions (/wholesale, /profile) for wholesale role.');
+      }
+    } catch (e) {
+      console.error('Wholesale Migration #6 (role_permissions seed) failed:', e.message);
+    }
+  }
+];

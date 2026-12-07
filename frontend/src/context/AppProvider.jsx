@@ -88,12 +88,14 @@ export default function AppProvider({ children }) {
   useEffect(() => {
     if (token) {
       fetchPermissions()
-      fetchSyncHistory()
+      if (user?.role !== 'wholesale') {
+        fetchSyncHistory()
+      }
     }
-  }, [token])
+  }, [token, user?.role])
 
   useEffect(() => {
-    if (!token || !activeStoreId) return
+    if (!token || !activeStoreId || user?.role === 'wholesale') return
 
     // Connect to global SSE stream
     const eventSource = new EventSource('/api/public/sse')
@@ -137,7 +139,7 @@ export default function AppProvider({ children }) {
   }, [token])
 
   useEffect(() => {
-    if (!token) return
+    if (!token || user?.role === 'wholesale') return
     fetch('/api/stores', {
       headers: { 'Authorization': `Bearer ${token}` }
     })
@@ -152,7 +154,7 @@ export default function AppProvider({ children }) {
         }
       })
       .catch(() => {})
-  }, [token])
+  }, [token, user?.role])
 
   useEffect(() => {
     if (!activeStoreId || !token) return

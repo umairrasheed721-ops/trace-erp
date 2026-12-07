@@ -13,9 +13,10 @@ const getAvatar = (username) => {
 }
 
 const ROLE_META = {
-  admin:   { label: 'Super Admin', color: '#a855f7', bg: 'rgba(168,85,247,0.12)', icon: '👑' },
-  manager: { label: 'Manager',     color: '#3b82f6', bg: 'rgba(59,130,246,0.12)',  icon: '🏢' },
-  agent:   { label: 'Agent',       color: '#22c55e', bg: 'rgba(34,197,94,0.12)',   icon: '👤' },
+  admin:     { label: 'Super Admin',        color: '#a855f7', bg: 'rgba(168,85,247,0.12)', icon: '👑' },
+  manager:   { label: 'Manager',            color: '#3b82f6', bg: 'rgba(59,130,246,0.12)',  icon: '🏢' },
+  agent:     { label: 'Agent',              color: '#22c55e', bg: 'rgba(34,197,94,0.12)',   icon: '👤' },
+  wholesale: { label: 'Wholesale Operator', color: '#f59e0b', bg: 'rgba(245,158,11,0.12)',  icon: '🏪' },
 }
 
 // ─── Confirm Delete Modal ───
@@ -173,12 +174,13 @@ function UserFormModal({ editUser, stores, onClose, onSave, loading }) {
                 <option value="admin">👑 Super Admin — Full Access</option>
                 <option value="manager">🏢 Manager — No P&L / Settings</option>
                 <option value="agent">👤 Agent — Order Lookup Only</option>
+                <option value="wholesale">🏪 Wholesale Operator — Trace Wholesale Only</option>
               </select>
             </div>
           </div>
 
           {/* Store Permissions */}
-          {form.role !== 'admin' && (
+          {form.role !== 'admin' && form.role !== 'wholesale' && (
             <div style={{
               background: 'var(--bg-surface)', border: '1px solid var(--border)',
               borderRadius: 'var(--radius-sm)', padding: '14px 16px', marginBottom: 22
@@ -214,32 +216,42 @@ function UserFormModal({ editUser, stores, onClose, onSave, loading }) {
           )}
 
           {/* Permissions */}
-          <div style={{
-            background: 'var(--bg-surface)', border: '1px solid var(--border)',
-            borderRadius: 'var(--radius-sm)', padding: '14px 16px', marginBottom: 22
-          }}>
-            <p style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 12 }}>
-              Advanced Permissions
-            </p>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginBottom: 10, opacity: form.role === 'admin' ? 0.5 : 1 }}>
-              <input
-                type="checkbox"
-                checked={form.role === 'admin' || form.can_override_erp_status === 1}
-                disabled={form.role === 'admin'}
-                onChange={e => set('can_override_erp_status', e.target.checked ? 1 : 0)}
-              />
-              <span style={{ fontSize: '0.82rem' }}>🔓 Allow manual ERP status override</span>
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', opacity: form.role === 'admin' ? 0.5 : 1 }}>
-              <input
-                type="checkbox"
-                checked={form.role === 'admin' || form.can_set_final_status === 1}
-                disabled={form.role === 'admin'}
-                onChange={e => set('can_set_final_status', e.target.checked ? 1 : 0)}
-              />
-              <span style={{ fontSize: '0.82rem', color: 'var(--brand)' }}>⚡ Allow Final Status (Delivered / Return Received)</span>
-            </label>
-          </div>
+          {form.role !== 'wholesale' ? (
+            <div style={{
+              background: 'var(--bg-surface)', border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)', padding: '14px 16px', marginBottom: 22
+            }}>
+              <p style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 12 }}>
+                Advanced Permissions
+              </p>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginBottom: 10, opacity: form.role === 'admin' ? 0.5 : 1 }}>
+                <input
+                  type="checkbox"
+                  checked={form.role === 'admin' || form.can_override_erp_status === 1}
+                  disabled={form.role === 'admin'}
+                  onChange={e => set('can_override_erp_status', e.target.checked ? 1 : 0)}
+                />
+                <span style={{ fontSize: '0.82rem' }}>🔓 Allow manual ERP status override</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', opacity: form.role === 'admin' ? 0.5 : 1 }}>
+                <input
+                  type="checkbox"
+                  checked={form.role === 'admin' || form.can_set_final_status === 1}
+                  disabled={form.role === 'admin'}
+                  onChange={e => set('can_set_final_status', e.target.checked ? 1 : 0)}
+                />
+                <span style={{ fontSize: '0.82rem', color: 'var(--brand)' }}>⚡ Allow Final Status (Delivered / Return Received)</span>
+              </label>
+            </div>
+          ) : (
+            <div style={{
+              background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.28)',
+              borderRadius: 'var(--radius-sm)', padding: '12px 16px', marginBottom: 22,
+              fontSize: '0.8rem', color: '#f59e0b'
+            }}>
+              🏪 Yeh user login hone par sirf <strong>Trace Wholesale</strong> module dekhega (Parcel ERP aur Shopify Stores hidden rahenge).
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 10 }}>
             <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={onClose} disabled={loading}>Cancel</button>
@@ -303,7 +315,14 @@ function UserRow({ u, stores, currentUserId, onEdit, onDelete }) {
               <span style={{ fontSize: '0.63rem', color: 'var(--brand)', fontWeight: 600 }}>⚡ Final Status</span>
             )}
           </div>
-          {u.role !== 'admin' && (
+          {u.role === 'wholesale' && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+              <span style={{ fontSize: '0.63rem', background: 'rgba(245,158,11,0.1)', color: '#f59e0b', padding: '1px 6px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.25)', fontWeight: 600 }}>
+                🏪 Trace Wholesale Only
+              </span>
+            </div>
+          )}
+          {u.role !== 'admin' && u.role !== 'wholesale' && (
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
               {Array.isArray(u.allowed_stores) && u.allowed_stores.length > 0 ? (
                 u.allowed_stores.map(sid => {
@@ -448,6 +467,7 @@ export default function Users() {
     admins: users.filter(u => u.role === 'admin').length,
     managers: users.filter(u => u.role === 'manager').length,
     agents: users.filter(u => u.role === 'agent').length,
+    wholesale: users.filter(u => u.role === 'wholesale').length,
   }
 
   return (
@@ -472,6 +492,7 @@ export default function Users() {
           { label: 'Super Admins', value: stats.admins, icon: '👑', color: '#a855f7' },
           { label: 'Managers', value: stats.managers, icon: '🏢', color: '#3b82f6' },
           { label: 'Agents', value: stats.agents, icon: '👤', color: '#22c55e' },
+          { label: 'Wholesale', value: stats.wholesale, icon: '🏪', color: '#f59e0b' },
         ].map(s => (
           <div key={s.label} style={{
             flex: '1 1 140px', background: 'var(--bg-surface)', border: '1px solid var(--border)',
@@ -520,6 +541,7 @@ export default function Users() {
             <option value="admin">Super Admin</option>
             <option value="manager">Manager</option>
             <option value="agent">Agent</option>
+            <option value="wholesale">Wholesale Operator</option>
           </select>
           <button className="btn btn-secondary btn-sm" onClick={fetchUsers} title="Refresh">
             🔄 Refresh
@@ -630,7 +652,7 @@ function RoleAuthorityMatrix({ addToast, token }) {
     icon: item.icon
   }))
 
-  const roles = ['manager', 'agent']
+  const roles = ['manager', 'agent', 'wholesale']
 
   const hasAccess = (role, pageId) => {
     if (role === 'admin') return true
@@ -673,6 +695,7 @@ function RoleAuthorityMatrix({ addToast, token }) {
 
   const managerCount = Array.isArray(permissions) ? permissions.filter(p => p.role_name === 'manager').length : 0
   const agentCount = Array.isArray(permissions) ? permissions.filter(p => p.role_name === 'agent').length : 0
+  const wholesaleCount = Array.isArray(permissions) ? permissions.filter(p => p.role_name === 'wholesale').length : 0
 
   return (
     <div style={{
@@ -704,6 +727,9 @@ function RoleAuthorityMatrix({ addToast, token }) {
             </span>
             <span style={{ fontSize: '0.72rem', background: 'rgba(34,197,94,0.12)', color: '#22c55e', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>
               Agent: {agentCount}/{pages.length}
+            </span>
+            <span style={{ fontSize: '0.72rem', background: 'rgba(245,158,11,0.12)', color: '#f59e0b', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>
+              Wholesale: {wholesaleCount}/{pages.length}
             </span>
           </div>
           <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', transition: 'transform 0.2s', display: 'inline-block', transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}>▼</span>

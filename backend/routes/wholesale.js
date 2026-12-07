@@ -1,0 +1,289 @@
+/**
+ * routes/wholesale.js
+ *
+ * REST API for Trace Wholesale Module (Parties, Bills, Day Book, Register Sheets, Day Close & WhatsApp Report).
+ */
+
+const express = require('express');
+const router = express.Router();
+const { db } = require('../db');
+const svc = require('../services/wholesaleService');
+
+function resolveActor(req) {
+  return req.user?.username || req.user?.name || req.user?.email || 'Operator';
+}
+
+function requireWholesaleAccess(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ success: false, message: 'Authentication required' });
+  }
+  if (req.user.role === 'admin' || req.user.role === 'wholesale') {
+    return next();
+  }
+  try {
+    const granted = db.prepare(
+      "SELECT 1 FROM role_permissions WHERE role_name = ? AND page_id = '/wholesale' LIMIT 1"
+    ).get(req.user.role);
+    if (granted) return next();
+  } catch (_) {}
+  return res.status(403).json({ success: false, message: 'Trace Wholesale access permission required' });
+}
+
+router.use(requireWholesaleAccess);
+
+// ── Compressed Photo Upload ──────────────────────────────────────────────────
+router.post('/upload-photo', (req, res) => {
+  try {
+    const { image_base64, prefix } = req.body || {};
+    const photoUrl = svc.saveBase64Photo(image_base64, prefix || 'ws');
+    res.json({ success: true, photo_url: photoUrl });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ── Daily Cross-Check Summary & Bulk Verify ──────────────────────────────────
+router.get('/summary', (req, res) => {
+  try {
+    const data = svc.getDailySummary(req.query.date);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/verify-date', (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'manager') {
+      return res.status(403).json({ success: false, message: 'Sirf Admin cross-check verify kar sakta hai' });
+    }
+    const data = svc.verifyAllForDate(req.body?.date, resolveActor(req));
+    res.json({ success: true, data, message: 'Tamam entries verified mark ho gayin' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ── Unified Parties & Khata Ledgers ──────────────────────────────────────────
+router.get('/parties', (req, res) => {
+  try {
+    const data = svc.listParties({
+      type: req.query.type || 'all',
+      search: req.query.search || '',
+      includeInactive: req.query.include_inactive === '1'
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/parties', (req, res) => {
+  try {
+    const data = svc.createParty(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Party add ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/parties/:id', (req, res) => {
+  try {
+    const data = svc.updateParty(req.params.id, req.body || {});
+    res.json({ success: true, data, message: 'Party update ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/parties/:id', (req, res) => {
+  try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Sirf Admin party delete/archive kar sakta hai' });
+    }
+    const data = svc.deleteParty(req.params.id);
+    res.json({
+      success: true,
+      data,
+      message: data.archived ? 'Party ke bills maujood hain, is liye archive kar diya gaya' : 'Party delete ho gayi'
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/parties/:id/ledger', (req, res) => {
+  try {
+    const data = svc.getPartyLedger(req.params.id, {
+      from: req.query.from || '',
+      to: req.query.to || ''
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(404).json({ success: false, message: err.message });
+  }
+});
+
+// ── Sales & Vendor Purchase Bills ────────────────────────────────────────────
+router.get('/bills', (req, res) => {
+  try {
+    const data = svc.listBills({
+      date: req.query.date || '',
+      from: req.query.from || '',
+      to: req.query.to || '',
+      category: req.query.category || 'all',
+      payment_terms: req.query.payment_terms || 'all',
+      party_id: req.query.party_id || '',
+      search: req.query.search || ''
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/bills', (req, res) => {
+  try {
+    const data = svc.createBill(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Bill save ho gaya' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/bills/:id', (req, res) => {
+  try {
+    const data = svc.updateBill(req.params.id, req.body || {});
+    res.json({ success: true, data, message: 'Bill update ho gaya' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/bills/:id/verify', (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'manager') {
+      return res.status(403).json({ success: false, message: 'Sirf Admin verify kar sakta hai' });
+    }
+    const data = svc.toggleBillVerify(req.params.id, resolveActor(req));
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/bills/:id', (req, res) => {
+  try {
+    const data = svc.deleteBill(req.params.id);
+    res.json({ success: true, data, message: 'Bill delete ho gaya' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ── Day Book (Cash & Online In/Out) & Register Sheets ────────────────────────
+router.get('/daybook', (req, res) => {
+  try {
+    const data = svc.getDayBook(req.query.date);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/daybook', (req, res) => {
+  try {
+    const data = svc.createDayBookEntry(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Day Book entry save ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/daybook/:id', (req, res) => {
+  try {
+    const data = svc.updateDayBookEntry(req.params.id, req.body || {});
+    res.json({ success: true, data, message: 'Day Book entry update ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/daybook/:id/verify', (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'manager') {
+      return res.status(403).json({ success: false, message: 'Sirf Admin verify kar sakta hai' });
+    }
+    const data = svc.toggleDayBookVerify(req.params.id, resolveActor(req));
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/daybook/:id', (req, res) => {
+  try {
+    const data = svc.deleteDayBookEntry(req.params.id);
+    res.json({ success: true, data, message: 'Day Book entry delete ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/daybook/sheets', (req, res) => {
+  try {
+    const data = svc.addDayBookSheet(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Register page photo attach ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/daybook/sheets/:id', (req, res) => {
+  try {
+    const data = svc.deleteDayBookSheet(req.params.id);
+    res.json({ success: true, data, message: 'Register page photo remove ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ── End-of-Day Close & Searchable WhatsApp Ledger Report ─────────────────────
+router.get('/day-close', (req, res) => {
+  try {
+    const data = svc.getDayCloseInfo(req.query.date, {
+      actor: resolveActor(req),
+      includeZero: req.query.include_zero === '1'
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/day-close', (req, res) => {
+  try {
+    const data = svc.closeDay(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Day Close mukammal ho gaya aur WhatsApp report tayyar hai' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/day-close/reopen', (req, res) => {
+  try {
+    const targetDate = String(req.body?.date || '').slice(0, 10) || svc.todayPkt();
+    if (req.user.role !== 'admin' && targetDate < svc.todayPkt()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Purani closed date sirf Super Admin reopen kar sakta hai'
+      });
+    }
+    const data = svc.reopenDay(targetDate, resolveActor(req));
+    res.json({ success: true, data, message: 'Day dubara open ho gaya hai' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+module.exports = router;

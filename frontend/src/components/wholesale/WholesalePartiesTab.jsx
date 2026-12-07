@@ -1,0 +1,559 @@
+import React, { useState, useMemo, useEffect } from 'react'
+import { fmtRs, formatBalanceBadge, wsFetch } from './wholesaleHelpers'
+
+export function PartyFormModal({ initialParty, defaultType = 'customer', token, addToast, onClose, onSaved }) {
+  const isEdit = Boolean(initialParty?.id)
+  const [form, setForm] = useState(() => ({
+    name: initialParty?.name || '',
+    phone: initialParty?.phone || '',
+    city: initialParty?.city || '',
+    party_type: initialParty?.party_type || defaultType,
+    opening_balance: initialParty?.opening_balance ?? 0,
+    opening_balance_type: initialParty?.opening_balance_type || (defaultType === 'vendor' ? 'payable' : 'receivable'),
+    notes: initialParty?.notes || ''
+  }))
+  const [saving, setSaving] = useState(false)
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    if (!form.name.trim()) return addToast('Party name zaroori hai', 'error')
+    setSaving(true)
+    try {
+      const res = await wsFetch(isEdit ? `/parties/${initialParty.id}` : '/parties', {
+        method: isEdit ? 'PUT' : 'POST',
+        token,
+        body: {
+          ...form,
+          opening_balance: Number(form.opening_balance) || 0
+        }
+      })
+      addToast(isEdit ? '✅ Party update ho gayi' : '✅ Nayi Party add ho gayi', 'success')
+      onSaved(res.data)
+      onClose()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 24, width: '100%', maxWidth: 480 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <h3 style={{ margin: 0, fontSize: '1rem' }}>{isEdit ? `✏️ Edit Party — ${initialParty.name}` : '➕ Add Wholesale Party (Khata)'}</h3>
+          <button className="btn btn-secondary btn-sm" onClick={onClose}>✕</button>
+        </div>
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <label className="form-label">Party / Shop Name *</label>
+            <input
+              className="form-input"
+              placeholder="e.g. Ali Cloth House"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              autoFocus
+              required
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <label className="form-label">Party Type *</label>
+              <select
+                className="form-select"
+                value={form.party_type}
+                onChange={(e) => {
+                  const t = e.target.value
+                  setForm({
+                    ...form,
+                    party_type: t,
+                    opening_balance_type: !isEdit && Number(form.opening_balance) === 0
+                      ? (t === 'vendor' ? 'payable' : 'receivable')
+                      : form.opening_balance_type
+                  })
+                }}
+              >
+                <option value="customer">📗 Customer (Kharidar)</option>
+                <option value="vendor">📕 Vendor / Supplier</option>
+                <option value="both">🔄 Both (Customer + Vendor)</option>
+              </select>
+            </div>
+            <div>
+              <label className="form-label">City</label>
+              <input
+                className="form-input"
+                placeholder="e.g. Faisalabad"
+                value={form.city}
+                onChange={(e) => setForm({ ...form, city: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="form-label">WhatsApp / Phone Number</label>
+            <input
+              className="form-input"
+              placeholder="e.g. 03001234567"
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <label className="form-label">Opening Balance (Purana Khata Rs)</label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                className="form-input"
+                value={form.opening_balance}
+                onChange={(e) => setForm({ ...form, opening_balance: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label">Opening Balance Type</label>
+              <select
+                className="form-select"
+                value={form.opening_balance_type}
+                onChange={(e) => setForm({ ...form, opening_balance_type: e.target.value })}
+              >
+                <option value="receivable">📗 Lene Hain (Receivable / Dr)</option>
+                <option value="payable">📕 Dene Hain (Payable / Cr)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="form-label">Notes</label>
+            <input
+              className="form-input"
+              placeholder="Optional shop address / detail"
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+            <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} disabled={saving}>
+              {saving ? 'Saving...' : isEdit ? '💾 Update Party' : '✅ Create Party'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewPhoto }) {
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [ledger, setLedger] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  const loadLedger = async () => {
+    setLoading(true)
+    try {
+      const qs = new URLSearchParams()
+      if (fromDate) qs.set('from', fromDate)
+      if (toDate) qs.set('to', toDate)
+      const res = await wsFetch(`/parties/${partyId}/ledger?${qs.toString()}`, { token })
+      setLedger(res.data)
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (partyId) loadLedger()
+  }, [partyId, fromDate, toDate])
+
+  const copyPartyWhatsappStatement = () => {
+    if (!ledger) return
+    const p = ledger.party
+    const badge = formatBalanceBadge(ledger.closing_balance)
+    const recent = ledger.entries.slice(-10)
+    const lines = [
+      `📒 *KHATA STATEMENT — ${p.name}${p.city ? ` (${p.city})` : ''}*`,
+      `Current Balance: *${badge.text}*`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      ...recent.map((r) => {
+        const amtStr = r.debit > 0 && r.credit === 0
+          ? `+${fmtRs(r.debit)} Dr`
+          : r.credit > 0 && r.debit === 0
+          ? `-${fmtRs(r.credit)} Cr`
+          : `${fmtRs(r.debit)} Cash`
+        return `• ${r.tx_date} | ${r.type_label}${r.ref_no ? ` #${r.ref_no}` : ''}: ${amtStr} → Bal: ${formatBalanceBadge(r.running_balance).text}`
+      })
+    ]
+    navigator.clipboard.writeText(lines.join('\n'))
+    addToast('📋 Party Khata statement WhatsApp ke liye copy ho gayi!', 'success')
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1050, background: 'rgba(0,0,0,0.76)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: 980, maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* Header */}
+        <div style={{ padding: '16px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
+              📒 Khata Ledger — {ledger?.party?.name || 'Loading...'}
+              {ledger?.party?.city ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({ledger.party.city})</span> : null}
+            </h3>
+            {ledger?.party && (
+              <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 3 }}>
+                Type: {ledger.party.party_type.toUpperCase()} {ledger.party.phone ? `• 📞 ${ledger.party.phone}` : ''}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {ledger && (
+              <span
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 10,
+                  fontWeight: 800,
+                  fontSize: '0.9rem',
+                  background: formatBalanceBadge(ledger.closing_balance).bg,
+                  color: formatBalanceBadge(ledger.closing_balance).color,
+                  border: `1px solid ${formatBalanceBadge(ledger.closing_balance).border}`
+                }}
+              >
+                Closing: {formatBalanceBadge(ledger.closing_balance).text}
+              </span>
+            )}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={copyPartyWhatsappStatement}>
+              📋 Copy for WhatsApp
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
+          </div>
+        </div>
+
+        {/* Date Range Filter Bar */}
+        <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>From:</span>
+            <input type="date" className="form-input" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={{ padding: '4px 8px' }} />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>To:</span>
+            <input type="date" className="form-input" value={toDate} onChange={(e) => setToDate(e.target.value)} style={{ padding: '4px 8px' }} />
+          </div>
+          {(fromDate || toDate) && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setFromDate(''); setToDate('') }}>
+              Reset Dates
+            </button>
+          )}
+          {ledger && (
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 16, fontSize: '0.78rem' }}>
+              <span>Total Dr (+): <strong style={{ color: 'var(--green)' }}>{fmtRs(ledger.period_debit)}</strong></span>
+              <span>Total Cr (-): <strong style={{ color: 'var(--red)' }}>{fmtRs(ledger.period_credit)}</strong></span>
+            </div>
+          )}
+        </div>
+
+        {/* Statement Table */}
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          {loading ? (
+            <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Khata Statement...</div>
+          ) : (
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-elevated)', zIndex: 2 }}>
+                <tr style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                  <th style={{ padding: '10px 14px' }}>Date</th>
+                  <th style={{ padding: '10px 14px' }}>Transaction</th>
+                  <th style={{ padding: '10px 14px' }}>Bill / Ref #</th>
+                  <th style={{ padding: '10px 14px' }}>Note</th>
+                  <th style={{ padding: '10px 14px', textAlign: 'right' }}>Debit (+Lene)</th>
+                  <th style={{ padding: '10px 14px', textAlign: 'right' }}>Credit (-Jama/Stock)</th>
+                  <th style={{ padding: '10px 14px', textAlign: 'right' }}>Running Balance</th>
+                  <th style={{ padding: '10px 14px', textAlign: 'center' }}>Photo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {/* Brought Forward / Opening Balance Row */}
+                <tr style={{ background: 'rgba(168,85,247,0.06)', borderTop: '1px solid var(--border)', fontSize: '0.82rem', fontWeight: 700 }}>
+                  <td style={{ padding: '10px 14px' }}>{fromDate || 'Opening'}</td>
+                  <td colSpan={5} style={{ padding: '10px 14px' }}>Opening / Brought Forward Balance</td>
+                  <td style={{ padding: '10px 14px', textAlign: 'right', color: formatBalanceBadge(ledger.brought_forward).color }}>
+                    {formatBalanceBadge(ledger.brought_forward).text}
+                  </td>
+                  <td />
+                </tr>
+
+                {ledger.entries.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                      Is period mein koi bill ya payment record nahi hai.
+                    </td>
+                  </tr>
+                ) : (
+                  ledger.entries.map((r) => {
+                    const rb = formatBalanceBadge(r.running_balance)
+                    return (
+                      <tr key={r.uid} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                        <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>{r.tx_date}</td>
+                        <td style={{ padding: '10px 14px', fontWeight: 600 }}>{r.type_label}</td>
+                        <td style={{ padding: '10px 14px', fontWeight: 700 }}>{r.ref_no ? `#${r.ref_no}` : '—'}</td>
+                        <td style={{ padding: '10px 14px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>{r.description || '—'}</td>
+                        <td style={{ padding: '10px 14px', textAlign: 'right', color: r.debit > 0 ? 'var(--green)' : 'var(--text-muted)', fontWeight: r.debit > 0 ? 700 : 400 }}>
+                          {r.debit > 0 ? fmtRs(r.debit) : '—'}
+                        </td>
+                        <td style={{ padding: '10px 14px', textAlign: 'right', color: r.credit > 0 ? 'var(--red)' : 'var(--text-muted)', fontWeight: r.credit > 0 ? 700 : 400 }}>
+                          {r.credit > 0 ? fmtRs(r.credit) : '—'}
+                        </td>
+                        <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 800, color: rb.color }}>
+                          {rb.text}
+                        </td>
+                        <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                          {r.photo_url ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => onPreviewPhoto(r.photo_url, `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`)}
+                            >
+                              🖼️
+                            </button>
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default function WholesalePartiesTab({
+  parties = [],
+  isAdmin,
+  token,
+  addToast,
+  onRefresh,
+  onOpenNewParty,
+  onEditParty,
+  onPreviewPhoto
+}) {
+  const [filter, setFilter] = useState('all')
+  const [search, setSearch] = useState('')
+  const [ledgerPartyId, setLedgerPartyId] = useState(null)
+
+  const summary = useMemo(() => {
+    let totalLene = 0
+    let leneCount = 0
+    let totalDene = 0
+    let deneCount = 0
+    for (const p of parties) {
+      if (p.net_balance > 0.01) {
+        totalLene += p.net_balance
+        leneCount += 1
+      } else if (p.net_balance < -0.01) {
+        totalDene += Math.abs(p.net_balance)
+        deneCount += 1
+      }
+    }
+    return { totalLene, leneCount, totalDene, deneCount }
+  }, [parties])
+
+  const filtered = useMemo(() => {
+    return parties.filter((p) => {
+      if (filter === 'customer' && p.party_type !== 'customer' && p.party_type !== 'both') return false
+      if (filter === 'vendor' && p.party_type !== 'vendor' && p.party_type !== 'both') return false
+      if (filter === 'receivable' && !(p.net_balance > 0.01)) return false
+      if (filter === 'payable' && !(p.net_balance < -0.01)) return false
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        return (
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.city || '').toLowerCase().includes(q) ||
+          (p.phone || '').toLowerCase().includes(q)
+        )
+      }
+      return true
+    })
+  }, [parties, filter, search])
+
+  const handleDeleteParty = async (party) => {
+    if (!window.confirm(`Kya aap "${party.name}" ko delete/archive karna chahte hain?`)) return
+    try {
+      const res = await wsFetch(`/parties/${party.id}`, { method: 'DELETE', token })
+      addToast(res.message || 'Party removed', 'success')
+      onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  return (
+    <div>
+      {/* Khata Grand Totals */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
+          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>📗 MARKET SE LENE HAIN ({summary.leneCount} Parties)</div>
+          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(summary.totalLene)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
+          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>📕 SUPPLIERS KO DENE HAIN ({summary.deneCount} Parties)</div>
+          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{fmtRs(summary.totalDene)}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
+          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>👥 TOTAL ACTIVE PARTIES</div>
+          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 4 }}>{parties.length}</div>
+        </div>
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {[
+            { id: 'all', label: `All (${parties.length})` },
+            { id: 'receivable', label: `📗 Lene Hain (${summary.leneCount})` },
+            { id: 'payable', label: `📕 Dene Hain (${summary.deneCount})` },
+            { id: 'customer', label: 'Customers' },
+            { id: 'vendor', label: 'Vendors / Suppliers' }
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`btn btn-sm ${filter === f.id ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input
+            className="form-input"
+            placeholder="🔍 Search Party Name, City, Phone..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ minWidth: 240 }}
+          />
+          <button type="button" className="btn btn-primary" onClick={() => onOpenNewParty('customer')}>
+            ➕ Add Party
+          </button>
+        </div>
+      </div>
+
+      {/* Parties Table */}
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                <th style={{ padding: '10px 14px' }}>Party / Shop Name</th>
+                <th style={{ padding: '10px 14px' }}>Type</th>
+                <th style={{ padding: '10px 14px' }}>City / Phone</th>
+                <th style={{ padding: '10px 14px' }}>Last Activity</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Current Digital Balance</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={6} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                    Koi party match nahi hui. "➕ Add Party" se nayi party shamil karein.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((p) => {
+                  const badge = formatBalanceBadge(p.net_balance)
+                  return (
+                    <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.84rem' }}>
+                      <td style={{ padding: '12px 14px', fontWeight: 700 }}>
+                        <span
+                          onClick={() => setLedgerPartyId(p.id)}
+                          style={{ cursor: 'pointer', color: 'var(--text-primary)', textDecoration: 'underline', textDecorationColor: 'var(--border-bright)' }}
+                        >
+                          {p.name}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 14px' }}>
+                        <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 10, background: 'var(--bg-elevated)' }}>
+                          {p.party_type.toUpperCase()}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 14px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
+                        {p.city || '—'} {p.phone ? `• ${p.phone}` : ''}
+                      </td>
+                      <td style={{ padding: '12px 14px', color: 'var(--text-muted)', fontSize: '0.77rem' }}>
+                        {p.last_activity_date || '—'}
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '4px 10px',
+                            borderRadius: 10,
+                            fontWeight: 800,
+                            fontSize: '0.8rem',
+                            background: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`
+                          }}
+                        >
+                          {badge.text}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => setLedgerPartyId(p.id)}
+                          >
+                            📒 Khata Statement
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onEditParty(p)}
+                          >
+                            ✏️
+                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDeleteParty(p)}
+                            >
+                              🗑️
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {ledgerPartyId && (
+        <PartyLedgerModal
+          partyId={ledgerPartyId}
+          token={token}
+          addToast={addToast}
+          onClose={() => setLedgerPartyId(null)}
+          onPreviewPhoto={onPreviewPhoto}
+        />
+      )}
+    </div>
+  )
+}

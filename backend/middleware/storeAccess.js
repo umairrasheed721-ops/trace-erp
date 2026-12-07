@@ -9,6 +9,11 @@ const checkStoreAccess = (req, res, next) => {
     return next();
   }
 
+  // Trace Wholesale module is independent of Shopify online stores
+  if (req.path && req.path.startsWith('/api/wholesale')) {
+    return next();
+  }
+
   // Extract requested store ID from query, body, parameters, or active store header
   const storeIdVal = req.query.store_id || req.body.store_id || req.params.store_id || req.headers['x-active-store-id'];
 

@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react'
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { useApp } from './context/AppContext'
 import AppProvider from './context/AppProvider'
 import { TenantProvider } from './context/TenantContext'
@@ -60,12 +60,14 @@ const ReviewsManager = lazyWithRetry(() => import('./pages/ReviewsManager'), 'Re
 const AbandonedCheckouts = lazyWithRetry(() => import('./pages/AbandonedCheckouts'), 'AbandonedCheckouts')
 const ExpenseManager = lazyWithRetry(() => import('./pages/ExpenseManager'), 'ExpenseManager')
 const PoLedgerManager = lazyWithRetry(() => import('./pages/PoLedgerManager'), 'PoLedgerManager')
+const WholesaleManager = lazyWithRetry(() => import('./pages/WholesaleManager'), 'WholesaleManager')
 const SetupGuide = lazyWithRetry(() => import('./pages/SetupGuide'), 'SetupGuide')
 
 import KeyboardShortcutsModal from './components/KeyboardShortcutsModal'
 
 function AppContent() {
-  const { token, sidebarCollapsed, toasts } = useApp()
+  const { token, user, permissions, sidebarCollapsed, toasts } = useApp()
+  const isWholesaleOnly = user?.role === 'wholesale' && !(Array.isArray(permissions) && permissions.some(p => p.role_name === 'wholesale' && p.page_id === '/'))
   const [showShortcutsModal, setShowShortcutsModal] = React.useState(false)
 
   // ⌨️ Global Keyboard Hotkeys Engine
@@ -327,31 +329,41 @@ function AppContent() {
         <Sidebar />
         <div className="main-content">
           <Topbar />
-          <PriceDriftBanner />
+          {!isWholesaleOnly && <PriceDriftBanner />}
           <div className="page-content">
             <Suspense fallback={<div className="loading-screen"><span className="loading-spinner"></span></div>}>
               <ErrorBoundary>
                 <Routes>
-                  <Route path="/" element={<Dashboard />} />
-                  <Route path="/search" element={<SearchTool />} />
-                  <Route path="/returns" element={<ReturnsManager />} />
-                  <Route path="/whatsapp-templates" element={<TemplateManager />} />
-                  <Route path="/finance" element={<FinanceManager />} />
-                  <Route path="/payout-reconciler" element={<PayoutReconciler />} />
-                  <Route path="/track/:slug" element={<TrackingPortal />} />
-                  <Route path="/reports" element={<Reports />} />
-                  <Route path="/intelligence" element={<CourierIntelligence />} />
-                  <Route path="/advice" element={<ShipperAdvice />} />
-                  <Route path="/connect" element={<Connect />} />
-                  <Route path="/users" element={<Users />} />
-                  <Route path="/profile" element={<Profile />} />
-                  <Route path="/costing" element={<CostManager />} />
-                  <Route path="/prevention" element={<CostManager />} />
-                  <Route path="/reviews" element={<ReviewsManager />} />
-                  <Route path="/abandoned" element={<AbandonedCheckouts />} />
-                  <Route path="/expenses" element={<ExpenseManager />} />
-                  <Route path="/po-ledger" element={<PoLedgerManager />} />
-                  <Route path="/setup-guide" element={<SetupGuide />} />
+                  <Route path="/" element={isWholesaleOnly ? <Navigate to="/wholesale" replace /> : <Dashboard />} />
+                  <Route path="/wholesale" element={<WholesaleManager />} />
+                  {!isWholesaleOnly ? (
+                    <>
+                      <Route path="/search" element={<SearchTool />} />
+                      <Route path="/returns" element={<ReturnsManager />} />
+                      <Route path="/whatsapp-templates" element={<TemplateManager />} />
+                      <Route path="/finance" element={<FinanceManager />} />
+                      <Route path="/payout-reconciler" element={<PayoutReconciler />} />
+                      <Route path="/track/:slug" element={<TrackingPortal />} />
+                      <Route path="/reports" element={<Reports />} />
+                      <Route path="/intelligence" element={<CourierIntelligence />} />
+                      <Route path="/advice" element={<ShipperAdvice />} />
+                      <Route path="/connect" element={<Connect />} />
+                      <Route path="/users" element={<Users />} />
+                      <Route path="/profile" element={<Profile />} />
+                      <Route path="/costing" element={<CostManager />} />
+                      <Route path="/prevention" element={<CostManager />} />
+                      <Route path="/reviews" element={<ReviewsManager />} />
+                      <Route path="/abandoned" element={<AbandonedCheckouts />} />
+                      <Route path="/expenses" element={<ExpenseManager />} />
+                      <Route path="/po-ledger" element={<PoLedgerManager />} />
+                      <Route path="/setup-guide" element={<SetupGuide />} />
+                    </>
+                  ) : (
+                    <>
+                      <Route path="/profile" element={<Profile />} />
+                      <Route path="*" element={<Navigate to="/wholesale" replace />} />
+                    </>
+                  )}
                 </Routes>
               </ErrorBoundary>
             </Suspense>
