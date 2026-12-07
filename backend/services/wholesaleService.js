@@ -97,6 +97,8 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
       COALESCE(b.bill_impact, 0) AS bill_impact,
       COALESCE(b.total_credit_sales, 0) AS total_credit_sales,
       COALESCE(b.total_credit_purchases, 0) AS total_credit_purchases,
+      COALESCE(b.total_cash_bills, 0) AS total_cash_bills,
+      COALESCE(b.cash_bills_count, 0) AS cash_bills_count,
       COALESCE(b.last_bill_date, '') AS last_bill_date,
       COALESCE(d.daybook_impact, 0) AS daybook_impact,
       COALESCE(d.total_received, 0) AS total_received,
@@ -118,6 +120,8 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
         ) AS bill_impact,
         SUM(CASE WHEN payment_terms = 'credit' AND bill_category = 'sale' THEN total_amount ELSE 0 END) AS total_credit_sales,
         SUM(CASE WHEN payment_terms = 'credit' AND bill_category = 'purchase' THEN total_amount ELSE 0 END) AS total_credit_purchases,
+        SUM(CASE WHEN payment_terms = 'cash' THEN total_amount ELSE 0 END) AS total_cash_bills,
+        COUNT(CASE WHEN payment_terms = 'cash' THEN 1 END) AS cash_bills_count,
         MAX(bill_date) AS last_bill_date
       FROM wholesale_bills
       WHERE party_id IS NOT NULL ${dateClauseBills}

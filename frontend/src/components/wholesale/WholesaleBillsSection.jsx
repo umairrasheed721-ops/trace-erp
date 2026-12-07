@@ -52,6 +52,43 @@ export default function WholesaleBillsSection({
     [eligibleParties, partyId]
   )
 
+  const partyByIdMap = useMemo(() => {
+    const map = new Map()
+    for (const p of parties) map.set(Number(p.id), p)
+    return map
+  }, [parties])
+
+  const projectedBalance = useMemo(() => {
+    if (!selectedPartyObj) return null
+    const current = Number(selectedPartyObj.net_balance) || 0
+    const amt = Number(amount) || 0
+    if (paymentTerms !== 'credit' || amt <= 0) return current
+    if (billCategory === 'sale') return current + amt
+    if (billCategory === 'purchase') return current - amt
+    if (billCategory === 'sale_return') return current - amt
+    if (billCategory === 'purchase_return') return current + amt
+    return current
+  }, [selectedPartyObj, amount, paymentTerms, billCategory])
+
+  const handleQuickSwitchTerms = async (bill, nextTerms) => {
+    try {
+      await wsFetch(`/bills/${bill.id}`, {
+        method: 'PUT',
+        token,
+        body: { payment_terms: nextTerms }
+      })
+      addToast(
+        nextTerms === 'credit'
+          ? `📒 Bill #${bill.bill_number} Credit mein shift ho gaya — Party Running Balance update ho gaya!`
+          : `💵 Bill #${bill.bill_number} Cash mein shift ho gaya`,
+        'success'
+      )
+      onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
   const filteredBills = useMemo(() => {
     return bills.filter((b) => {
       const catMatch = isSale
@@ -357,11 +394,16 @@ export default function WholesaleBillsSection({
 
             {/* Party Selector */}
             <div style={{ gridColumn: 'span 2' }}>
-              <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between' }}>
-                <span>{isSale ? 'Customer / Party' : 'Vendor / Supplier'} {paymentTerms === 'credit' ? '*' : '(Optional)'}</span>
+              <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+                <span>{isSale ? 'Customer / Party' : 'Vendor / Supplier'} {paymentTerms === 'credit' ? '*' : '(Walk-in Cash ya Select Party)'}</span>
                 {selectedPartyObj && (
-                  <span style={{ color: formatBalanceBadge(selectedPartyObj.net_balance).color, fontWeight: 700 }}>
-                    Khata: {formatBalanceBadge(selectedPartyObj.net_balance).text}
+                  <span style={{ color: formatBalanceBadge(selectedPartyObj.net_balance).color, fontWeight: 800 }}>
+                    Running Bal: {formatBalanceBadge(selectedPartyObj.net_balance).text}
+                    {paymentTerms === 'credit' && Number(amount) > 0 && projectedBalance !== null && (
+                      <span style={{ marginLeft: 6, color: 'var(--brand)' }}>
+                        → New: {formatBalanceBadge(projectedBalance).text}
+                      </span>
+                    )}
                   </span>
                 )}
               </label>
@@ -369,7 +411,14 @@ export default function WholesaleBillsSection({
                 <select
                   className="form-select"
                   value={partyId}
-                  onChange={(e) => setPartyId(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value
+                    setPartyId(val)
+                    // Auto-switch to Credit whenever a Khata Party is selected so Running Balance updates!
+                    if (val && paymentTerms === 'cash') {
+                      setPaymentTerms('credit')
+                    }
+                  }}
                   required={paymentTerms === 'credit'}
                   style={{ flex: 1 }}
                 >
@@ -378,7 +427,7 @@ export default function WholesaleBillsSection({
                   </option>
                   {eligibleParties.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}{p.city ? ` (${p.city})` : ''} — {formatBalanceBadge(p.net_balance).text}
+                      {p.name}{p.city ? ` (${p.city})` : ''} — Running Bal: {formatBalanceBadge(p.net_balance).text}
                     </option>
                   ))}
                 </select>
@@ -392,6 +441,11 @@ export default function WholesaleBillsSection({
                   />
                 )}
               </div>
+              {paymentTerms === 'cash' && partyId && (
+                <div style={{ marginTop: 6, fontSize: '0.73rem', color: '#f59e0b', fontWeight: 600 }}>
+                  ⚠️ Note: "💵 Cash" bill naqad paid hota hai is liye Party ke Running Balance mein add nahi hoga. Khate mein add karne ke liye "📒 Credit" select karein.
+                </div>
+              )}
             </div>
 
             {/* Total Amount */}
@@ -507,8 +561,9 @@ export default function WholesaleBillsSection({
                 <th style={{ padding: '10px 14px' }}>Bill #</th>
                 <th style={{ padding: '10px 14px' }}>Terms</th>
                 <th style={{ padding: '10px 14px' }}>{isSale ? 'Customer / Party' : 'Vendor / Supplier'}</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Party Running Balance</th>
                 <th style={{ padding: '10px 14px' }}>Note</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Amount</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Bill Amount</th>
                 <th style={{ padding: '10px 14px', textAlign: 'center' }}>Photo</th>
                 <th style={{ padding: '10px 14px', textAlign: 'center' }}>Cross-Check</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
@@ -517,13 +572,15 @@ export default function WholesaleBillsSection({
             <tbody>
               {filteredBills.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={9} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
                     Is date par koi {isSale ? 'Sales Bill' : 'Vendor Bill'} enter nahi hua.
                   </td>
                 </tr>
               ) : (
                 filteredBills.map((b) => {
                   const isReturn = b.bill_category.endsWith('_return')
+                  const linkedParty = b.party_id ? partyByIdMap.get(Number(b.party_id)) : null
+                  const partyBalBadge = linkedParty ? formatBalanceBadge(linkedParty.net_balance) : null
                   return (
                     <tr key={b.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
                       <td style={{ padding: '10px 14px', fontWeight: 700 }}>
@@ -535,22 +592,54 @@ export default function WholesaleBillsSection({
                         )}
                       </td>
                       <td style={{ padding: '10px 14px' }}>
-                        <span
-                          style={{
-                            padding: '3px 9px',
-                            borderRadius: 12,
-                            fontSize: '0.7rem',
-                            fontWeight: 700,
-                            background: b.payment_terms === 'cash' ? 'rgba(34,197,94,0.14)' : 'rgba(245,158,11,0.15)',
-                            color: b.payment_terms === 'cash' ? 'var(--green)' : '#f59e0b'
-                          }}
-                        >
-                          {b.payment_terms === 'cash' ? '💵 CASH' : '📒 CREDIT'}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span
+                            style={{
+                              padding: '3px 9px',
+                              borderRadius: 12,
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              background: b.payment_terms === 'cash' ? 'rgba(34,197,94,0.14)' : 'rgba(245,158,11,0.15)',
+                              color: b.payment_terms === 'cash' ? 'var(--green)' : '#f59e0b'
+                            }}
+                          >
+                            {b.payment_terms === 'cash' ? '💵 CASH' : '📒 CREDIT'}
+                          </span>
+                          {!isDayClosed && b.party_id && b.payment_terms === 'cash' && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => handleQuickSwitchTerms(b, 'credit')}
+                              title="Is bill ko Party ke Credit Khata / Running Balance mein add karein"
+                              style={{ padding: '2px 7px', fontSize: '0.68rem', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.4)' }}
+                            >
+                              ⇄ Shift to Credit
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td style={{ padding: '10px 14px', fontWeight: 600 }}>
                         {b.party_name}
                         {b.party_city ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({b.party_city})</span> : null}
+                      </td>
+                      <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                        {partyBalBadge ? (
+                          <span
+                            style={{
+                              padding: '3px 9px',
+                              borderRadius: 8,
+                              fontSize: '0.75rem',
+                              fontWeight: 800,
+                              background: partyBalBadge.bg,
+                              color: partyBalBadge.color,
+                              border: `1px solid ${partyBalBadge.border}`
+                            }}
+                          >
+                            {partyBalBadge.text}
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Walk-in</span>
+                        )}
                       </td>
                       <td style={{ padding: '10px 14px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
                         {b.notes || '—'}

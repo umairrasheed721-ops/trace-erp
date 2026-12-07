@@ -498,31 +498,43 @@ export default function WholesalePartiesTab({
                 <th style={{ padding: '10px 14px' }}>Party / Shop Name</th>
                 <th style={{ padding: '10px 14px' }}>Type</th>
                 <th style={{ padding: '10px 14px' }}>City / Phone</th>
-                <th style={{ padding: '10px 14px' }}>Last Activity</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Initial Balance</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Current Digital Balance</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Credit Bills (Udhaar)</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Payments (In / Out)</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Running Balance (Baqaya)</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
                     Koi party match nahi hui. "➕ Add Party" se nayi party shamil karein.
                   </td>
                 </tr>
               ) : (
                 filtered.map((p) => {
                   const badge = formatBalanceBadge(p.net_balance)
+                  const totalCreditBills = (Number(p.total_credit_sales) || 0) + (Number(p.total_credit_purchases) || 0)
+                  const totalCashBills = Number(p.total_cash_bills) || 0
+                  const totalRec = Number(p.total_received) || 0
+                  const totalPaid = Number(p.total_paid) || 0
                   return (
                     <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.84rem' }}>
                       <td style={{ padding: '12px 14px', fontWeight: 700 }}>
-                        <span
-                          onClick={() => setLedgerPartyId(p.id)}
-                          style={{ cursor: 'pointer', color: 'var(--text-primary)', textDecoration: 'underline', textDecorationColor: 'var(--border-bright)' }}
-                        >
-                          {p.name}
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span
+                            onClick={() => setLedgerPartyId(p.id)}
+                            style={{ cursor: 'pointer', color: 'var(--text-primary)', textDecoration: 'underline', textDecorationColor: 'var(--border-bright)' }}
+                          >
+                            {p.name}
+                          </span>
+                          {p.last_activity_date && (
+                            <span style={{ fontSize: '0.69rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+                              Last: {p.last_activity_date}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td style={{ padding: '12px 14px' }}>
                         <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 10, background: 'var(--bg-elevated)' }}>
@@ -532,22 +544,39 @@ export default function WholesalePartiesTab({
                       <td style={{ padding: '12px 14px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
                         {p.city || '—'} {p.phone ? `• ${p.phone}` : ''}
                       </td>
-                      <td style={{ padding: '12px 14px', color: 'var(--text-muted)', fontSize: '0.77rem' }}>
-                        {p.last_activity_date || '—'}
-                      </td>
                       <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: '0.79rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
                         {Number(p.opening_balance) > 0
                           ? `${fmtRs(p.opening_balance)} ${p.opening_balance_type === 'payable' ? 'DENE' : 'LENE'}`
                           : 'Rs. 0 (New)'}
                       </td>
                       <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                        <div style={{ fontWeight: 700, color: totalCreditBills > 0 ? '#f59e0b' : 'var(--text-muted)' }}>
+                          {fmtRs(totalCreditBills)}
+                        </div>
+                        {totalCashBills > 0 && (
+                          <div style={{ fontSize: '0.68rem', color: 'var(--green)', marginTop: 2 }} title="Cash bills naqad paid hote hain is liye udhaar running balance mein shamil nahi hote">
+                            💵 +{fmtRs(totalCashBills)} Cash Paid ({p.cash_bills_count})
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: '0.78rem' }}>
+                        {totalRec === 0 && totalPaid === 0 ? (
+                          <span style={{ color: 'var(--text-muted)' }}>Rs. 0</span>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            {totalRec > 0 && <span style={{ color: 'var(--green)', fontWeight: 700 }}>IN: {fmtRs(totalRec)}</span>}
+                            {totalPaid > 0 && <span style={{ color: 'var(--red)', fontWeight: 700 }}>OUT: {fmtRs(totalPaid)}</span>}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
                         <span
                           style={{
                             display: 'inline-block',
-                            padding: '4px 10px',
+                            padding: '5px 12px',
                             borderRadius: 10,
                             fontWeight: 800,
-                            fontSize: '0.8rem',
+                            fontSize: '0.84rem',
                             background: badge.bg,
                             color: badge.color,
                             border: `1px solid ${badge.border}`

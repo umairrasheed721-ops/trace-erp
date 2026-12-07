@@ -53,6 +53,20 @@ export default function WholesaleDayBookTab({
     [parties, partyId]
   )
 
+  const partyByIdMap = useMemo(() => {
+    const map = new Map()
+    for (const p of parties) map.set(Number(p.id), p)
+    return map
+  }, [parties])
+
+  const projectedBalance = useMemo(() => {
+    if (!selectedPartyObj) return null
+    const current = Number(selectedPartyObj.net_balance) || 0
+    const amt = Number(amount) || 0
+    if (amt <= 0) return current
+    return direction === 'in' ? current - amt : current + amt
+  }, [selectedPartyObj, amount, direction])
+
   const filteredEntries = useMemo(() => {
     return entries.filter((e) => {
       if (dirFilter !== 'all' && e.direction !== dirFilter) return false
@@ -417,11 +431,16 @@ export default function WholesaleDayBookTab({
 
                 {/* Party Link (Optional: if chosen, hits Khata!) */}
                 <div style={{ gridColumn: 'span 2' }}>
-                  <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between' }}>
+                  <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
                     <span>Party Ledger (Select karein agar Khata hit karna hai)</span>
                     {selectedPartyObj && (
-                      <span style={{ color: formatBalanceBadge(selectedPartyObj.net_balance).color, fontWeight: 700 }}>
-                        {formatBalanceBadge(selectedPartyObj.net_balance).text}
+                      <span style={{ color: formatBalanceBadge(selectedPartyObj.net_balance).color, fontWeight: 800 }}>
+                        Running Bal: {formatBalanceBadge(selectedPartyObj.net_balance).text}
+                        {Number(amount) > 0 && projectedBalance !== null && (
+                          <span style={{ marginLeft: 6, color: 'var(--brand)' }}>
+                            → New: {formatBalanceBadge(projectedBalance).text}
+                          </span>
+                        )}
                       </span>
                     )}
                   </label>
@@ -433,7 +452,7 @@ export default function WholesaleDayBookTab({
                     <option value="">— General Cash / Shop Expense (No Party Ledger) —</option>
                     {parties.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}{p.city ? ` (${p.city})` : ''} [{p.party_type.toUpperCase()}] — {formatBalanceBadge(p.net_balance).text}
+                        {p.name}{p.city ? ` (${p.city})` : ''} [{p.party_type.toUpperCase()}] — Running Bal: {formatBalanceBadge(p.net_balance).text}
                       </option>
                     ))}
                   </select>
@@ -561,6 +580,7 @@ export default function WholesaleDayBookTab({
                     <th style={{ padding: '10px 12px' }}>Type</th>
                     <th style={{ padding: '10px 12px' }}>Mode</th>
                     <th style={{ padding: '10px 12px' }}>Party / Head</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'right' }}>Party Running Balance</th>
                     <th style={{ padding: '10px 12px' }}>Description / Ref</th>
                     <th style={{ padding: '10px 12px', textAlign: 'right' }}>Amount</th>
                     <th style={{ padding: '10px 12px', textAlign: 'center' }}>Slip</th>
@@ -571,12 +591,15 @@ export default function WholesaleDayBookTab({
                 <tbody>
                   {filteredEntries.length === 0 ? (
                     <tr>
-                      <td colSpan={8} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
+                      <td colSpan={9} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
                         Is date par koi Day Book IN / OUT entry nahi hai.
                       </td>
                     </tr>
                   ) : (
-                    filteredEntries.map((e) => (
+                    filteredEntries.map((e) => {
+                      const linkedParty = e.party_id ? partyByIdMap.get(Number(e.party_id)) : null
+                      const partyBalBadge = linkedParty ? formatBalanceBadge(linkedParty.net_balance) : null
+                      return (
                       <tr key={e.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
                         <td style={{ padding: '10px 12px' }}>
                           <span
@@ -614,6 +637,25 @@ export default function WholesaleDayBookTab({
                             </span>
                           ) : (
                             <span style={{ color: 'var(--text-secondary)' }}>🏪 Shop / General Cash</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'right' }}>
+                          {partyBalBadge ? (
+                            <span
+                              style={{
+                                padding: '3px 9px',
+                                borderRadius: 8,
+                                fontSize: '0.74rem',
+                                fontWeight: 800,
+                                background: partyBalBadge.bg,
+                                color: partyBalBadge.color,
+                                border: `1px solid ${partyBalBadge.border}`
+                              }}
+                            >
+                              {partyBalBadge.text}
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>—</span>
                           )}
                         </td>
                         <td style={{ padding: '10px 12px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
@@ -665,7 +707,8 @@ export default function WholesaleDayBookTab({
                           )}
                         </td>
                       </tr>
-                    ))
+                    )
+                    })
                   )}
                 </tbody>
               </table>
