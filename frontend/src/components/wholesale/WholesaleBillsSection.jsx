@@ -7,6 +7,7 @@ import {
   uploadCompressedPhoto,
   incrementBillNumberHint
 } from './wholesaleHelpers'
+import WholesaleBulkAiScanModal from './WholesaleBulkAiScanModal'
 
 export default function WholesaleBillsSection({
   mode = 'sale', // 'sale' | 'purchase'
@@ -39,6 +40,7 @@ export default function WholesaleBillsSection({
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [scanningAi, setScanningAi] = useState(false)
   const [aiScanResult, setAiScanResult] = useState(null)
+  const [showBulkAiModal, setShowBulkAiModal] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const [termsFilter, setTermsFilter] = useState('all')
@@ -511,6 +513,21 @@ export default function WholesaleBillsSection({
                 title={aiReady ? 'Handwritten bill photo scan karke Party, Amount, aur Math auto-verify karein' : 'Super Admin top par "⚙️ Setup AI Key" se Gemini Key lagayein'}
               >
                 {scanningAi ? '🤖 Scanning Bill...' : '🤖 AI Scan Bill'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  if (!aiReady) return addToast('Pehle top bar se Gemini AI Key setup karein', 'error')
+                  setShowBulkAiModal(true)
+                }}
+                style={{
+                  borderColor: aiReady ? 'rgba(99,102,241,0.45)' : 'var(--border)',
+                  color: aiReady ? '#818cf8' : 'var(--text-muted)'
+                }}
+                title="10–20 bill photos ek sath scan aur approve karein"
+              >
+                📚 Bulk AI Scan (10+)
               </button>
               {isSale && billNumber.trim() && (
                 <button
@@ -1082,6 +1099,21 @@ export default function WholesaleBillsSection({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Bulk AI Scan & Review Queue Modal */}
+      {showBulkAiModal && (
+        <WholesaleBulkAiScanModal
+          mode={mode}
+          selectedDate={selectedDate}
+          parties={parties}
+          token={token}
+          addToast={addToast}
+          onClose={() => setShowBulkAiModal(false)}
+          onSavedAny={onRefresh}
+          onOpenNewParty={onOpenNewParty}
+          onPreviewPhoto={onPreviewPhoto}
+        />
       )}
     </div>
   )
