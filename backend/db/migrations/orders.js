@@ -1850,6 +1850,23 @@ module.exports = [
     } catch (e) {
       console.error('Migration #67 failed:', e.message);
     }
+  },
+
+  // 68. Auto-heal missing courier on ID... InstaLogistics tracking numbers
+  (db) => {
+    try {
+      const res = db.prepare(`
+        UPDATE orders
+        SET courier = 'InstaLogistics'
+        WHERE UPPER(TRIM(COALESCE(tracking_number, ''))) GLOB 'ID[0-9][0-9][0-9][0-9][0-9][0-9]*'
+          AND LOWER(TRIM(COALESCE(courier, ''))) IN ('', '—', 'other', 'unassigned')
+      `).run();
+      if (res.changes > 0) {
+        console.log(`✅ [Migration #68] Auto-healed ${res.changes} orders with ID... tracking to InstaLogistics.`);
+      }
+    } catch (e) {
+      console.error('Migration #68 failed:', e.message);
+    }
   }
 ];
 
