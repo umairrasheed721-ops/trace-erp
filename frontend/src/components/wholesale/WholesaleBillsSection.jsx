@@ -3,6 +3,7 @@ import {
   fmtRs,
   formatBalanceBadge,
   wsFetch,
+  compressImageToBase64,
   uploadCompressedPhoto,
   incrementBillNumberHint
 } from './wholesaleHelpers'
@@ -17,6 +18,7 @@ export default function WholesaleBillsSection({
   bills = [],
   parties = [],
   sequenceCheck = null,
+  aiReady = false,
   onRefresh,
   onOpenNewParty,
   onPreviewPhoto
@@ -24,6 +26,7 @@ export default function WholesaleBillsSection({
   const isSale = mode === 'sale'
   const billNoRef = useRef(null)
   const fileInputRef = useRef(null)
+  const aiScanInputRef = useRef(null)
 
   const [billNumber, setBillNumber] = useState('')
   const [billCategory, setBillCategory] = useState(isSale ? 'sale' : 'purchase')
@@ -34,6 +37,8 @@ export default function WholesaleBillsSection({
   const [notes, setNotes] = useState('')
   const [photoUrl, setPhotoUrl] = useState('')
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [scanningAi, setScanningAi] = useState(false)
+  const [aiScanResult, setAiScanResult] = useState(null)
   const [saving, setSaving] = useState(false)
 
   const [termsFilter, setTermsFilter] = useState('all')
@@ -137,6 +142,46 @@ export default function WholesaleBillsSection({
     }
   }
 
+  const handleAiScanFile = async (file) => {
+    if (!file) return
+    setScanningAi(true)
+    setAiScanResult(null)
+    try {
+      const b64 = await compressImageToBase64(file, 1400, 0.8)
+      const res = await wsFetch('/bills/ai-scan', {
+        method: 'POST',
+        token,
+        body: { image_base64: b64, mode }
+      })
+      const { photo_url, math_check, suggested_bill } = res.data || {}
+      if (photo_url) setPhotoUrl(photo_url)
+      if (suggested_bill) {
+        if (suggested_bill.bill_number) setBillNumber(suggested_bill.bill_number)
+        if (suggested_bill.payment_terms) setPaymentTerms(suggested_bill.payment_terms)
+        if (suggested_bill.party_id) {
+          setPartyId(String(suggested_bill.party_id))
+        } else {
+          setPartyId('')
+          if (suggested_bill.party_name_raw && suggested_bill.payment_terms === 'cash') {
+            setWalkinName(suggested_bill.party_name_raw)
+          }
+        }
+        if (suggested_bill.total_amount > 0) setAmount(String(suggested_bill.total_amount))
+        if (suggested_bill.notes) setNotes(suggested_bill.notes)
+      }
+      setAiScanResult({ math_check, suggested_bill })
+      if (math_check?.math_ok) {
+        addToast('🤖 Bill scan & math cross-check 100% verified!', 'success')
+      } else {
+        addToast('⚠️ AI scan complete — calculation ya party zaroor check karein', 'info')
+      }
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setScanningAi(false)
+    }
+  }
+
   const handlePaste = (e) => {
     const items = e.clipboardData?.items
     if (!items) return
@@ -144,7 +189,10 @@ export default function WholesaleBillsSection({
       if (item.type.startsWith('image/')) {
         e.preventDefault()
         const file = item.getAsFile()
-        if (file) handlePhotoFile(file)
+        if (file) {
+          if (aiReady && !isDayClosed && !editingBill) handleAiScanFile(file)
+          else handlePhotoFile(file)
+        }
         break
       }
     }
@@ -184,6 +232,7 @@ export default function WholesaleBillsSection({
       setAmount('')
       setNotes('')
       setPhotoUrl('')
+      setAiScanResult(null)
       if (paymentTerms === 'cash' && !partyId) setWalkinName('')
       await onRefresh()
       if (billNoRef.current) billNoRef.current.focus()
@@ -437,7 +486,32 @@ export default function WholesaleBillsSection({
               </span>
             </div>
 
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <input
+                ref={aiScanInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) handleAiScanFile(f)
+                  e.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => aiScanInputRef.current?.click()}
+                disabled={scanningAi}
+                style={{
+                  background: aiReady ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : 'var(--bg-elevated)',
+                  borderColor: aiReady ? '#6366f1' : 'var(--border)',
+                  color: aiReady ? '#fff' : 'var(--text-muted)'
+                }}
+                title={aiReady ? 'Handwritten bill photo scan karke Party, Amount, aur Math auto-verify karein' : 'Super Admin top par "⚙️ Setup AI Key" se Gemini Key lagayein'}
+              >
+                {scanningAi ? '🤖 Scanning Bill...' : '🤖 AI Scan Bill'}
+              </button>
               {isSale && billNumber.trim() && (
                 <button
                   type="button"
@@ -659,6 +733,39 @@ export default function WholesaleBillsSection({
               </button>
             </div>
           </div>
+
+          {/* AI Scan & Calculation Cross-Check Result Banner */}
+          {aiScanResult && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: aiScanResult.math_check?.math_ok ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)',
+                border: `1px solid ${aiScanResult.math_check?.math_ok ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)'}`,
+                fontSize: '0.8rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 8
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 800, color: aiScanResult.math_check?.math_ok ? 'var(--green)' : 'var(--red)' }}>
+                  {aiScanResult.math_check?.math_summary}
+                </div>
+                <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', marginTop: 3 }}>
+                  Party Read: <strong>{aiScanResult.suggested_bill?.party_name_raw || '—'}</strong>
+                  {aiScanResult.suggested_bill?.matched_party_name
+                    ? ` → Matched: ✅ ${aiScanResult.suggested_bill.matched_party_name}`
+                    : ' (⚠️ DB mein exact match nahi mili — dropdown se select karein ya "+ New" banayein)'}
+                  {aiScanResult.suggested_bill?.bill_date ? ` • Parchi Date: ${aiScanResult.suggested_bill.bill_date}` : ''}
+                </div>
+              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAiScanResult(null)}>✕ Dismiss</button>
+            </div>
+          )}
         </form>
       )}
 

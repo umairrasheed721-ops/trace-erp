@@ -257,5 +257,21 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #11 (wholesale_audit_logs) failed:', e.message);
     }
+  },
+
+  // 12. Wholesale In-ERP Settings (Gemini API Key & AI Scanner Config)
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_settings (
+          setting_key TEXT PRIMARY KEY,
+          setting_value TEXT DEFAULT '',
+          updated_by TEXT DEFAULT '',
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+      `);
+    } catch (e) {
+      console.error('Wholesale Migration #12 (wholesale_settings) failed:', e.message);
+    }
   }
 ];

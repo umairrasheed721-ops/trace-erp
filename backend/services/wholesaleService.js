@@ -1846,6 +1846,308 @@ function reopenDay(dateStr, actor = '') {
   return getDayCloseInfo(d, { actor });
 }
 
+// ── In-ERP Gemini AI Settings & Handwritten Bill Scanner ─────────────────────
+const DEFAULT_AI_MODEL = 'gemini-2.5-flash';
+
+function getSettingValue(key, fallback = '') {
+  try {
+    const row = db.prepare('SELECT setting_value FROM wholesale_settings WHERE setting_key = ?').get(key);
+    return row && row.setting_value !== null ? String(row.setting_value) : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function setSettingValue(key, val, actor = '') {
+  db.prepare(`
+    INSERT INTO wholesale_settings (setting_key, setting_value, updated_by, updated_at)
+    VALUES (?, ?, ?, datetime('now', '+5 hours'))
+    ON CONFLICT(setting_key) DO UPDATE SET
+      setting_value = excluded.setting_value,
+      updated_by = excluded.updated_by,
+      updated_at = datetime('now', '+5 hours')
+  `).run(key, String(val ?? ''), actor);
+}
+
+function maskApiKey(rawKey) {
+  const k = String(rawKey || '').trim();
+  if (!k) return '';
+  if (k.length <= 10) return '••••••••';
+  return `${k.slice(0, 6)}••••••${k.slice(-4)}`;
+}
+
+function getWholesaleAiSettings(includeMasked = false) {
+  const rawKey = getSettingValue('gemini_api_key', '');
+  const aiModel = getSettingValue('ai_model', DEFAULT_AI_MODEL) || DEFAULT_AI_MODEL;
+  const aiEnabled = getSettingValue('ai_enabled', '1') !== '0';
+  const hasKey = Boolean(rawKey && rawKey.trim().length > 10);
+
+  return {
+    has_key: hasKey,
+    ai_enabled: aiEnabled,
+    ai_model: aiModel,
+    ...(includeMasked ? { masked_key: maskApiKey(rawKey) } : {})
+  };
+}
+
+function saveWholesaleAiSettings({ gemini_api_key, ai_model, ai_enabled }, actor = '') {
+  if (gemini_api_key !== undefined) {
+    const trimmed = String(gemini_api_key || '').trim();
+    // Ignore if user left masked placeholder unchanged
+    if (!trimmed.includes('••••')) {
+      setSettingValue('gemini_api_key', trimmed, actor);
+    }
+  }
+  if (ai_model !== undefined) {
+    const m = String(ai_model || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
+    setSettingValue('ai_model', m, actor);
+  }
+  if (ai_enabled !== undefined) {
+    setSettingValue('ai_enabled', ai_enabled ? '1' : '0', actor);
+  }
+
+  writeAuditLog({
+    entity_type: 'settings',
+    action: 'AI_CONFIG',
+    summary: `Wholesale Gemini AI settings updated (Model: ${getSettingValue('ai_model', DEFAULT_AI_MODEL)}, Enabled: ${getSettingValue('ai_enabled', '1')})`,
+    actor
+  });
+
+  return getWholesaleAiSettings(true);
+}
+
+async function callGeminiGenerateContent({ apiKey, model, contents, responseMimeType = 'text/plain', timeoutMs = 20000 }) {
+  const fetchFn = typeof globalThis.fetch === 'function' ? globalThis.fetch : require('node-fetch');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const body = {
+      contents,
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType
+      }
+    };
+
+    const res = await fetchFn(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || `Gemini API Error (HTTP ${res.status})`;
+      throw new Error(msg);
+    }
+
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    if (!text) throw new Error('Gemini API ne khali response diya');
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function testGeminiApiKey({ gemini_api_key, ai_model } = {}) {
+  const candidateKey = gemini_api_key && !String(gemini_api_key).includes('••••')
+    ? String(gemini_api_key).trim()
+    : getSettingValue('gemini_api_key', '').trim();
+  if (!candidateKey) throw new Error('Pehle Gemini API Key paste karein');
+
+  const model = String(ai_model || getSettingValue('ai_model', DEFAULT_AI_MODEL) || DEFAULT_AI_MODEL).trim();
+  const reply = await callGeminiGenerateContent({
+    apiKey: candidateKey,
+    model,
+    contents: [{ parts: [{ text: 'Reply with OK' }] }],
+    timeoutMs: 12000
+  });
+
+  return { valid: true, model, reply: reply.trim().slice(0, 40) };
+}
+
+function verifyExtractedBillMath(parsed) {
+  const items = Array.isArray(parsed?.items) ? parsed.items : [];
+  const mismatches = [];
+  let sumLineTotals = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i] || {};
+    const qty = Number(it.qty);
+    const rate = Number(it.rate);
+    const writtenAmt = Number(it.written_amount);
+
+    if (Number.isFinite(qty) && Number.isFinite(rate) && qty > 0 && rate > 0 && Number.isFinite(writtenAmt)) {
+      const expected = Math.round(qty * rate * 100) / 100;
+      if (Math.abs(expected - writtenAmt) > 1) {
+        mismatches.push(`Line ${i + 1}: ${qty} × ${fmtNum(rate)} = ${fmtNum(expected)} banta hai (bill par ${fmtNum(writtenAmt)} likha hai)`);
+      }
+      sumLineTotals += writtenAmt;
+    } else if (Number.isFinite(writtenAmt) && writtenAmt > 0) {
+      sumLineTotals += writtenAmt;
+    }
+  }
+
+  const writtenSubtotal = Number(parsed?.written_subtotal) || 0;
+  const extraCharges = Number(parsed?.extra_charges) || 0;
+  const prevBalance = Number(parsed?.previous_balance) || 0;
+  const writtenNewTotal = Number(parsed?.written_new_bill_total) || 0;
+  const writtenGrandTotal = Number(parsed?.written_grand_total) || 0;
+
+  if (items.length > 0 && writtenSubtotal > 0 && Math.abs(sumLineTotals - writtenSubtotal) > 1) {
+    mismatches.push(`Subtotal Check: Lines ka jama ${fmtNum(sumLineTotals)} banta hai (likha ${fmtNum(writtenSubtotal)} hai)`);
+  }
+
+  const baseForNewBill = writtenSubtotal > 0 ? writtenSubtotal : sumLineTotals;
+  const expectedNewBillTotal = Math.round((baseForNewBill + extraCharges) * 100) / 100;
+  const actualNewBillTotal = writtenNewTotal > 0 ? writtenNewTotal : expectedNewBillTotal;
+
+  if (writtenNewTotal > 0 && baseForNewBill > 0 && Math.abs(expectedNewBillTotal - writtenNewTotal) > 1) {
+    mismatches.push(`New Bill Total: ${fmtNum(baseForNewBill)} + ${fmtNum(extraCharges)} = ${fmtNum(expectedNewBillTotal)} banta hai (likha ${fmtNum(writtenNewTotal)} hai)`);
+  }
+
+  if (writtenGrandTotal > 0 && prevBalance > 0) {
+    const expectedGrand = Math.round((actualNewBillTotal + prevBalance) * 100) / 100;
+    if (Math.abs(expectedGrand - writtenGrandTotal) > 1) {
+      mismatches.push(`Grand Total (Baqaya): ${fmtNum(actualNewBillTotal)} + ${fmtNum(prevBalance)} (P-B) = ${fmtNum(expectedGrand)} banta hai (likha ${fmtNum(writtenGrandTotal)} hai)`);
+    }
+  }
+
+  const mathOk = mismatches.length === 0 && actualNewBillTotal > 0;
+  let mathSummary = '';
+  if (mismatches.length > 0) {
+    mathSummary = mismatches.join(' | ');
+  } else if (actualNewBillTotal > 0) {
+    const parts = [];
+    if (items.length > 0) parts.push(`${items.length} lines = Rs. ${fmtNum(baseForNewBill)}`);
+    if (extraCharges > 0) parts.push(`+ Add Rs. ${fmtNum(extraCharges)}`);
+    if (prevBalance > 0) parts.push(`(Purana Baqaya P-B Rs. ${fmtNum(prevBalance)} alag rakha gaya)`);
+    mathSummary = `✅ Calculation 100% Verified${parts.length ? `: ${parts.join(' ')}` : ''}`;
+  } else {
+    mathSummary = '⚠️ Total amount clearly detect nahi hui — manual check karein';
+  }
+
+  return {
+    math_ok: mathOk,
+    mismatches,
+    calculated_new_bill_total: expectedNewBillTotal > 0 ? expectedNewBillTotal : actualNewBillTotal,
+    written_new_bill_total: actualNewBillTotal,
+    previous_balance_detected: prevBalance,
+    extra_charges_detected: extraCharges,
+    math_summary: mathSummary
+  };
+}
+
+async function scanHandwrittenBill({ image_base64, mode = 'sale' } = {}) {
+  const settings = getWholesaleAiSettings(false);
+  if (!settings.has_key) {
+    throw new Error('Gemini API Key configured nahi hai. Super Admin "⚙️ AI Key" button se key add karein.');
+  }
+  if (!settings.ai_enabled) {
+    throw new Error('AI Bill Scanner abhi disabled hai.');
+  }
+
+  if (!image_base64 || typeof image_base64 !== 'string') {
+    throw new Error('Bill image data missing hai');
+  }
+  const match = image_base64.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i);
+  if (!match) {
+    throw new Error('Valid JPEG, PNG, ya WebP image upload karein');
+  }
+  const mimeType = match[1].toLowerCase();
+  const base64Body = match[2];
+
+  // Save compressed photo immediately so operator doesn't have to upload twice
+  const photoUrl = saveBase64Photo(image_base64, mode === 'purchase' ? 'ai_vendor_bill' : 'ai_sale_bill');
+
+  // Provide active party directory so Gemini can match Urdu/English handwritten names
+  const activeParties = listParties().map((p) => ({
+    id: p.id,
+    name: p.name,
+    city: p.city || '',
+    type: p.party_type
+  }));
+
+  const prompt = `You are a Pakistani wholesale shop accountant reading a handwritten ${mode === 'purchase' ? 'supplier purchase bill' : 'shop sales bill'}.
+Extract the fields below into strict JSON. Do NOT invent numbers that are not visible.
+
+Existing Parties in Database (match if the handwritten Urdu or English name clearly refers to one of these):
+${JSON.stringify(activeParties.slice(0, 250))}
+
+Important Pakistani wholesale bill conventions:
+- "CR" or "Credit" or "باقی" / "بقایا" means payment_terms = "credit". "Cash" / "نقد" means "cash".
+- "P-B" / "PB" / "Previous Balance" / "سابقہ بقایا" is a PREVIOUS balance brought forward from an older bill. Do NOT include previous_balance inside written_new_bill_total; put it in previous_balance!
+- "ADD" or extra charges (e.g. "ADD: 15x400 = 6000") added to today's bill subtotal belong to extra_charges and written_new_bill_total.
+- Convert dates like "19-11-26" or "19/11/2026" to "YYYY-MM-DD" (e.g. "2026-11-19"). If unreadable, return "".
+
+Return ONLY valid JSON with this exact schema:
+{
+  "bill_number": "string (only digits/code visible, e.g. '393', else '')",
+  "bill_date": "YYYY-MM-DD or ''",
+  "party_name_raw": "handwritten party name as read (Urdu/English)",
+  "matched_party_id": number or null,
+  "city": "string or ''",
+  "payment_terms": "credit" or "cash",
+  "items": [{ "qty": number, "rate": number, "written_amount": number }],
+  "written_subtotal": number,
+  "extra_charges": number,
+  "written_new_bill_total": number,
+  "previous_balance": number,
+  "written_grand_total": number,
+  "notes": "short summary of extra notes/P-B ref if any"
+}`;
+
+  const apiKey = getSettingValue('gemini_api_key', '').trim();
+  const rawJsonText = await callGeminiGenerateContent({
+    apiKey,
+    model: settings.ai_model,
+    contents: [
+      {
+        parts: [
+          { text: prompt },
+          { inlineData: { mimeType, data: base64Body } }
+        ]
+      }
+    ],
+    responseMimeType: 'application/json',
+    timeoutMs: 25000
+  });
+
+  let parsed = {};
+  try {
+    parsed = JSON.parse(rawJsonText);
+  } catch (_) {
+    const cleaned = rawJsonText.replace(/```json|```/g, '').trim();
+    parsed = JSON.parse(cleaned);
+  }
+
+  const mathCheck = verifyExtractedBillMath(parsed);
+  const matchedParty = parsed.matched_party_id
+    ? activeParties.find((p) => Number(p.id) === Number(parsed.matched_party_id)) || null
+    : null;
+
+  const billDate = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.bill_date || '')) ? parsed.bill_date : '';
+
+  return {
+    photo_url: photoUrl,
+    math_check: mathCheck,
+    suggested_bill: {
+      bill_number: String(parsed.bill_number || '').trim(),
+      bill_date: billDate,
+      party_id: matchedParty ? matchedParty.id : '',
+      party_name_raw: String(parsed.party_name_raw || '').trim(),
+      matched_party_name: matchedParty ? matchedParty.name : '',
+      city: String(parsed.city || matchedParty?.city || '').trim(),
+      payment_terms: parsed.payment_terms === 'cash' ? 'cash' : 'credit',
+      total_amount: mathCheck.written_new_bill_total || mathCheck.calculated_new_bill_total || 0,
+      notes: String(parsed.notes || '').trim()
+    }
+  };
+}
+
 module.exports = {
   todayPkt,
   todayWeekdayPkt,
@@ -1881,5 +2183,10 @@ module.exports = {
   verifyAllForDate,
   getDayCloseInfo,
   closeDay,
-  reopenDay
+  reopenDay,
+  getWholesaleAiSettings,
+  saveWholesaleAiSettings,
+  testGeminiApiKey,
+  verifyExtractedBillMath,
+  scanHandwrittenBill
 };

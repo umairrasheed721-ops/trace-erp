@@ -37,12 +37,55 @@ function requireWholesaleAccess(req, res, next) {
 
 router.use(requireWholesaleAccess);
 
-// ── Compressed Photo Upload ──────────────────────────────────────────────────
+// ── Compressed Photo Upload & AI Handwritten Bill Scanner ────────────────────
 router.post('/upload-photo', (req, res) => {
   try {
     const { image_base64, prefix } = req.body || {};
     const photoUrl = svc.saveBase64Photo(image_base64, prefix || 'ws');
     res.json({ success: true, photo_url: photoUrl });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/ai-settings', (req, res) => {
+  try {
+    const isAdmin = req.user?.role === 'admin';
+    const data = svc.getWholesaleAiSettings(isAdmin);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/ai-settings', (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Sirf Super Admin Gemini AI Key manage kar sakta hai' });
+    }
+    const data = svc.saveWholesaleAiSettings(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Gemini AI settings ERP mein save ho gayin!' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/ai-settings/test', async (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Sirf Super Admin AI Key test kar sakta hai' });
+    }
+    const data = await svc.testGeminiApiKey(req.body || {});
+    res.json({ success: true, data, message: `✅ Key verified! Connected to ${data.model}` });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/bills/ai-scan', async (req, res) => {
+  try {
+    const data = await svc.scanHandwrittenBill(req.body || {});
+    res.json({ success: true, data });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

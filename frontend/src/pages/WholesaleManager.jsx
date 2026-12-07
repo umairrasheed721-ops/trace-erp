@@ -14,7 +14,8 @@ import {
   WholesaleVasooliTab,
   WholesaleChequesTab,
   WholesaleAnalyticsTab,
-  WholesaleAuditTab
+  WholesaleAuditTab,
+  WholesaleAiSettingsModal
 } from '../components/wholesale/WholesaleOpsTabs'
 
 export default function WholesaleManager() {
@@ -33,22 +34,26 @@ export default function WholesaleManager() {
   // Modals
   const [partyModal, setPartyModal] = useState(null) // { party: obj|null, defaultType: 'customer'|'vendor'|'both' }
   const [showDayCloseModal, setShowDayCloseModal] = useState(false)
+  const [showAiSettingsModal, setShowAiSettingsModal] = useState(false)
+  const [aiSettings, setAiSettings] = useState(null)
   const [lightbox, setLightbox] = useState(null) // { url, title }
 
   const refreshAll = useCallback(async () => {
     if (!token) return
     setLoading(true)
     try {
-      const [sumRes, billsRes, dbkRes, partiesRes] = await Promise.all([
+      const [sumRes, billsRes, dbkRes, partiesRes, aiRes] = await Promise.all([
         wsFetch(`/summary?date=${selectedDate}`, { token }),
         wsFetch(`/bills?date=${selectedDate}`, { token }),
         wsFetch(`/daybook?date=${selectedDate}`, { token }),
-        wsFetch('/parties', { token })
+        wsFetch('/parties', { token }),
+        wsFetch('/ai-settings', { token }).catch(() => ({ data: { has_key: false, ai_enabled: false } }))
       ])
       setSummary(sumRes.data)
       setBills(billsRes.data || [])
       setDaybookData(dbkRes.data)
       setParties(partiesRes.data || [])
+      setAiSettings(aiRes.data || null)
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
@@ -161,6 +166,21 @@ export default function WholesaleManager() {
           >
             🔄 Refresh
           </button>
+
+          {user?.role === 'admin' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowAiSettingsModal(true)}
+              title="Manage Gemini AI Bill Scanner Key inside ERP"
+              style={{
+                borderColor: aiSettings?.has_key ? 'rgba(34,197,94,0.4)' : 'rgba(245,158,11,0.4)',
+                color: aiSettings?.has_key ? 'var(--green)' : '#f59e0b'
+              }}
+            >
+              {aiSettings?.has_key ? '🤖 AI Key ✅' : '⚙️ Setup AI Key'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -373,6 +393,7 @@ export default function WholesaleManager() {
           bills={bills}
           parties={parties}
           sequenceCheck={summary?.sequence_check}
+          aiReady={Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)}
           onRefresh={refreshAll}
           onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
@@ -390,6 +411,7 @@ export default function WholesaleManager() {
           addToast={addToast}
           bills={bills}
           parties={parties}
+          aiReady={Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)}
           onRefresh={refreshAll}
           onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
@@ -482,6 +504,17 @@ export default function WholesaleManager() {
           addToast={addToast}
           onClose={() => setShowDayCloseModal(false)}
           onDayStatusChanged={refreshAll}
+        />
+      )}
+
+      {/* In-ERP Gemini AI Key Settings Modal (Super Admin Only) */}
+      {showAiSettingsModal && (
+        <WholesaleAiSettingsModal
+          initialSettings={aiSettings}
+          token={token}
+          addToast={addToast}
+          onClose={() => setShowAiSettingsModal(false)}
+          onSaved={(updated) => setAiSettings(updated)}
         />
       )}
 

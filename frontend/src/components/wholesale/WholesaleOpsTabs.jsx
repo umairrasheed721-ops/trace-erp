@@ -729,3 +729,126 @@ export function WholesaleAuditTab({ token, addToast }) {
     </div>
   )
 }
+
+// ── 5. In-ERP Gemini AI Key Settings Modal (Super Admin Only) ────────────────
+export function WholesaleAiSettingsModal({ initialSettings, token, addToast, onClose, onSaved }) {
+  const [apiKey, setApiKey] = useState('')
+  const [aiModel, setAiModel] = useState(initialSettings?.ai_model || 'gemini-2.5-flash')
+  const [aiEnabled, setAiEnabled] = useState(initialSettings?.ai_enabled !== false)
+  const [testing, setTesting] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  const handleTest = async () => {
+    setTesting(true)
+    try {
+      const res = await wsFetch('/ai-settings/test', {
+        method: 'POST',
+        token,
+        body: {
+          gemini_api_key: apiKey.trim() || undefined,
+          ai_model: aiModel
+        }
+      })
+      addToast(res.message || '✅ Gemini API Key working!', 'success')
+    } catch (err) {
+      addToast(`❌ Test Failed: ${err.message}`, 'error')
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const handleSave = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const body = { ai_model: aiModel, ai_enabled: aiEnabled }
+      if (apiKey.trim()) body.gemini_api_key = apiKey.trim()
+      const res = await wsFetch('/ai-settings', {
+        method: 'POST',
+        token,
+        body
+      })
+      addToast(res.message || '✅ AI Settings saved', 'success')
+      onSaved(res.data)
+      onClose()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 24, width: '100%', maxWidth: 520 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.02rem' }}>🤖 Gemini AI Bill Scanner Settings (In-ERP)</h3>
+            <p style={{ margin: 0, marginTop: 3, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              Railway variables ki zaroorat nahi — apni Gemini API Key yahin save aur manage karein.
+            </p>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕</button>
+        </div>
+
+        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', fontSize: '0.78rem' }}>
+            Current Status:{' '}
+            {initialSettings?.has_key ? (
+              <strong style={{ color: 'var(--green)' }}>
+                ✅ Key Saved ({initialSettings.masked_key || 'Configured'})
+              </strong>
+            ) : (
+              <strong style={{ color: '#f59e0b' }}>⚠️ Abhi tak koi API Key save nahi hai</strong>
+            )}
+          </div>
+
+          <div>
+            <label className="form-label">
+              Gemini API Key {initialSettings?.has_key ? '(Nayi key lagane ke liye paste karein, warna khali chhor dein)' : '*'}
+            </label>
+            <input
+              type="password"
+              className="form-input"
+              placeholder={initialSettings?.has_key ? 'Leave blank to keep existing key' : 'AIzaSy...'}
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+            />
+            <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 4 }}>
+              Free key lene ke liye{' '}
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--brand)' }}>
+                aistudio.google.com/apikey
+              </a>{' '}
+              par ja kar "Create API Key" dabayein.
+            </div>
+          </div>
+
+          <div>
+            <label className="form-label">Gemini Vision Model</label>
+            <select className="form-select" value={aiModel} onChange={(e) => setAiModel(e.target.value)}>
+              <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended — Best Urdu + Handwriting Accuracy)</option>
+              <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Fastest / Lowest Cost)</option>
+            </select>
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
+            <input type="checkbox" checked={aiEnabled} onChange={(e) => setAiEnabled(e.target.checked)} />
+            <span>Enable "🤖 AI Scan Bill" button in Sales & Vendor Bills</span>
+          </label>
+
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button type="button" className="btn btn-secondary" onClick={handleTest} disabled={testing || (!apiKey.trim() && !initialSettings?.has_key)}>
+              {testing ? '⏳ Testing...' : '🔍 Test Key'}
+            </button>
+            <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} disabled={saving}>
+              {saving ? 'Saving...' : '💾 Save in ERP'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
