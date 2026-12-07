@@ -158,5 +158,18 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #6 (role_permissions seed) failed:', e.message);
     }
+  },
+
+  // 7. Add initial_balance_confirmed column to wholesale_parties (Mandatory Initial Balance Guard)
+  (db) => {
+    try {
+      const cols = db.prepare("PRAGMA table_info(wholesale_parties)").all();
+      if (!cols.some((c) => c.name === 'initial_balance_confirmed')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN initial_balance_confirmed INTEGER NOT NULL DEFAULT 1");
+        console.log('✅ [Wholesale Migration #7] Added initial_balance_confirmed guard column to wholesale_parties.');
+      }
+    } catch (e) {
+      console.error('Wholesale Migration #7 (initial_balance_confirmed) failed:', e.message);
+    }
   }
 ];

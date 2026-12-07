@@ -180,17 +180,38 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
   return rows;
 }
 
+function validatePartyInitialBalance(payload) {
+  const rawBal = payload.opening_balance;
+  if (rawBal === undefined || rawBal === null || String(rawBal).trim() === '') {
+    throw new Error('Credit party ka Initial Balance (Purana Khata) درج karna zaroori hai');
+  }
+  const openingBalance = Number(rawBal);
+  if (!Number.isFinite(openingBalance) || openingBalance < 0) {
+    throw new Error('Initial Balance valid number (0 ya us se zyada) hona chahiye');
+  }
+  if (openingBalance > 0 && !['receivable', 'payable'].includes(payload.opening_balance_type)) {
+    throw new Error('Initial Balance ke sath "Lene Hain" ya "Dene Hain" select karna zaroori hai');
+  }
+  if (openingBalance === 0 && !payload.confirm_zero_balance && !['receivable', 'payable'].includes(payload.opening_balance_type)) {
+    throw new Error('Zero (Rs. 0) Initial Balance ke liye Naya Khata confirm karna zaroori hai');
+  }
+  const openingType = payload.opening_balance_type === 'payable' ? 'payable' : 'receivable';
+  return { openingBalance: Math.round(openingBalance * 100) / 100, openingType };
+}
+
 function createParty(payload, actor = '') {
   const name = String(payload.name || '').trim();
   if (!name) throw new Error('Party name zaroori hai');
 
   const partyType = ['customer', 'vendor', 'both'].includes(payload.party_type) ? payload.party_type : 'customer';
-  const openingBalance = Math.max(0, Number(payload.opening_balance) || 0);
-  const openingType = payload.opening_balance_type === 'payable' ? 'payable' : 'receivable';
+  const { openingBalance, openingType } = validatePartyInitialBalance(payload);
 
   const res = db.prepare(`
-    INSERT INTO wholesale_parties (name, phone, city, party_type, opening_balance, opening_balance_type, notes, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO wholesale_parties (
+      name, phone, city, party_type, opening_balance, opening_balance_type,
+      initial_balance_confirmed, notes, created_by
+    )
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
   `).run(
     name,
     String(payload.phone || '').trim(),
@@ -217,18 +238,24 @@ function updateParty(id, payload) {
   const partyType = ['customer', 'vendor', 'both'].includes(payload.party_type)
     ? payload.party_type
     : existing.party_type;
-  const openingBalance = payload.opening_balance !== undefined
-    ? Math.max(0, Number(payload.opening_balance) || 0)
-    : existing.opening_balance;
-  const openingType = payload.opening_balance_type
-    ? (payload.opening_balance_type === 'payable' ? 'payable' : 'receivable')
-    : existing.opening_balance_type;
+
+  let openingBalance = existing.opening_balance;
+  let openingType = existing.opening_balance_type;
+  if (payload.opening_balance !== undefined || payload.opening_balance_type !== undefined) {
+    const validated = validatePartyInitialBalance({
+      opening_balance: payload.opening_balance !== undefined ? payload.opening_balance : existing.opening_balance,
+      opening_balance_type: payload.opening_balance_type || existing.opening_balance_type,
+      confirm_zero_balance: payload.confirm_zero_balance ?? true
+    });
+    openingBalance = validated.openingBalance;
+    openingType = validated.openingType;
+  }
   const isActive = payload.is_active !== undefined ? (payload.is_active ? 1 : 0) : existing.is_active;
 
   db.prepare(`
     UPDATE wholesale_parties
     SET name = ?, phone = ?, city = ?, party_type = ?, opening_balance = ?, opening_balance_type = ?,
-        notes = ?, is_active = ?, updated_at = datetime('now', '+5 hours')
+        initial_balance_confirmed = 1, notes = ?, is_active = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
     name,
@@ -484,8 +511,11 @@ function createBill(payload, actor = '') {
 
   let partySnapshot = String(payload.party_snapshot_name || '').trim();
   if (partyId) {
-    const party = db.prepare('SELECT id, name FROM wholesale_parties WHERE id = ?').get(partyId);
+    const party = db.prepare('SELECT id, name, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
     if (!party) throw new Error('Selected Party nahi mili');
+    if (paymentTerms === 'credit' && !Number(party.initial_balance_confirmed)) {
+      throw new Error(`Credit bill save karne se pehle "${party.name}" ka Initial Balance confirm karna zaroori hai`);
+    }
     partySnapshot = party.name;
   }
 
