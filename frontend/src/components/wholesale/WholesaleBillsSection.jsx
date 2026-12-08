@@ -14,6 +14,7 @@ export default function WholesaleBillsSection({
   selectedDate,
   isDayClosed,
   isAdmin,
+  isSuperAdmin = false,
   token,
   addToast,
   bills = [],
@@ -441,31 +442,49 @@ export default function WholesaleBillsSection({
         </div>
       )}
 
-      {/* Summary Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 16 }}>
-        {isSale && (
+      {/* Summary Strip (Amounts for Super Admin Only; Counts Only for CS/Operator) */}
+      {isSuperAdmin ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 16 }}>
+          {isSale && (
+            <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>💵 CASH BILLS ({totals.cashCount})</div>
+              <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(totals.cashTotal)}</div>
+            </div>
+          )}
           <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
-            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>💵 CASH BILLS ({totals.cashCount})</div>
-            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(totals.cashTotal)}</div>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+              {isSale ? `📒 CREDIT / KHATA BILLS (${totals.creditCount})` : `📦 VENDOR CREDIT BILLS (${totals.creditCount})`}
+            </div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: isSale ? '#f59e0b' : 'var(--red)', marginTop: 4 }}>
+              {fmtRs(totals.creditTotal)}
+            </div>
           </div>
-        )}
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-            {isSale ? `📒 CREDIT / KHATA BILLS (${totals.creditCount})` : `📦 VENDOR CREDIT BILLS (${totals.creditCount})`}
-          </div>
-          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: isSale ? '#f59e0b' : 'var(--red)', marginTop: 4 }}>
-            {fmtRs(totals.creditTotal)}
-          </div>
-        </div>
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-            🧾 NET TOTAL ({filteredBills.length - totals.voidCount} Active{totals.voidCount > 0 ? ` • ${totals.voidCount} Void` : ''})
-          </div>
-          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 4 }}>
-            {fmtRs(totals.cashTotal + totals.creditTotal - totals.returnTotal)}
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+              🧾 NET TOTAL ({filteredBills.length - totals.voidCount} Active{totals.voidCount > 0 ? ` • ${totals.voidCount} Void` : ''})
+            </div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 4 }}>
+              {fmtRs(totals.cashTotal + totals.creditTotal - totals.returnTotal)}
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap', fontSize: '0.78rem' }}>
+          {isSale && (
+            <span style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 12px', fontWeight: 700 }}>
+              💵 Cash Bills: <strong style={{ color: 'var(--green)' }}>{totals.cashCount}</strong>
+            </span>
+          )}
+          <span style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 12px', fontWeight: 700 }}>
+            📒 Credit Bills: <strong style={{ color: '#f59e0b' }}>{totals.creditCount}</strong>
+          </span>
+          {totals.voidCount > 0 && (
+            <span style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 12px', fontWeight: 700, color: 'var(--red)' }}>
+              🚫 Void: {totals.voidCount}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Fast Entry Form */}
       {!isDayClosed && (

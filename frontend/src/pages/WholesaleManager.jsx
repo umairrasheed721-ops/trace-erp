@@ -21,9 +21,16 @@ import {
 export default function WholesaleManager() {
   const { token, user, addToast } = useApp()
   const isAdmin = user?.role === 'admin' || user?.role === 'manager'
+  const isSuperAdmin = user?.role === 'admin'
 
   const [selectedDate, setSelectedDate] = useState(() => todayPktDate())
-  const [activeTab, setActiveTab] = useState('overview') // 'overview' | 'sales' | 'purchases' | 'daybook' | 'parties'
+  const [activeTab, setActiveTab] = useState(() => (user?.role === 'admin' ? 'overview' : 'sales'))
+
+  useEffect(() => {
+    if (!isSuperAdmin && (activeTab === 'overview' || activeTab === 'analytics' || activeTab === 'audit')) {
+      setActiveTab('sales')
+    }
+  }, [isSuperAdmin, activeTab])
 
   const [loading, setLoading] = useState(true)
   const [summary, setSummary] = useState(null)
@@ -231,14 +238,14 @@ export default function WholesaleManager() {
       {/* Navigation Tabs */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
         {[
-          { id: 'overview', label: '📊 Daily Cross-Check' },
+          ...(isSuperAdmin ? [{ id: 'overview', label: '📊 Daily Cross-Check' }] : []),
           { id: 'sales', label: `🧾 Sales Bills (${salesCount})` },
           { id: 'purchases', label: `📦 Vendor Bills (${vendorCount})` },
           { id: 'daybook', label: `📒 Day Book (${daybookCount})` },
           { id: 'parties', label: `👥 Parties & Khata (${parties.length})` },
           { id: 'vasooli', label: `📅 Vasooli Reminders${summary?.vasooli_due_today_count > 0 ? ` (${summary.vasooli_due_today_count})` : ''}` },
           { id: 'cheques', label: `🏦 PDC Cheques${summary?.due_cheques_count > 0 ? ` (${summary.due_cheques_count} Due)` : ''}` },
-          { id: 'analytics', label: '📈 Monthly & Aging' },
+          ...(isSuperAdmin ? [{ id: 'analytics', label: '📈 Monthly & Aging' }] : []),
           ...(isAdmin ? [{ id: 'audit', label: '🛡️ Audit Log' }] : [])
         ].map((t) => (
           <button
@@ -253,8 +260,8 @@ export default function WholesaleManager() {
         ))}
       </div>
 
-      {/* TAB 1: DAILY CROSS-CHECK OVERVIEW */}
-      {activeTab === 'overview' && (
+      {/* TAB 1: DAILY CROSS-CHECK OVERVIEW (Super Admin Only) */}
+      {isSuperAdmin && activeTab === 'overview' && (
         <div>
           {/* Row 1: Daily Billing & Cash Cross-Check Cards */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 14, marginBottom: 16 }}>
@@ -388,6 +395,7 @@ export default function WholesaleManager() {
           selectedDate={selectedDate}
           isDayClosed={isDayClosed}
           isAdmin={isAdmin}
+          isSuperAdmin={isSuperAdmin}
           token={token}
           addToast={addToast}
           bills={bills}
@@ -407,6 +415,7 @@ export default function WholesaleManager() {
           selectedDate={selectedDate}
           isDayClosed={isDayClosed}
           isAdmin={isAdmin}
+          isSuperAdmin={isSuperAdmin}
           token={token}
           addToast={addToast}
           bills={bills}
@@ -424,6 +433,7 @@ export default function WholesaleManager() {
           selectedDate={selectedDate}
           isDayClosed={isDayClosed}
           isAdmin={isAdmin}
+          isSuperAdmin={isSuperAdmin}
           token={token}
           addToast={addToast}
           daybookData={daybookData}
@@ -439,6 +449,7 @@ export default function WholesaleManager() {
         <WholesalePartiesTab
           parties={parties}
           isAdmin={isAdmin}
+          isSuperAdmin={isSuperAdmin}
           token={token}
           addToast={addToast}
           onRefresh={refreshAll}
@@ -453,6 +464,7 @@ export default function WholesaleManager() {
         <WholesaleVasooliTab
           token={token}
           addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
           onRefreshAll={refreshAll}
         />
       )}
@@ -462,14 +474,15 @@ export default function WholesaleManager() {
         <WholesaleChequesTab
           token={token}
           addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
           parties={parties}
           onRefreshAll={refreshAll}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />
       )}
 
-      {/* TAB 8: MONTHLY & AGING ANALYTICS */}
-      {activeTab === 'analytics' && (
+      {/* TAB 8: MONTHLY & AGING ANALYTICS (Super Admin Only) */}
+      {isSuperAdmin && activeTab === 'analytics' && (
         <WholesaleAnalyticsTab
           token={token}
           addToast={addToast}

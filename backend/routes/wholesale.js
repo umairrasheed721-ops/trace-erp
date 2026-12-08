@@ -91,10 +91,35 @@ router.post('/bills/ai-scan', async (req, res) => {
   }
 });
 
+function isAdminUser(req) {
+  return req.user?.role === 'admin';
+}
+
 // ── Daily Cross-Check Summary, Analytics & Audit Logs ────────────────────────
 router.get('/summary', (req, res) => {
   try {
     const data = svc.getDailySummary(req.query.date);
+    if (!isAdminUser(req)) {
+      // Zero-leak for CS / Operator: strip macro/grand financial totals, keep counts & sequence check
+      return res.json({
+        success: true,
+        data: {
+          date: data.date,
+          closing: data.closing ? { close_date: data.closing.close_date, status: data.closing.status, closed_by: data.closing.closed_by } : null,
+          bills: {
+            cash_sales_count: data.bills?.cash_sales_count || 0,
+            credit_sales_count: data.bills?.credit_sales_count || 0,
+            purchases_count: data.bills?.purchases_count || 0,
+            void_bills_count: data.bills?.void_bills_count || 0,
+            total_bills_count: data.bills?.total_bills_count || 0
+          },
+          sequence_check: data.sequence_check,
+          due_cheques_count: data.due_cheques_count,
+          vasooli_due_today_count: data.vasooli_due_today_count,
+          register_sheets_count: data.register_sheets_count
+        }
+      });
+    }
     res.json({ success: true, data });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -103,6 +128,9 @@ router.get('/summary', (req, res) => {
 
 router.get('/analytics', (req, res) => {
   try {
+    if (!isAdminUser(req)) {
+      return res.status(403).json({ success: false, message: 'Monthly & Aging KPIs sirf Super Admin dekh sakta hai' });
+    }
     const data = svc.getAnalytics({
       from: req.query.from || '',
       to: req.query.to || ''
@@ -285,6 +313,17 @@ router.delete('/bills/:id', (req, res) => {
 router.get('/daybook', (req, res) => {
   try {
     const data = svc.getDayBook(req.query.date);
+    if (!isAdminUser(req)) {
+      return res.json({
+        success: true,
+        data: {
+          date: data.date,
+          closing: data.closing ? { close_date: data.closing.close_date, status: data.closing.status, closed_by: data.closing.closed_by } : null,
+          sheets: data.sheets,
+          entries: data.entries
+        }
+      });
+    }
     res.json({ success: true, data });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -390,7 +429,8 @@ router.get('/day-close', (req, res) => {
   try {
     const data = svc.getDayCloseInfo(req.query.date, {
       actor: resolveActor(req),
-      includeZero: req.query.include_zero === '1'
+      includeZero: req.query.include_zero === '1',
+      isAdmin: isAdminUser(req)
     });
     res.json({ success: true, data });
   } catch (err) {
@@ -400,7 +440,7 @@ router.get('/day-close', (req, res) => {
 
 router.post('/day-close', (req, res) => {
   try {
-    const data = svc.closeDay(req.body || {}, resolveActor(req));
+    const data = svc.closeDay(req.body || {}, resolveActor(req), { isAdmin: isAdminUser(req) });
     res.json({ success: true, data, message: 'Day Close mukammal ho gaya aur WhatsApp report tayyar hai' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -416,7 +456,7 @@ router.post('/day-close/reopen', (req, res) => {
         message: 'Purani closed date sirf Super Admin reopen kar sakta hai'
       });
     }
-    const data = svc.reopenDay(targetDate, resolveActor(req));
+    const data = svc.reopenDay(targetDate, resolveActor(req), { isAdmin: isAdminUser(req) });
     res.json({ success: true, data, message: 'Day dubara open ho gaya hai' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });

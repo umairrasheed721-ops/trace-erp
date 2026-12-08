@@ -11,7 +11,7 @@ import {
 } from './wholesaleHelpers'
 
 // ── 1. Weekly Vasooli & Payment Reminder System ──────────────────────────────
-export function WholesaleVasooliTab({ token, addToast, onRefreshAll }) {
+export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onRefreshAll }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
@@ -67,7 +67,7 @@ export function WholesaleVasooliTab({ token, addToast, onRefreshAll }) {
     const total = targetList.reduce((acc, p) => acc + (Number(p.net_balance) || 0), 0)
     const lines = [
       `📅 *TRACE WHOLESALE — WEEKLY VASOOLI LIST*`,
-      `🗓️ ${data?.today_weekday || ''} (${data?.today_date || todayPktDate()}) | Total Due: *${fmtRs(total)}*`,
+      `🗓️ ${data?.today_weekday || ''} (${data?.today_date || todayPktDate()})${isSuperAdmin ? ` | Total Due: *${fmtRs(total)}*` : ` | ${targetList.length} Parties`}`,
       `━━━━━━━━━━━━━━━━━━━━`,
       ...targetList.map((p, i) => {
         const dayTag = p.vasooli_day ? `[${p.vasooli_day}]` : `[${p.days_since_payment}d]`
@@ -227,7 +227,7 @@ export function WholesaleVasooliTab({ token, addToast, onRefreshAll }) {
 }
 
 // ── 2. Post-Dated Cheque (PDC) Reminder & Auto-Clear Tab ─────────────────────
-export function WholesaleChequesTab({ token, addToast, parties = [], onRefreshAll, onPreviewPhoto }) {
+export function WholesaleChequesTab({ token, addToast, isSuperAdmin = false, parties = [], onRefreshAll, onPreviewPhoto }) {
   const fileRef = useRef(null)
   const [cheques, setCheques] = useState([])
   const [loading, setLoading] = useState(true)
@@ -354,9 +354,11 @@ export function WholesaleChequesTab({ token, addToast, parties = [], onRefreshAl
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
           <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>🏦 Add Post-Dated Cheque (PDC)</span>
-          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f59e0b' }}>
-            Pending Cheques Total: {fmtRs(pendingTotal)}
-          </span>
+          {isSuperAdmin && (
+            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f59e0b' }}>
+              Pending Cheques Total: {fmtRs(pendingTotal)}
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, alignItems: 'end' }}>

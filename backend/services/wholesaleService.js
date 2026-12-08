@@ -1611,7 +1611,7 @@ function verifyAllForDate(dateStr, actor = '') {
 }
 
 // ── Day Close & Searchable WhatsApp All-Ledgers Report ───────────────────────
-function buildDayCloseReport(dateStr, { actor = '', includeZero = false } = {}) {
+function buildDayCloseReport(dateStr, { actor = '', includeZero = false, maskGrandTotals = false } = {}) {
   const d = sanitizeDate(dateStr);
   const summary = getDailySummary(d);
   const partiesAsOfDate = listParties({ upToDate: d });
@@ -1694,15 +1694,25 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false } = {}) 
     `📅 Date: ${formatReadableDate(d)}${actor ? ` | By: ${actor}` : ''}`,
     `━━━━━━━━━━━━━━━━━━━━`,
     `📊 *AAJ KA KHULASA (TODAY SUMMARY)*`,
-    `• Cash Bills (${summary.bills.cash_sales_count || 0}): Rs. ${fmtNum(summary.bills.cash_sales_total)}`,
-    `• Credit Bills (${summary.bills.credit_sales_count || 0}): Rs. ${fmtNum(summary.bills.credit_sales_total)}`,
-    ...(seqLine ? [`• ${seqLine}`] : []),
-    `• Vendor Stock Bills (${summary.bills.purchases_count || 0}): Rs. ${fmtNum(summary.bills.purchases_total)}`,
-    `• DayBook IN: Cash Rs. ${fmtNum(summary.daybook.cash_in)} | Online Rs. ${fmtNum(summary.daybook.online_in)}${summary.daybook.discount_in > 0 ? ` | Kassar Rs. ${fmtNum(summary.daybook.discount_in)}` : ''}`,
-    `• DayBook OUT: Cash Rs. ${fmtNum(summary.daybook.cash_out)} | Online Rs. ${fmtNum(summary.daybook.online_out)}`,
-    `• Net Shop Cash Flow: Rs. ${fmtNum(summary.expected_shop_cash)}`,
+    ...(maskGrandTotals
+      ? [
+          `• Cash Bills: ${summary.bills.cash_sales_count || 0} | Credit Bills: ${summary.bills.credit_sales_count || 0}`,
+          ...(seqLine ? [`• ${seqLine}`] : []),
+          `• Vendor Stock Bills: ${summary.bills.purchases_count || 0} | DayBook Entries: ${summary.daybook.total_entries_count || 0}`
+        ]
+      : [
+          `• Cash Bills (${summary.bills.cash_sales_count || 0}): Rs. ${fmtNum(summary.bills.cash_sales_total)}`,
+          `• Credit Bills (${summary.bills.credit_sales_count || 0}): Rs. ${fmtNum(summary.bills.credit_sales_total)}`,
+          ...(seqLine ? [`• ${seqLine}`] : []),
+          `• Vendor Stock Bills (${summary.bills.purchases_count || 0}): Rs. ${fmtNum(summary.bills.purchases_total)}`,
+          `• DayBook IN: Cash Rs. ${fmtNum(summary.daybook.cash_in)} | Online Rs. ${fmtNum(summary.daybook.online_in)}${summary.daybook.discount_in > 0 ? ` | Kassar Rs. ${fmtNum(summary.daybook.discount_in)}` : ''}`,
+          `• DayBook OUT: Cash Rs. ${fmtNum(summary.daybook.cash_out)} | Online Rs. ${fmtNum(summary.daybook.online_out)}`,
+          `• Net Shop Cash Flow: Rs. ${fmtNum(summary.expected_shop_cash)}`
+        ]),
     `━━━━━━━━━━━━━━━━━━━━`,
-    `📗 *CUSTOMERS / LENE HAIN (Total: Rs. ${fmtNum(totalLene)})*`
+    maskGrandTotals
+      ? `📗 *CUSTOMERS / LENE HAIN*`
+      : `📗 *CUSTOMERS / LENE HAIN (Total: Rs. ${fmtNum(totalLene)})*`
   ];
 
   if (receivables.length > 0) {
@@ -1712,7 +1722,11 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false } = {}) 
   }
 
   lines.push(`━━━━━━━━━━━━━━━━━━━━`);
-  lines.push(`📕 *VENDORS / DENE HAIN (Total: Rs. ${fmtNum(totalDene)})*`);
+  lines.push(
+    maskGrandTotals
+      ? `📕 *VENDORS / DENE HAIN*`
+      : `📕 *VENDORS / DENE HAIN (Total: Rs. ${fmtNum(totalDene)})*`
+  );
   if (payables.length > 0) {
     lines.push(...payables);
   } else {
@@ -1752,23 +1766,38 @@ function getLastSavedWhatsappPhone() {
   return row?.whatsapp_phone || '';
 }
 
-function getDayCloseInfo(dateStr, { actor = '', includeZero = false } = {}) {
+function getDayCloseInfo(dateStr, { actor = '', includeZero = false, isAdmin = true } = {}) {
   const d = sanitizeDate(dateStr);
   const existing = getDayClosing(d);
-  const live = buildDayCloseReport(d, { actor, includeZero });
+  const live = buildDayCloseReport(d, { actor, includeZero, maskGrandTotals: !isAdmin });
+  const sanitizedClosing = existing
+    ? (isAdmin
+        ? existing
+        : {
+            id: existing.id,
+            close_date: existing.close_date,
+            status: existing.status,
+            whatsapp_phone: existing.whatsapp_phone,
+            report_text: live.report_text,
+            closing_notes: existing.closing_notes,
+            closed_by: existing.closed_by,
+            closed_at: existing.closed_at
+          })
+    : null;
+
   return {
     date: d,
     is_closed: Boolean(existing && existing.status === 'closed'),
-    closing: existing,
+    closing: sanitizedClosing,
     remembered_phone: existing?.whatsapp_phone || getLastSavedWhatsappPhone(),
     live_report_text: live.report_text,
     sequence_check: live.summary.sequence_check,
     counts: live.counts,
-    totals: live.totals
+    ...(isAdmin ? { totals: live.totals } : {})
   };
 }
 
-function closeDay(payload, actor = '') {
+function closeDay(payload, actor = '', { isAdmin = true } = {}) {
   const d = sanitizeDate(payload.date);
   const includeZero = Boolean(payload.include_zero);
   const phone = String(payload.whatsapp_phone || '').replace(/[^\d+]/g, '').trim();
@@ -1818,10 +1847,10 @@ function closeDay(payload, actor = '') {
     actor
   );
 
-  return getDayCloseInfo(d, { actor, includeZero });
+  return getDayCloseInfo(d, { actor, includeZero, isAdmin });
 }
 
-function reopenDay(dateStr, actor = '') {
+function reopenDay(dateStr, actor = '', { isAdmin = true } = {}) {
   const d = sanitizeDate(dateStr);
   const existing = getDayClosing(d);
   if (!existing) {
@@ -1843,7 +1872,7 @@ function reopenDay(dateStr, actor = '') {
     actor
   });
 
-  return getDayCloseInfo(d, { actor });
+  return getDayCloseInfo(d, { actor, isAdmin });
 }
 
 // ── In-ERP Gemini AI Settings & Handwritten Bill Scanner ─────────────────────

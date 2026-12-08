@@ -10,6 +10,7 @@ export default function WholesaleDayBookTab({
   selectedDate,
   isDayClosed,
   isAdmin,
+  isSuperAdmin = false,
   token,
   addToast,
   daybookData,
@@ -232,39 +233,41 @@ export default function WholesaleDayBookTab({
 
   return (
     <div onPaste={handlePaste}>
-      {/* Summary Totals Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, marginBottom: 16 }}>
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🟢 CASH IN (VASOOLI)</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(totals.cash_in)}</div>
-        </div>
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(59,130,246,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE IN</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#3b82f6', marginTop: 4 }}>{fmtRs(totals.online_in)}</div>
-        </div>
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🔴 CASH OUT (KHARCH/PAID)</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{fmtRs(totals.cash_out)}</div>
-        </div>
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(249,115,22,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE OUT</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#f97316', marginTop: 4 }}>{fmtRs(totals.online_out)}</div>
-        </div>
-        {(totals.discount_in > 0 || totals.discount_out > 0) && (
-          <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(168,85,247,0.3)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏷️ KASSAR / DISCOUNT</div>
-            <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#a855f7', marginTop: 4 }}>
-              {fmtRs(totals.discount_in + totals.discount_out)}
+      {/* Summary Totals Strip (Super Admin Only) */}
+      {isSuperAdmin && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, marginBottom: 16 }}>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🟢 CASH IN (VASOOLI)</div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(totals.cash_in)}</div>
+          </div>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(59,130,246,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE IN</div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#3b82f6', marginTop: 4 }}>{fmtRs(totals.online_in)}</div>
+          </div>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🔴 CASH OUT (KHARCH/PAID)</div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{fmtRs(totals.cash_out)}</div>
+          </div>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(249,115,22,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE OUT</div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#f97316', marginTop: 4 }}>{fmtRs(totals.online_out)}</div>
+          </div>
+          {(totals.discount_in > 0 || totals.discount_out > 0) && (
+            <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(168,85,247,0.3)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏷️ KASSAR / DISCOUNT</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#a855f7', marginTop: 4 }}>
+                {fmtRs(totals.discount_in + totals.discount_out)}
+              </div>
+            </div>
+          )}
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>💵 NET DAYBOOK CASH</div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 800, color: totals.net_daybook_cash >= 0 ? 'var(--green)' : 'var(--red)', marginTop: 4 }}>
+              {fmtRs(totals.net_daybook_cash)}
             </div>
           </div>
-        )}
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>💵 NET DAYBOOK CASH</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: totals.net_daybook_cash >= 0 ? 'var(--green)' : 'var(--red)', marginTop: 4 }}>
-            {fmtRs(totals.net_daybook_cash)}
-          </div>
         </div>
-      </div>
+      )}
 
       {/* Physical Register Photo Header Bar */}
       <div

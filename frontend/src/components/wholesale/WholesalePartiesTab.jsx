@@ -497,6 +497,7 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
 export default function WholesalePartiesTab({
   parties = [],
   isAdmin,
+  isSuperAdmin = false,
   token,
   addToast,
   onRefresh,
@@ -556,21 +557,23 @@ export default function WholesalePartiesTab({
 
   return (
     <div>
-      {/* Khata Grand Totals */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>📗 MARKET SE LENE HAIN ({summary.leneCount} Parties)</div>
-          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(summary.totalLene)}</div>
+      {/* Khata Grand Totals (Super Admin Only) */}
+      {isSuperAdmin && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>📗 MARKET SE LENE HAIN ({summary.leneCount} Parties)</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(summary.totalLene)}</div>
+          </div>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>📕 SUPPLIERS KO DENE HAIN ({summary.deneCount} Parties)</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{fmtRs(summary.totalDene)}</div>
+          </div>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>👥 TOTAL ACTIVE PARTIES</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 4 }}>{parties.length}</div>
+          </div>
         </div>
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>📕 SUPPLIERS KO DENE HAIN ({summary.deneCount} Parties)</div>
-          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{fmtRs(summary.totalDene)}</div>
-        </div>
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 18px' }}>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 700 }}>👥 TOTAL ACTIVE PARTIES</div>
-          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 4 }}>{parties.length}</div>
-        </div>
-      </div>
+      )}
 
       {/* Filter & Search Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
