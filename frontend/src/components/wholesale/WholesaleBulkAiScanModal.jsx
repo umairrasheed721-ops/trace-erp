@@ -6,6 +6,137 @@ import {
   compressImageToBase64
 } from './wholesaleHelpers'
 
+export function WholesaleMathBreakdownModal({ data, onClose }) {
+  if (!data) return null
+  const mc = data.math_check || {}
+  const lines = Array.isArray(mc.line_checks) ? mc.line_checks : []
+  const photo = data.photo_url || data.previewUrl || ''
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: photo ? 940 : 580, maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              🧮 AI Calculation Breakdown
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  padding: '2px 9px',
+                  borderRadius: 10,
+                  background: mc.math_ok ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)',
+                  color: mc.math_ok ? 'var(--green)' : 'var(--red)'
+                }}
+              >
+                {mc.math_ok ? '✅ MATH OK' : '🔴 MATH MISMATCH'}
+              </span>
+            </h3>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 2 }}>
+              Bill #{data.bill_number || '—'} • Party: {data.party_label || '—'}
+            </div>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
+        </div>
+
+        <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(240px, 42%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
+          {photo && (
+            <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: '65vh' }}>
+              <img src={photo} alt="Bill Parchi" style={{ width: '100%', display: 'block', objectFit: 'contain' }} />
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                fontSize: '0.8rem',
+                fontWeight: 700,
+                background: mc.math_ok ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)',
+                color: mc.math_ok ? 'var(--green)' : 'var(--red)',
+                border: `1px solid ${mc.math_ok ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)'}`
+              }}
+            >
+              {mc.math_summary || 'No summary'}
+            </div>
+
+            {lines.length > 0 ? (
+              <div style={{ border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                  <thead>
+                    <tr style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: '0.71rem', textAlign: 'left' }}>
+                      <th style={{ padding: '8px 10px' }}>Item / Line</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Qty × Rate</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Sahi Total</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Bill Likha</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'center' }}>Check</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map((l) => (
+                      <tr key={l.line_no} style={{ borderTop: '1px solid var(--border)', background: l.line_ok ? 'transparent' : 'rgba(239,68,68,0.06)' }}>
+                        <td style={{ padding: '8px 10px', fontWeight: 600 }}>{l.label || `Line ${l.line_no}`}</td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                          {l.qty && l.rate ? `${l.qty} × ${fmtRs(l.rate)}` : '—'}
+                        </td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>{fmtRs(l.expected_amount)}</td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 800, color: l.line_ok ? 'var(--text-primary)' : 'var(--red)' }}>
+                          {fmtRs(l.written_amount)}
+                        </td>
+                        <td style={{ padding: '8px 10px', textAlign: 'center' }}>{l.line_ok ? '✅' : '🔴'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', padding: '10px 12px', background: 'var(--bg-elevated)', borderRadius: 8 }}>
+                Is bill par alag line items nahi the — direct total amount check ki gayi.
+              </div>
+            )}
+
+            {/* Totals Breakdown Box */}
+            <div style={{ background: 'var(--bg-elevated)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.82rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Lines Jama (Calculated Sum):</span>
+                <strong>{fmtRs(mc.sum_line_totals)}</strong>
+              </div>
+              {Number(mc.written_subtotal) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>Bill Written Subtotal:</span>
+                  <strong>{fmtRs(mc.written_subtotal)}</strong>
+                </div>
+              )}
+              {Number(mc.extra_charges_detected) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>Extra Charges (ADD):</span>
+                  <strong style={{ color: '#f59e0b' }}>+{fmtRs(mc.extra_charges_detected)}</strong>
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: 6, marginTop: 2, fontSize: '0.9rem' }}>
+                <span style={{ fontWeight: 800 }}>✅ Aaj Ka Naya Bill Total:</span>
+                <strong style={{ color: 'var(--green)' }}>{fmtRs(mc.written_new_bill_total || mc.calculated_new_bill_total)}</strong>
+              </div>
+              {Number(mc.previous_balance_detected) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: '0.77rem' }}>
+                  <span>Purana Baqaya (P-B — Naye bill se alag rakha gaya):</span>
+                  <span>+{fmtRs(mc.previous_balance_detected)}</span>
+                </div>
+              )}
+              {Number(mc.written_grand_total) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
+                  <span>Parchi Grand Total (Naya + P-B):</span>
+                  <span>{fmtRs(mc.written_grand_total)}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function WholesaleBulkAiScanModal({
   mode = 'sale',
   selectedDate,
@@ -22,6 +153,7 @@ export default function WholesaleBulkAiScanModal({
   const [rows, setRows] = useState([])
   const [isScanning, setIsScanning] = useState(false)
   const [approvingAll, setApprovingAll] = useState(false)
+  const [breakdownData, setBreakdownData] = useState(null)
 
   const eligibleParties = useMemo(() => {
     return parties.filter((p) =>
@@ -65,7 +197,8 @@ export default function WholesaleBulkAiScanModal({
             total_amount: suggested_bill?.total_amount > 0 ? String(suggested_bill.total_amount) : '',
             notes: suggested_bill?.notes || '',
             math_ok: Boolean(math_check?.math_ok),
-            math_summary: math_check?.math_summary || ''
+            math_summary: math_check?.math_summary || '',
+            math_check: math_check || null
           })
         } catch (err) {
           updateRow(item.uid, {
@@ -393,19 +526,33 @@ export default function WholesaleBulkAiScanModal({
                         {r.status === 'error' && <span style={{ color: 'var(--red)', fontWeight: 700 }}>❌ {r.error}</span>}
                         {(r.status === 'ready' || r.status === 'saving' || r.status === 'saved') && (
                           <div>
-                            <span
+                            <button
+                              type="button"
+                              onClick={() => setBreakdownData({
+                                bill_number: r.bill_number,
+                                party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
+                                photo_url: r.photo_url,
+                                previewUrl: r.previewUrl,
+                                math_check: r.math_check
+                              })}
+                              title="Click kar ke line-by-line calculation breakdown dekhein"
                               style={{
-                                display: 'inline-block',
-                                padding: '2px 7px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                padding: '3px 8px',
                                 borderRadius: 6,
+                                border: `1px solid ${r.math_ok ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)'}`,
                                 fontWeight: 800,
                                 fontSize: '0.69rem',
+                                cursor: 'pointer',
                                 background: r.math_ok ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)',
                                 color: r.math_ok ? 'var(--green)' : 'var(--red)'
                               }}
                             >
-                              {r.math_ok ? '✅ MATH OK' : '🔴 MATH MISMATCH'}
-                            </span>
+                              <span>{r.math_ok ? '✅ MATH OK' : '🔴 MATH MISMATCH'}</span>
+                              <span style={{ opacity: 0.78, fontWeight: 600 }}>🔍 Breakdown</span>
+                            </button>
                             <div style={{ marginTop: 3, color: r.math_ok ? 'var(--text-secondary)' : 'var(--red)', lineHeight: 1.35 }}>
                               {r.math_summary}
                             </div>
@@ -454,6 +601,10 @@ export default function WholesaleBulkAiScanModal({
           )}
         </div>
       </div>
+
+      {breakdownData && (
+        <WholesaleMathBreakdownModal data={breakdownData} onClose={() => setBreakdownData(null)} />
+      )}
     </div>
   )
 }

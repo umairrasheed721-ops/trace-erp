@@ -7,7 +7,7 @@ import {
   uploadCompressedPhoto,
   incrementBillNumberHint
 } from './wholesaleHelpers'
-import WholesaleBulkAiScanModal from './WholesaleBulkAiScanModal'
+import WholesaleBulkAiScanModal, { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 
 export default function WholesaleBillsSection({
   mode = 'sale', // 'sale' | 'purchase'
@@ -41,6 +41,7 @@ export default function WholesaleBillsSection({
   const [scanningAi, setScanningAi] = useState(false)
   const [aiScanResult, setAiScanResult] = useState(null)
   const [showBulkAiModal, setShowBulkAiModal] = useState(false)
+  const [singleBreakdown, setSingleBreakdown] = useState(null)
   const [saving, setSaving] = useState(false)
 
   const [termsFilter, setTermsFilter] = useState('all')
@@ -769,8 +770,20 @@ export default function WholesaleBillsSection({
               }}
             >
               <div>
-                <div style={{ fontWeight: 800, color: aiScanResult.math_check?.math_ok ? 'var(--green)' : 'var(--red)' }}>
-                  {aiScanResult.math_check?.math_summary}
+                <div style={{ fontWeight: 800, color: aiScanResult.math_check?.math_ok ? 'var(--green)' : 'var(--red)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>{aiScanResult.math_check?.math_summary}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setSingleBreakdown({
+                      bill_number: billNumber,
+                      party_label: aiScanResult.suggested_bill?.matched_party_name || aiScanResult.suggested_bill?.party_name_raw || 'Walk-in Cash',
+                      photo_url: photoUrl,
+                      math_check: aiScanResult.math_check
+                    })}
+                  >
+                    🔍 View Math Breakdown
+                  </button>
                 </div>
                 <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', marginTop: 3 }}>
                   Party Read: <strong>{aiScanResult.suggested_bill?.party_name_raw || '—'}</strong>
@@ -1114,6 +1127,10 @@ export default function WholesaleBillsSection({
           onOpenNewParty={onOpenNewParty}
           onPreviewPhoto={onPreviewPhoto}
         />
+      )}
+
+      {singleBreakdown && (
+        <WholesaleMathBreakdownModal data={singleBreakdown} onClose={() => setSingleBreakdown(null)} />
       )}
     </div>
   )

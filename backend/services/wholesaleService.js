@@ -1972,21 +1972,42 @@ async function testGeminiApiKey({ gemini_api_key, ai_model } = {}) {
 function verifyExtractedBillMath(parsed) {
   const items = Array.isArray(parsed?.items) ? parsed.items : [];
   const mismatches = [];
+  const lineChecks = [];
   let sumLineTotals = 0;
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i] || {};
+    const label = String(it.label || `Line ${i + 1}`).trim();
     const qty = Number(it.qty);
     const rate = Number(it.rate);
     const writtenAmt = Number(it.written_amount);
 
     if (Number.isFinite(qty) && Number.isFinite(rate) && qty > 0 && rate > 0 && Number.isFinite(writtenAmt)) {
       const expected = Math.round(qty * rate * 100) / 100;
-      if (Math.abs(expected - writtenAmt) > 1) {
-        mismatches.push(`Line ${i + 1}: ${qty} × ${fmtNum(rate)} = ${fmtNum(expected)} banta hai (bill par ${fmtNum(writtenAmt)} likha hai)`);
+      const lineOk = Math.abs(expected - writtenAmt) <= 1;
+      if (!lineOk) {
+        mismatches.push(`${label}: ${qty} × ${fmtNum(rate)} = ${fmtNum(expected)} banta hai (bill par ${fmtNum(writtenAmt)} likha hai)`);
       }
+      lineChecks.push({
+        line_no: i + 1,
+        label,
+        qty,
+        rate,
+        expected_amount: expected,
+        written_amount: writtenAmt,
+        line_ok: lineOk
+      });
       sumLineTotals += writtenAmt;
     } else if (Number.isFinite(writtenAmt) && writtenAmt > 0) {
+      lineChecks.push({
+        line_no: i + 1,
+        label,
+        qty: Number.isFinite(qty) && qty > 0 ? qty : null,
+        rate: Number.isFinite(rate) && rate > 0 ? rate : null,
+        expected_amount: writtenAmt,
+        written_amount: writtenAmt,
+        line_ok: true
+      });
       sumLineTotals += writtenAmt;
     }
   }
@@ -2033,10 +2054,14 @@ function verifyExtractedBillMath(parsed) {
   return {
     math_ok: mathOk,
     mismatches,
+    line_checks: lineChecks,
+    sum_line_totals: Math.round(sumLineTotals * 100) / 100,
+    written_subtotal: writtenSubtotal,
     calculated_new_bill_total: expectedNewBillTotal > 0 ? expectedNewBillTotal : actualNewBillTotal,
     written_new_bill_total: actualNewBillTotal,
     previous_balance_detected: prevBalance,
     extra_charges_detected: extraCharges,
+    written_grand_total: writtenGrandTotal,
     math_summary: mathSummary
   };
 }
@@ -2091,7 +2116,7 @@ Return ONLY valid JSON with this exact schema:
   "matched_party_id": number or null,
   "city": "string or ''",
   "payment_terms": "credit" or "cash",
-  "items": [{ "qty": number, "rate": number, "written_amount": number }],
+  "items": [{ "label": "short item label or ''", "qty": number, "rate": number, "written_amount": number }],
   "written_subtotal": number,
   "extra_charges": number,
   "written_new_bill_total": number,
