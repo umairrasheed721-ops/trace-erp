@@ -772,6 +772,7 @@ export default function WholesaleBulkAiScanModal({
             party_id: suggested_bill?.party_id ? String(suggested_bill.party_id) : '',
             party_name_raw: suggested_bill?.party_name_raw || '',
             matched_party_name: suggested_bill?.matched_party_name || '',
+            learned_match: Boolean(suggested_bill?.learned_match),
             phone: suggested_bill?.phone || matchedPartyObj?.phone || '',
             city: suggested_bill?.city || '',
             total_amount: suggested_bill?.total_amount > 0 ? String(suggested_bill.total_amount) : '',
@@ -848,6 +849,7 @@ export default function WholesaleBulkAiScanModal({
           payment_terms: row.payment_terms,
           party_id: row.party_id ? Number(row.party_id) : null,
           party_snapshot_name: !row.party_id ? (row.party_name_raw || '') : '',
+          ai_raw_name: (row.party_name_raw || '').trim(),
           customer_phone: row.phone || '',
           update_party_phone: true,
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
@@ -1188,7 +1190,7 @@ export default function WholesaleBulkAiScanModal({
                           )}
                           {r.party_name_raw && (
                             <span style={{ fontSize: '0.68rem', color: r.party_id ? 'var(--green)' : '#f59e0b' }}>
-                              Read: "{r.party_name_raw}" {!r.party_id && r.payment_terms === 'credit' ? '⚠️ Select party' : ''}
+                              Read: "{r.party_name_raw}" {r.learned_match ? '🧠 Learned ' : ''}{!r.party_id && r.payment_terms === 'credit' ? '⚠️ Select party' : ''}
                             </span>
                           )}
                         </div>

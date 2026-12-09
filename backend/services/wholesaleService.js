@@ -327,6 +327,9 @@ function createParty(payload, actor = '') {
   );
 
   const createdId = Number(res.lastInsertRowid);
+  if (payload.ai_raw_name) {
+    learnAiPartyAlias(payload.ai_raw_name, createdId);
+  }
   return listParties({ includeInactive: true }).find((p) => p.id === createdId);
 }
 
@@ -883,6 +886,9 @@ function createBill(payload, actor = '') {
     }
     partySnapshot = matchedParty.name;
     syncPartyPhoneIfProvided(matchedParty, customerPhone, Boolean(payload.update_party_phone), actor);
+    if (!isVoid && payload.ai_raw_name) {
+      learnAiPartyAlias(payload.ai_raw_name, partyId);
+    }
   } else if (isVoid && !partySnapshot) {
     partySnapshot = 'Cancelled / Void Bill';
   }
@@ -1229,6 +1235,9 @@ function createDayBookEntry(payload, actor = '') {
   const roundedAmt = Math.round(amount * 100) / 100;
   const refNo = String(payload.reference_no || '').trim();
   const photoUrl = String(payload.photo_url || '').trim();
+  if (partyId && payload.ai_raw_name) {
+    learnAiPartyAlias(payload.ai_raw_name, partyId);
+  }
 
   if (paymentMode === 'cross') {
     const fromParty = db.prepare('SELECT name FROM wholesale_parties WHERE id = ?').get(partyId);
@@ -2353,7 +2362,7 @@ async function scanHandwrittenBill({ image_base64, mode = 'sale' } = {}) {
   // Save compressed photo immediately so operator doesn't have to upload twice
   const photoUrl = await savePhotoSmart(image_base64, mode === 'purchase' ? 'ai_vendor_bill' : 'ai_sale_bill');
 
-  // Provide active party directory so Gemini can match Urdu/English handwritten names
+  // Provide active party directory + learned Urdu/handwritten alias memory so Gemini matches Urdu names on first go
   const activeParties = listParties().map((p) => ({
     id: p.id,
     name: p.name,
@@ -2361,14 +2370,19 @@ async function scanHandwrittenBill({ image_base64, mode = 'sale' } = {}) {
     phone: p.phone || '',
     type: p.party_type
   }));
+  const learnedAliases = getLearnedAiAliases(150);
+  const learnedPromptBlock = learnedAliases.list.length > 0
+    ? `\nLearned Urdu / Handwritten Name Dictionary (HIGHEST PRIORITY — user previously corrected these handwritten Urdu/shorthand names to these exact party IDs; ALWAYS match them on the first go, including close Urdu spelling/nuqta variations):\n${JSON.stringify(learnedAliases.list)}\n`
+    : '';
 
   const prompt = `You are a Pakistani wholesale shop accountant reading a handwritten ${mode === 'purchase' ? 'supplier purchase bill' : 'shop sales bill'}.
 Extract the fields below into strict JSON. Do NOT invent numbers that are not visible.
 
 Existing Parties in Database (match if the handwritten Urdu or English name clearly refers to one of these):
-${JSON.stringify(activeParties.slice(0, 250))}
-
+${JSON.stringify(activeParties.slice(0, 500))}
+${learnedPromptBlock}
 Important Pakistani wholesale bill conventions:
+- URDU HANDWRITING MATCHING: Party names on Pakistani bills are often written in Urdu Nastaliq/Shikasta script while database names are in Roman Urdu / English (e.g. "الجنت ٹریڈ سینٹر" = "Al-Jannat Trade Centre", "اربن سٹون" = "Urban Stone", "سٹار کلب" = "Star Club Panorama", "توکل" = "Tawakal Trader", "نعمان" = "Numan Malik", "سہارا" = "Sahara Tex"). Phonetically transliterate Urdu script and check the Learned Dictionary + Existing Parties to set matched_party_id accurately on the first go!
 - "CR" or "Credit" or "باقی" / "بقایا" means payment_terms = "credit". "Cash" / "نقد" means "cash".
 - "P-B" / "PB" / "Previous Balance" / "سابقہ بقایا" is a PREVIOUS balance brought forward from an older bill. Do NOT include previous_balance inside written_new_bill_total; put it in previous_balance!
 - "ADD" or extra charges (e.g. "ADD: 15x400 = 6000") added to today's bill subtotal belong to extra_charges and written_new_bill_total.
@@ -2419,9 +2433,14 @@ Return ONLY valid JSON with this exact schema:
   }
 
   const mathCheck = verifyExtractedBillMath(parsed);
-  const matchedParty = parsed.matched_party_id
-    ? activeParties.find((p) => Number(p.id) === Number(parsed.matched_party_id)) || null
-    : null;
+  const billPartyMap = new Map(activeParties.map((p) => [Number(p.id), p]));
+  const resolvedBillParty = resolveAiMatchedParty({
+    matchedPartyId: parsed.matched_party_id,
+    partyNameRaw: parsed.party_name_raw,
+    partyMap: billPartyMap,
+    aliasByKey: learnedAliases.byKey
+  });
+  const matchedParty = resolvedBillParty.party;
 
   const billDate = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.bill_date || '')) ? parsed.bill_date : '';
 
@@ -2434,6 +2453,7 @@ Return ONLY valid JSON with this exact schema:
       party_id: matchedParty ? matchedParty.id : '',
       party_name_raw: String(parsed.party_name_raw || '').trim(),
       matched_party_name: matchedParty ? matchedParty.name : '',
+      learned_match: resolvedBillParty.learned,
       phone: String(parsed.phone || matchedParty?.phone || '').trim(),
       city: String(parsed.city || matchedParty?.city || '').trim(),
       payment_terms: parsed.payment_terms === 'cash' ? 'cash' : 'credit',
@@ -2490,14 +2510,19 @@ async function scanDayBookRegister({ image_base64, image_url } = {}) {
     city: p.city || '',
     type: p.party_type
   }));
+  const learnedAliases = getLearnedAiAliases(150);
+  const learnedPromptBlock = learnedAliases.list.length > 0
+    ? `\nLearned Urdu / Handwritten Name Dictionary (HIGHEST PRIORITY — user previously corrected these handwritten Urdu/shorthand names to these exact party IDs; ALWAYS match them on the first go, including close Urdu spelling/nuqta variations):\n${JSON.stringify(learnedAliases.list)}\n`
+    : '';
 
   const prompt = `You are a Pakistani wholesale shop accountant reading a handwritten Day Book (Roznamcha / Cash Book / Vasooli & Kharch Register) page.
 Extract EVERY financial IN (Vasooli/Jama) and OUT (Paid/Banam/Expense/Kharch) line visible on this register page into strict JSON.
 
 Existing Parties in Database (match if handwritten name clearly matches a customer/vendor):
-${JSON.stringify(activeParties.slice(0, 250))}
-
+${JSON.stringify(activeParties.slice(0, 500))}
+${learnedPromptBlock}
 Conventions:
+- URDU HANDWRITING MATCHING: Names in "تفصیل آمدن" and "تفصیل خرچ" are mostly handwritten in Urdu Nastaliq/Shikasta while database names are in Roman Urdu / English (e.g. "الجنت ٹریڈ سینٹر" = "Al-Jannat Trade Centre", "اربن سٹون" = "Urban Stone", "سٹار کلب" = "Star Club Panorama", "توکل" = "Tawakal Trader", "نعمان" = "Numan Malik", "سہارا" = "Sahara Tex"). Phonetically transliterate Urdu script AND check the Learned Dictionary above so matched_party_id is detected on the first go! Also keep the exact Urdu/English text read in "party_name_raw".
 - "direction": "in" for money received (Jama, Vasooli, Wasooli, Cash IN, Online Received, Party Payment IN) OR "out" for money paid/spent (Banam, Paid, Diya, Vendor Payment, Shop Kharch, Tea, Mazdoori, Kiraya, Petrol, Freight).
 - "payment_mode": STRICT RULE — Look at the middle "صفحہ" (Page/Ref) column:
   * If "صفحہ" column is EMPTY/blank (no account/vendor code written), set "payment_mode": "cash".
@@ -2561,7 +2586,13 @@ Return ONLY valid JSON with this exact schema:
       if (amount <= 0) return null;
       const direction = e?.direction === 'out' ? 'out' : 'in';
       const paymentMode = ['cash', 'online', 'discount'].includes(e?.payment_mode) ? e.payment_mode : 'cash';
-      const mp = e?.matched_party_id ? partyMap.get(Number(e.matched_party_id)) || null : null;
+      const resolved = resolveAiMatchedParty({
+        matchedPartyId: e?.matched_party_id,
+        partyNameRaw: e?.party_name_raw,
+        partyMap,
+        aliasByKey: learnedAliases.byKey
+      });
+      const mp = resolved.party;
       if (direction === 'in') calcIn += amount;
       else calcOut += amount;
       return {
@@ -2571,6 +2602,7 @@ Return ONLY valid JSON with this exact schema:
         party_id: mp ? String(mp.id) : '',
         party_name_raw: String(e?.party_name_raw || '').trim(),
         matched_party_name: mp ? mp.name : '',
+        learned_match: resolved.learned,
         amount: String(amount),
         reference_no: String(e?.reference_no || '').trim(),
         description: String(e?.description || '').trim()
@@ -2608,7 +2640,104 @@ Return ONLY valid JSON with this exact schema:
   };
 }
 
+const NON_PARTY_ALIAS_STOPWORDS = new Set([
+  'walk-in', 'walk in', 'walkin', 'cash', 'general', 'shop kharch', 'kharch',
+  'dukan kharch', 'expense', 'shop expense', 'chai', 'tea', 'mazdoori', 'kiraya',
+  'دکان خرچ', 'دوکان خرچ', 'خرچ', 'چائے', 'مزدوری', 'کرایہ', 'نقد'
+]);
+
+function normalizeAiAliasKey(raw) {
+  return String(raw || '')
+    .replace(/[\u0643]/g, '\u06A9') // Arabic kaf -> Urdu keheh
+    .replace(/[\u064A\u0649]/g, '\u06CC') // Arabic yeh -> Urdu farsi yeh
+    .replace(/[\u0629\u06C0]/g, '\u06C1') // teh marbuta / heh -> Urdu gol heh
+    .replace(/[\u200c\u200d\u200e\u200f]/g, '')
+    .replace(/["'“”‘’`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function learnAiPartyAlias(rawText, partyId) {
+  try {
+    const pid = Number(partyId);
+    if (!Number.isFinite(pid) || pid <= 0) return false;
+    const norm = normalizeAiAliasKey(rawText);
+    if (!norm || norm.length < 2) return false;
+    if (/^\d+$/.test(norm)) return false; // skip pure bill serial numbers like 4702
+    if (NON_PARTY_ALIAS_STOPWORDS.has(norm)) return false;
+
+    const party = db.prepare('SELECT id, name FROM wholesale_parties WHERE id = ?').get(pid);
+    if (!party) return false;
+    if (norm === normalizeAiAliasKey(party.name)) return false;
+
+    db.prepare(`
+      INSERT INTO wholesale_ai_aliases (raw_text, party_id, hit_count, updated_at)
+      VALUES (?, ?, 1, datetime('now', '+5 hours'))
+      ON CONFLICT(raw_text) DO UPDATE SET
+        party_id = excluded.party_id,
+        hit_count = wholesale_ai_aliases.hit_count + 1,
+        updated_at = datetime('now', '+5 hours')
+    `).run(norm, pid);
+    return true;
+  } catch (err) {
+    console.warn('[Wholesale AI Alias] learnAiPartyAlias skipped:', err.message);
+    return false;
+  }
+}
+
+function getLearnedAiAliases(limit = 150) {
+  const byKey = new Map();
+  const list = [];
+  try {
+    const rows = db.prepare(`
+      SELECT a.raw_text, a.party_id, a.hit_count,
+             p.name AS party_name, COALESCE(p.city, '') AS party_city, COALESCE(p.phone, '') AS party_phone
+      FROM wholesale_ai_aliases a
+      JOIN wholesale_parties p ON p.id = a.party_id
+      WHERE COALESCE(p.is_active, 1) = 1
+      ORDER BY a.hit_count DESC, a.id DESC
+      LIMIT ?
+    `).all(Math.max(1, Math.min(300, Number(limit) || 150)));
+    for (const r of rows) {
+      const key = normalizeAiAliasKey(r.raw_text);
+      if (!key) continue;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          id: Number(r.party_id),
+          name: r.party_name,
+          city: r.party_city,
+          phone: r.party_phone
+        });
+      }
+      list.push({
+        handwritten: r.raw_text,
+        party_id: Number(r.party_id),
+        party_name: r.party_name,
+        city: r.party_city
+      });
+    }
+  } catch (_) {}
+  return { list, byKey };
+}
+
+function resolveAiMatchedParty({ matchedPartyId, partyNameRaw, partyMap, aliasByKey }) {
+  const normRaw = normalizeAiAliasKey(partyNameRaw);
+  if (normRaw && aliasByKey && aliasByKey.has(normRaw)) {
+    const hit = aliasByKey.get(normRaw);
+    const full = (partyMap && partyMap.get(Number(hit.id))) || hit;
+    return { party: full, learned: true };
+  }
+  if (matchedPartyId && partyMap && partyMap.has(Number(matchedPartyId))) {
+    return { party: partyMap.get(Number(matchedPartyId)), learned: false };
+  }
+  return { party: null, learned: false };
+}
+
 module.exports = {
+  normalizeAiAliasKey,
+  learnAiPartyAlias,
+  getLearnedAiAliases,
   todayPkt,
   todayWeekdayPkt,
   saveBase64Photo,

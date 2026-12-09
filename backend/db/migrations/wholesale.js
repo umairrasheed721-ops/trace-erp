@@ -317,5 +317,24 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #14 (assigned_manager) failed:', e.message);
     }
+  },
+
+  // 15. AI Self-Learning Urdu/Handwritten Name Alias Dictionary
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_ai_aliases (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          raw_text TEXT NOT NULL UNIQUE,
+          party_id INTEGER NOT NULL REFERENCES wholesale_parties(id) ON DELETE CASCADE,
+          hit_count INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_ai_aliases_hits ON wholesale_ai_aliases(hit_count DESC);
+      `);
+      console.log('✅ [Wholesale Migration #15] Verified wholesale_ai_aliases table.');
+    } catch (e) {
+      console.error('Wholesale Migration #15 (wholesale_ai_aliases) failed:', e.message);
+    }
   }
 ];

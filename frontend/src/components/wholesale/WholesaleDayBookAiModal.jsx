@@ -154,7 +154,7 @@ export default function WholesaleDayBookAiModal({
         }
       })
       setAttachAsSheet(false)
-    } catch (_) {}
+    } catch (_) { }
   }
 
   const handleSaveOne = async (row, silent = false) => {
@@ -184,6 +184,7 @@ export default function WholesaleDayBookAiModal({
           payment_mode: row.payment_mode,
           amount: amt,
           party_id: row.party_id ? Number(row.party_id) : null,
+          ai_raw_name: (row.party_name_raw || '').trim(),
           reference_no: (row.reference_no || '').trim(),
           description: desc
         }
@@ -426,7 +427,11 @@ export default function WholesaleDayBookAiModal({
                         <div style={{ gridColumn: '1 / -1' }}>
                           <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                             <span>
-                              Party / Walk-in {row.party_name_raw && <span style={{ color: row.party_id ? 'var(--green)' : '#f59e0b', marginLeft: 6 }}>Read: "{row.party_name_raw}"</span>}
+                              Party / Walk-in {row.party_name_raw && (
+                                <span style={{ color: row.party_id ? 'var(--green)' : '#f59e0b', marginLeft: 6 }}>
+                                  Read: "{row.party_name_raw}" {row.learned_match && <span title="AI Learned Memory Match" style={{ color: '#818cf8', fontWeight: 800 }}>🧠 Learned</span>}
+                                </span>
+                              )}
                             </span>
                             {!isSaved && !row.party_id && (
                               <button
@@ -485,7 +490,9 @@ export default function WholesaleDayBookAiModal({
                                           party_type: quickPartyForm.party_type,
                                           city: quickPartyForm.city.trim(),
                                           phone: quickPartyForm.phone.trim(),
-                                          opening_balance: 0
+                                          opening_balance: 0,
+                                          confirm_zero_balance: true,
+                                          ai_raw_name: (row.party_name_raw || '').trim()
                                         }
                                       })
                                       const created = res.data
@@ -619,7 +626,7 @@ export default function WholesaleDayBookAiModal({
                                   onChange={(e) => updateEntry(r.uid, { party_id: e.target.value })}
                                 >
                                   <option value="">— Walk-in / Shop Kharch —</option>
-                                  {parties.map((p) => (
+                                  {allParties.map((p) => (
                                     <option key={p.id} value={p.id}>
                                       {p.name}{p.city ? ` (${p.city})` : ''} — {formatBalanceBadge(p.net_balance).text}
                                     </option>
@@ -627,7 +634,7 @@ export default function WholesaleDayBookAiModal({
                                 </select>
                                 {r.party_name_raw && (
                                   <div style={{ fontSize: '0.67rem', color: r.party_id ? 'var(--green)' : '#f59e0b', marginTop: 2 }}>
-                                    Read: "{r.party_name_raw}"
+                                    Read: "{r.party_name_raw}" {r.learned_match && <span style={{ color: '#818cf8', fontWeight: 800 }}>🧠 Learned</span>}
                                   </div>
                                 )}
                               </td>

@@ -242,6 +242,7 @@ export default function WholesaleBillsSection({
           payment_terms: paymentTerms,
           party_id: partyId ? Number(partyId) : null,
           party_snapshot_name: !partyId ? walkinName.trim() : '',
+          ai_raw_name: (aiScanResult?.suggested_bill?.party_name_raw || '').trim(),
           customer_phone: customerPhone.trim(),
           update_party_phone: true,
           line_items: Array.isArray(aiScanResult?.math_check?.line_checks) ? aiScanResult.math_check.line_checks : [],
