@@ -32,6 +32,7 @@ export default function WholesaleBillsSection({
   const aiScanInputRef = useRef(null)
 
   const [billNumber, setBillNumber] = useState('')
+  const [billDateOverride, setBillDateOverride] = useState('')
   const [billCategory, setBillCategory] = useState(isSale ? 'sale' : 'purchase')
   const [paymentTerms, setPaymentTerms] = useState(isSale ? 'cash' : 'credit')
   const [partyId, setPartyId] = useState('')
@@ -163,6 +164,7 @@ export default function WholesaleBillsSection({
       if (photo_url) setPhotoUrl(photo_url)
       if (suggested_bill) {
         if (suggested_bill.bill_number) setBillNumber(suggested_bill.bill_number)
+        setBillDateOverride(suggested_bill.bill_date || '')
         if (suggested_bill.payment_terms) setPaymentTerms(suggested_bill.payment_terms)
         if (suggested_bill.party_id) {
           setPartyId(String(suggested_bill.party_id))
@@ -224,7 +226,7 @@ export default function WholesaleBillsSection({
         method: 'POST',
         token,
         body: {
-          bill_date: selectedDate,
+          bill_date: billDateOverride || selectedDate,
           bill_number: billNumber.trim(),
           bill_category: billCategory,
           payment_terms: paymentTerms,
@@ -238,6 +240,7 @@ export default function WholesaleBillsSection({
       addToast(`✅ Bill #${billNumber.trim()} save ho gaya`, 'success')
       const nextHint = incrementBillNumberHint(billNumber)
       setBillNumber(nextHint)
+      setBillDateOverride('')
       setAmount('')
       setNotes('')
       setPhotoUrl('')
@@ -838,7 +841,7 @@ export default function WholesaleBillsSection({
                     className="btn btn-secondary btn-sm"
                     onClick={() => setSingleBreakdown({
                       bill_number: billNumber,
-                      bill_date: selectedDate,
+                      bill_date: billDateOverride || aiScanResult.suggested_bill?.bill_date || selectedDate,
                       detected_date: aiScanResult.suggested_bill?.bill_date || '',
                       payment_terms: paymentTerms,
                       party_id: partyId,
@@ -1205,6 +1208,7 @@ export default function WholesaleBillsSection({
           onClose={() => setSingleBreakdown(null)}
           onApplyCorrection={(updatedMc, newTotal, headerFields) => {
             if (headerFields.bill_number) setBillNumber(headerFields.bill_number)
+            if (headerFields.bill_date) setBillDateOverride(headerFields.bill_date)
             if (headerFields.payment_terms) setPaymentTerms(headerFields.payment_terms)
             if (headerFields.party_id) {
               setPartyId(String(headerFields.party_id))

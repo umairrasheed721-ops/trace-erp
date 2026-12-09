@@ -23,7 +23,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
   const photo = data?.photo_url || data?.previewUrl || ''
 
   const [billNumber, setBillNumber] = useState(() => data?.bill_number || '')
-  const [billDate, setBillDate] = useState(() => data?.bill_date || '')
+  const [billDate, setBillDate] = useState(() => data?.bill_date || data?.detected_date || '')
   const [paymentTerms, setPaymentTerms] = useState(() => (data?.payment_terms === 'cash' ? 'cash' : 'credit'))
   const [partyId, setPartyId] = useState(() => (data?.party_id ? String(data.party_id) : ''))
   const [partyNameRaw, setPartyNameRaw] = useState(() => data?.party_name_raw || '')
@@ -726,11 +726,12 @@ export default function WholesaleBulkAiScanModal({
           const matchedPartyObj = suggested_bill?.party_id
             ? eligibleParties.find((x) => String(x.id) === String(suggested_bill.party_id))
             : null
+          const resolvedBillDate = suggested_bill?.bill_date || selectedDate
           updateRow(item.uid, {
             status: 'ready',
             photo_url: photo_url || '',
             bill_number: suggested_bill?.bill_number || '',
-            bill_date: selectedDate,
+            bill_date: resolvedBillDate,
             detected_date: suggested_bill?.bill_date || '',
             payment_terms: suggested_bill?.payment_terms === 'cash' ? 'cash' : 'credit',
             party_id: suggested_bill?.party_id ? String(suggested_bill.party_id) : '',
@@ -1029,9 +1030,9 @@ export default function WholesaleBulkAiScanModal({
                         />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           {renderQuickViewBtn(r, 'View')}
-                          {r.detected_date && r.detected_date !== r.bill_date && (
-                            <span style={{ fontSize: '0.65rem', color: '#f59e0b', marginTop: 3 }}>
-                              Parchi: {fmtDate(r.detected_date)}
+                          {r.bill_date && r.bill_date !== selectedDate && (
+                            <span style={{ fontSize: '0.65rem', color: 'var(--green)', fontWeight: 700, marginTop: 3 }} title="Parchi Date selected">
+                              📅 {fmtDate(r.bill_date)}
                             </span>
                           )}
                         </div>
