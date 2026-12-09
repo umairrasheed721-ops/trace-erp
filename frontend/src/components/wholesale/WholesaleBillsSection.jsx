@@ -166,13 +166,15 @@ export default function WholesaleBillsSection({
         if (suggested_bill.payment_terms) setPaymentTerms(suggested_bill.payment_terms)
         if (suggested_bill.party_id) {
           setPartyId(String(suggested_bill.party_id))
+          const matched = eligibleParties.find((x) => String(x.id) === String(suggested_bill.party_id))
+          setCustomerPhone(suggested_bill.phone || matched?.phone || '')
         } else {
           setPartyId('')
           if (suggested_bill.party_name_raw) {
             setWalkinName(suggested_bill.party_name_raw)
           }
+          if (suggested_bill.phone) setCustomerPhone(suggested_bill.phone)
         }
-        if (suggested_bill.phone) setCustomerPhone(suggested_bill.phone)
         if (suggested_bill.total_amount > 0) setAmount(String(suggested_bill.total_amount))
         if (suggested_bill.notes) setNotes(suggested_bill.notes)
       }
@@ -657,7 +659,7 @@ export default function WholesaleBillsSection({
                 <span>{isSale ? 'Customer / Party' : 'Vendor / Supplier'} {paymentTerms === 'credit' ? '*' : '(Walk-in Cash ya Select Party)'}</span>
                 {selectedPartyObj && (
                   <span style={{ color: formatBalanceBadge(selectedPartyObj.net_balance).color, fontWeight: 800 }}>
-                    Running Bal: {formatBalanceBadge(selectedPartyObj.net_balance).text}
+                    {selectedPartyObj.phone ? `📞 ${selectedPartyObj.phone} • ` : ''}Running Bal: {formatBalanceBadge(selectedPartyObj.net_balance).text}
                     {paymentTerms === 'credit' && Number(amount) > 0 && projectedBalance !== null && (
                       <span style={{ marginLeft: 6, color: 'var(--brand)' }}>
                         → New: {formatBalanceBadge(projectedBalance).text}
@@ -672,10 +674,18 @@ export default function WholesaleBillsSection({
                   value={partyId}
                   onChange={(e) => {
                     const val = e.target.value
+                    const prevParty = eligibleParties.find((x) => String(x.id) === String(partyId))
                     setPartyId(val)
                     if (val) {
                       const chosen = eligibleParties.find((x) => String(x.id) === String(val))
                       setPaymentTerms(chosen?.party_type === 'cash_customer' ? 'cash' : 'credit')
+                      if (chosen?.phone) {
+                        setCustomerPhone(chosen.phone)
+                      } else if (prevParty?.phone && customerPhone === prevParty.phone) {
+                        setCustomerPhone('')
+                      }
+                    } else if (prevParty?.phone && customerPhone === prevParty.phone) {
+                      setCustomerPhone('')
                     }
                   }}
                   required={paymentTerms === 'credit'}

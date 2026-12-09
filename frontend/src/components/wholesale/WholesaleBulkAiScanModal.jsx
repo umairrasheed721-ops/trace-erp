@@ -27,7 +27,14 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
   const [paymentTerms, setPaymentTerms] = useState(() => (data?.payment_terms === 'cash' ? 'cash' : 'credit'))
   const [partyId, setPartyId] = useState(() => (data?.party_id ? String(data.party_id) : ''))
   const [partyNameRaw, setPartyNameRaw] = useState(() => data?.party_name_raw || '')
-  const [phone, setPhone] = useState(() => data?.phone || '')
+  const [phone, setPhone] = useState(() => {
+    if (data?.phone) return data.phone
+    if (data?.party_id) {
+      const matched = (parties || []).find((p) => String(p.id) === String(data.party_id))
+      if (matched?.phone) return matched.phone
+    }
+    return ''
+  })
   const [notes, setNotes] = useState(() => data?.notes || '')
 
   const eligibleParties = useMemo(() => {
@@ -348,10 +355,18 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                     value={partyId}
                     onChange={(e) => {
                       const val = e.target.value
+                      const prevParty = eligibleParties.find((x) => String(x.id) === String(partyId))
                       setPartyId(val)
                       if (val) {
                         const p = eligibleParties.find((x) => String(x.id) === String(val))
                         setPaymentTerms(p?.party_type === 'cash_customer' ? 'cash' : 'credit')
+                        if (p?.phone) {
+                          setPhone(p.phone)
+                        } else if (prevParty?.phone && phone === prevParty.phone) {
+                          setPhone('')
+                        }
+                      } else if (prevParty?.phone && phone === prevParty.phone) {
+                        setPhone('')
                       }
                     }}
                   >
@@ -708,6 +723,9 @@ export default function WholesaleBulkAiScanModal({
             body: { image_base64: b64, mode }
           })
           const { photo_url, math_check, suggested_bill } = res.data || {}
+          const matchedPartyObj = suggested_bill?.party_id
+            ? eligibleParties.find((x) => String(x.id) === String(suggested_bill.party_id))
+            : null
           updateRow(item.uid, {
             status: 'ready',
             photo_url: photo_url || '',
@@ -718,7 +736,7 @@ export default function WholesaleBulkAiScanModal({
             party_id: suggested_bill?.party_id ? String(suggested_bill.party_id) : '',
             party_name_raw: suggested_bill?.party_name_raw || '',
             matched_party_name: suggested_bill?.matched_party_name || '',
-            phone: suggested_bill?.phone || '',
+            phone: suggested_bill?.phone || matchedPartyObj?.phone || '',
             total_amount: suggested_bill?.total_amount > 0 ? String(suggested_bill.total_amount) : '',
             notes: suggested_bill?.notes || '',
             math_ok: Boolean(math_check?.math_ok),
@@ -1014,9 +1032,14 @@ export default function WholesaleBulkAiScanModal({
                           disabled={isBusy || isSaved}
                           onChange={(e) => {
                             const val = e.target.value
+                            const prevParty = eligibleParties.find((x) => String(x.id) === String(r.party_id))
                             const p = eligibleParties.find((x) => String(x.id) === String(val))
+                            let nextPhone = r.phone || ''
+                            if (p?.phone) nextPhone = p.phone
+                            else if (prevParty?.phone && nextPhone === prevParty.phone) nextPhone = ''
                             updateRow(r.uid, {
                               party_id: val,
+                              phone: nextPhone,
                               ...(p ? { payment_terms: p.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
                             })
                           }}

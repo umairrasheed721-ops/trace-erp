@@ -2131,6 +2131,7 @@ async function scanHandwrittenBill({ image_base64, mode = 'sale' } = {}) {
     id: p.id,
     name: p.name,
     city: p.city || '',
+    phone: p.phone || '',
     type: p.party_type
   }));
 
@@ -2206,7 +2207,7 @@ Return ONLY valid JSON with this exact schema:
       party_id: matchedParty ? matchedParty.id : '',
       party_name_raw: String(parsed.party_name_raw || '').trim(),
       matched_party_name: matchedParty ? matchedParty.name : '',
-      phone: String(parsed.phone || '').trim(),
+      phone: String(parsed.phone || matchedParty?.phone || '').trim(),
       city: String(parsed.city || matchedParty?.city || '').trim(),
       payment_terms: parsed.payment_terms === 'cash' ? 'cash' : 'credit',
       total_amount: mathCheck.written_new_bill_total || mathCheck.calculated_new_bill_total || 0,
