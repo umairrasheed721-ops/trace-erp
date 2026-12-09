@@ -46,11 +46,19 @@ export default function WholesaleDayBookAiModal({
       setWrittenIn(Number(d.written_total_in) || 0)
       setWrittenOut(Number(d.written_total_out) || 0)
       setEntries(
-        (d.entries || []).map((e) => ({
-          ...e,
-          status: 'ready', // 'ready' | 'saving' | 'saved' | 'error'
-          error: ''
-        }))
+        (d.entries || []).map((e) => {
+          const ref = String(e.reference_no || '').trim()
+          const desc = String(e.description || '').trim()
+          const mergedDesc = ref && !desc.toLowerCase().includes(ref.toLowerCase())
+            ? (desc ? `${ref} — ${desc}` : ref)
+            : desc
+          return {
+            ...e,
+            description: mergedDesc,
+            status: 'ready', // 'ready' | 'saving' | 'saved' | 'error'
+            error: ''
+          }
+        })
       )
       if (!imageUrl && d.photo_url) {
         const already = existingSheets.some((s) => s.photo_url === d.photo_url)
