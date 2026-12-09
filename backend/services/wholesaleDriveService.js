@@ -8,9 +8,11 @@
  */
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { Readable } = require('stream');
 const jwt = require('jsonwebtoken');
-const { db } = require('../db');
+const { db, DB_DIR } = require('../db');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'trace-wholesale-drive-fallback-secret';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -497,6 +499,72 @@ async function testDriveConnection() {
   };
 }
 
+async function migrateLocalPhotosToDrive(actor = 'Admin') {
+  const settings = getDriveSettings(false);
+  if (!settings.active) {
+    throw new Error('Pehle Google Drive connect aur enable karein');
+  }
+
+  const uploadDir = path.join(DB_DIR, 'uploads', 'wholesale');
+  const targets = [
+    { table: 'wholesale_bills', dateCol: 'bill_date', labelCol: 'bill_number', prefix: 'Bill' },
+    { table: 'wholesale_daybook', dateCol: 'entry_date', labelCol: 'id', prefix: 'DayBook' },
+    { table: 'wholesale_daybook_sheets', dateCol: 'sheet_date', labelCol: 'caption', prefix: 'Sheet' },
+    { table: 'wholesale_cheques', dateCol: 'issue_date', labelCol: 'cheque_number', prefix: 'Cheque' }
+  ];
+
+  let migrated = 0;
+  let skipped = 0;
+  let failed = 0;
+  let freedBytes = 0;
+
+  for (const t of targets) {
+    const rows = db.prepare(`
+      SELECT id, photo_url, ${t.dateCol} AS dt, ${t.labelCol} AS lbl
+      FROM ${t.table}
+      WHERE photo_url LIKE '/uploads/wholesale/%'
+      LIMIT 200
+    `).all();
+
+    for (const r of rows) {
+      const safeName = path.basename(String(r.photo_url || '').trim());
+      const fullPath = path.join(uploadDir, safeName);
+      if (!safeName || !fs.existsSync(fullPath)) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        const buffer = fs.readFileSync(fullPath);
+        const ext = path.extname(safeName).toLowerCase() || '.jpg';
+        const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        const cleanLbl = String(r.lbl || r.id).replace(/[^\w\s#-]/g, '').trim().slice(0, 30);
+        const fileName = `${t.prefix}_${cleanLbl}${ext}`;
+        const uploaded = await uploadBufferToDrive({
+          buffer,
+          mimeType,
+          fileName,
+          monthYmd: r.dt || ''
+        });
+        db.prepare(`UPDATE ${t.table} SET photo_url = ? WHERE id = ?`).run(uploaded.photoUrl, r.id);
+        try { fs.unlinkSync(fullPath); } catch (_) {}
+        migrated += 1;
+        freedBytes += buffer.length;
+      } catch (err) {
+        failed += 1;
+        console.warn(`[WholesaleDrive] Migrate ${t.table}#${r.id} failed:`, err.message);
+      }
+    }
+  }
+
+  return {
+    migrated,
+    skipped,
+    failed,
+    freed_kb: Math.round(freedBytes / 1024),
+    actor
+  };
+}
+
 module.exports = {
   getDriveSettings,
   saveDriveSettings,
@@ -510,5 +578,6 @@ module.exports = {
   streamDriveFileToResponse,
   buildOAuthAuthorizeUrl,
   handleOAuthCallback,
-  testDriveConnection
+  testDriveConnection,
+  migrateLocalPhotosToDrive
 };

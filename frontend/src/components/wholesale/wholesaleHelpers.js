@@ -75,24 +75,113 @@ export function normalizePkPhone(rawPhone) {
   return clean
 }
 
+export function getWaMode() {
+  try {
+    return localStorage.getItem('ws_wa_mode') === 'native' ? 'native' : 'web'
+  } catch (_) {
+    return 'web'
+  }
+}
+
+export function setWaMode(mode) {
+  try {
+    localStorage.setItem('ws_wa_mode', mode === 'native' ? 'native' : 'web')
+  } catch (_) {}
+}
+
 export async function openWhatsAppDirect(rawPhone, messageText, addToast) {
   const cleanPhone = normalizePkPhone(rawPhone)
+  const mode = getWaMode()
   try {
     await navigator.clipboard.writeText(messageText)
   } catch (_) {}
 
   if (messageText.length > 5500) {
     if (addToast) addToast('📋 Message clipboard mein copy ho gaya hai — WhatsApp khulte hi Paste kar dein!', 'info')
-    const base = cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://web.whatsapp.com/'
-    window.open(base, '_blank', 'noopener,noreferrer')
+    const base = mode === 'native'
+      ? (cleanPhone ? `whatsapp://send?phone=${cleanPhone}` : 'whatsapp://send')
+      : (cleanPhone ? `https://web.whatsapp.com/send?phone=${cleanPhone}` : 'https://web.whatsapp.com/')
+    if (mode === 'native') window.location.href = base
+    else window.open(base, '_blank', 'noopener,noreferrer')
     return
   }
 
   const encoded = encodeURIComponent(messageText)
-  const url = cleanPhone
-    ? `https://wa.me/${cleanPhone}?text=${encoded}`
-    : `https://wa.me/?text=${encoded}`
-  window.open(url, '_blank', 'noopener,noreferrer')
+  if (mode === 'native') {
+    const url = cleanPhone
+      ? `whatsapp://send?phone=${cleanPhone}&text=${encoded}`
+      : `whatsapp://send?text=${encoded}`
+    window.location.href = url
+  } else {
+    const url = cleanPhone
+      ? `https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encoded}`
+      : `https://web.whatsapp.com/send?text=${encoded}`
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+}
+
+export function buildBalanceTallyText(party) {
+  const n = Number(party?.net_balance) || 0
+  const bal = fmtRs(Math.abs(n))
+  const statusLabel = n > 0.01 ? `${bal} (Wajib-ul-Ada / Lene)` : n < -0.01 ? `${bal} (Jama / Dene)` : 'Rs. 0 (NIL)'
+  const city = party?.city ? ` (${party.city})` : ''
+  return [
+    `Assalam-o-Alaikum *${party?.name || ''}${city}*,`,
+    ``,
+    `🏪 *TRACE WHOLESALE — Balance Tally*`,
+    `• Aap ka current Khata Balance: *${statusLabel}*`,
+    ``,
+    `Baraye meharbani apna khata check kar ke *"OK"* reply kar dein taake hamara record tally ho jaye. Shukriya! 🙏`
+  ].join('\n')
+}
+
+export async function shareBillOnWhatsApp(bill, addToast) {
+  const lines = [
+    `🧾 *TRACE WHOLESALE — Digital Bill #${bill.bill_number}*`,
+    `• Date: ${fmtDate(bill.bill_date)}`,
+    `• Party: *${bill.party_name || 'Customer'}*`,
+    `• Terms: ${bill.payment_terms === 'cash' ? '💵 Cash' : '📒 Credit'}`,
+    `• Total Amount: *${fmtRs(bill.total_amount)}*`
+  ]
+  if (Array.isArray(bill.line_items) && bill.line_items.length > 0) {
+    lines.push(``, `*Items:*`)
+    for (const it of bill.line_items.slice(0, 15)) {
+      const qtyRate = it.qty && it.rate ? ` (${it.qty} × ${Math.round(it.rate)})` : ''
+      lines.push(`• ${it.label}${qtyRate} = ${fmtRs(it.expected_amount || it.written_amount)}`)
+    }
+  }
+  const msg = lines.join('\n')
+  const phone = bill.party_phone || bill.customer_phone || ''
+
+  // Try copying bill photo to clipboard if present so user can paste photo directly in WhatsApp
+  if (bill.photo_url && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+    try {
+      const token = localStorage.getItem('trace_token') || ''
+      const res = await fetch(bill.photo_url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      if (res.ok) {
+        const blob = await res.blob()
+        const pngBlob = blob.type === 'image/png' ? blob : await new Promise((resolve) => {
+          const img = new Image()
+          img.crossOrigin = 'anonymous'
+          img.onload = () => {
+            const c = document.createElement('canvas')
+            c.width = img.width
+            c.height = img.height
+            c.getContext('2d').drawImage(img, 0, 0)
+            c.toBlob(resolve, 'image/png')
+          }
+          img.onerror = () => resolve(null)
+          img.src = URL.createObjectURL(blob)
+        })
+        if (pngBlob) {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })])
+          if (addToast) addToast('📷 Bill photo clipboard mein copy ho gayi — WhatsApp mein Paste (Ctrl+V) kar dein!', 'success')
+        }
+      }
+    } catch (_) {}
+  }
+
+  await openWhatsAppDirect(phone, msg, addToast)
 }
 
 export function buildPartyReminderText(party) {

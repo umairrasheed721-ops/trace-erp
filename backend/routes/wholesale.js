@@ -153,6 +153,22 @@ router.post('/drive/test', async (req, res) => {
   }
 });
 
+router.post('/drive/migrate-old', async (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Sirf Super Admin purani photos migrate kar sakta hai' });
+    }
+    const data = await driveSvc.migrateLocalPhotosToDrive(resolveActor(req));
+    res.json({
+      success: true,
+      data,
+      message: `✅ ${data.migrated} purani photos Google Drive mein shift ho gayin (${data.freed_kb} KB Railway disk free)!`
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/ai-settings', (req, res) => {
   try {
     const isAdmin = req.user?.role === 'admin';

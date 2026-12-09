@@ -6,6 +6,7 @@ import {
   formatBalanceBadge,
   wsFetch,
   openWhatsAppDirect,
+  buildBalanceTallyText,
   printHtmlDocument
 } from './wholesaleHelpers'
 
@@ -763,6 +764,15 @@ export default function WholesalePartiesTab({
                             onClick={() => setLedgerPartyId(p.id)}
                           >
                             📒 Khata Statement
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => openWhatsAppDirect(p.phone, buildBalanceTallyText(p), addToast)}
+                            title="Customer ko Balance Tally (OK?) WhatsApp par bhejein"
+                            style={{ color: '#22c55e', borderColor: 'rgba(34,197,94,0.4)' }}
+                          >
+                            📲 Tally (OK?)
                           </button>
                           <button
                             type="button"

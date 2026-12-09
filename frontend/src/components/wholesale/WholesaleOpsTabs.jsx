@@ -761,6 +761,18 @@ export function WholesaleAiSettingsModal({ initialSettings, token, addToast, onC
     }
   }
 
+  const handleMigrateOld = async () => {
+    setMigrating(true)
+    try {
+      const res = await wsFetch('/drive/migrate-old', { method: 'POST', token })
+      addToast(res.message || '✅ Migration complete!', 'success')
+    } catch (err) {
+      addToast(`❌ Migration Failed: ${err.message}`, 'error')
+    } finally {
+      setMigrating(false)
+    }
+  }
+
   const handleSave = async (e) => {
     e.preventDefault()
     setSaving(true)
@@ -866,6 +878,7 @@ export function WholesaleDriveSettingsModal({ initialSettings, token, addToast, 
   const [saving, setSaving] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [testing, setTesting] = useState(false)
+  const [migrating, setMigrating] = useState(false)
   const [liveStatus, setLiveStatus] = useState(initialSettings || null)
 
   const redirectUri = `${window.location.origin}/api/wholesale/drive/oauth-callback`
@@ -941,6 +954,18 @@ export function WholesaleDriveSettingsModal({ initialSettings, token, addToast, 
       addToast(`❌ Test Failed: ${err.message}`, 'error')
     } finally {
       setTesting(false)
+    }
+  }
+
+  const handleMigrateOld = async () => {
+    setMigrating(true)
+    try {
+      const res = await wsFetch('/drive/migrate-old', { method: 'POST', token })
+      addToast(res.message || '✅ Migration complete!', 'success')
+    } catch (err) {
+      addToast(`❌ Migration Failed: ${err.message}`, 'error')
+    } finally {
+      setMigrating(false)
     }
   }
 
@@ -1049,6 +1074,15 @@ export function WholesaleDriveSettingsModal({ initialSettings, token, addToast, 
               disabled={testing || !liveStatus?.connected}
             >
               {testing ? '⏳ Testing...' : '🔍 Test Drive'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleMigrateOld}
+              disabled={migrating || !liveStatus?.active}
+              title="Purani Railway disk wali photos ko Google Drive mein shift karein"
+            >
+              {migrating ? '⏳ Migrating...' : '📤 Migrate Old Photos'}
             </button>
             <button type="submit" className="btn btn-secondary" disabled={saving}>
               {saving ? 'Saving...' : '💾 Save'}

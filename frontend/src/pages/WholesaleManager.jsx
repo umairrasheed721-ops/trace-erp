@@ -5,7 +5,9 @@ import {
   shiftPktDate,
   fmtRs,
   fmtDate,
-  wsFetch
+  wsFetch,
+  getWaMode,
+  setWaMode
 } from '../components/wholesale/wholesaleHelpers'
 import WholesaleBillsSection from '../components/wholesale/WholesaleBillsSection'
 import WholesaleDayBookTab from '../components/wholesale/WholesaleDayBookTab'
@@ -49,6 +51,7 @@ export default function WholesaleManager() {
   const [aiSettings, setAiSettings] = useState(null)
   const [showDriveSettingsModal, setShowDriveSettingsModal] = useState(false)
   const [driveSettings, setDriveSettings] = useState(null)
+  const [waMode, setWaModeState] = useState(() => getWaMode())
   const [lightbox, setLightbox] = useState(null) // { url, title }
 
   useEffect(() => {
@@ -190,6 +193,43 @@ export default function WholesaleManager() {
           >
             🔄 Refresh
           </button>
+
+          {/* Global WhatsApp Mode Toggle (Open for ALL levels: Web vs Native App) */}
+          <div
+            style={{ display: 'inline-flex', background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 8, padding: 2 }}
+            title="Select WhatsApp Web or Native Desktop App for all WhatsApp actions"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setWaMode('web')
+                setWaModeState('web')
+                addToast('🌐 WhatsApp Web mode active', 'info')
+              }}
+              style={{
+                border: 'none', borderRadius: 6, padding: '4px 8px', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer',
+                background: waMode === 'web' ? '#16a34a' : 'transparent',
+                color: waMode === 'web' ? '#fff' : 'var(--text-secondary)'
+              }}
+            >
+              🌐 WA Web
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWaMode('native')
+                setWaModeState('native')
+                addToast('📱 WhatsApp Native App mode active', 'info')
+              }}
+              style={{
+                border: 'none', borderRadius: 6, padding: '4px 8px', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer',
+                background: waMode === 'native' ? '#16a34a' : 'transparent',
+                color: waMode === 'native' ? '#fff' : 'var(--text-secondary)'
+              }}
+            >
+              📱 WA App
+            </button>
+          </div>
 
           {user?.role === 'admin' && (
             <>

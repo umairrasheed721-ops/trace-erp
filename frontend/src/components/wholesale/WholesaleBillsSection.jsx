@@ -6,7 +6,8 @@ import {
   wsFetch,
   compressImageToBase64,
   uploadCompressedPhoto,
-  incrementBillNumberHint
+  incrementBillNumberHint,
+  shareBillOnWhatsApp
 } from './wholesaleHelpers'
 import WholesaleBulkAiScanModal, { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 
@@ -1074,16 +1075,28 @@ export default function WholesaleBillsSection({
                         </button>
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'right' }}>
-                        {!isDayClosed && (
-                          <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
-                            {!isVoid && (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => setEditingBill({ ...b })}
-                                title="Edit Bill"
-                              >
-                                ✏️
+                        <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
+                          {!isVoid && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => shareBillOnWhatsApp(b, addToast)}
+                              title="Customer ko Bill details & photo WhatsApp par bhejein"
+                              style={{ color: '#22c55e', borderColor: 'rgba(34,197,94,0.4)' }}
+                            >
+                              📲 WA
+                            </button>
+                          )}
+                          {!isDayClosed && (
+                            <>
+                              {!isVoid && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => setEditingBill({ ...b })}
+                                  title="Edit Bill"
+                                >
+                                  ✏️
                               </button>
                             )}
                             <button
@@ -1102,8 +1115,9 @@ export default function WholesaleBillsSection({
                             >
                               🗑️
                             </button>
-                          </div>
+                          </>
                         )}
+                        </div>
                       </td>
                     </tr>
                   )
@@ -1217,6 +1231,7 @@ export default function WholesaleBillsSection({
           mode={mode}
           selectedDate={selectedDate}
           parties={parties}
+          existingBills={bills}
           token={token}
           addToast={addToast}
           onClose={() => setShowBulkAiModal(false)}

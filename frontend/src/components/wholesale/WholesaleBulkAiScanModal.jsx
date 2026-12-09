@@ -704,6 +704,7 @@ export default function WholesaleBulkAiScanModal({
   mode = 'sale',
   selectedDate,
   parties = [],
+  existingBills = [],
   token,
   addToast,
   onClose,
@@ -725,6 +726,16 @@ export default function WholesaleBulkAiScanModal({
         : p.party_type === 'vendor' || p.party_type === 'both'
     )
   }, [parties, isSale])
+
+  const existingBillNoSet = useMemo(() => {
+    const s = new Set()
+    for (const b of existingBills || []) {
+      if (Number(b.is_void) === 1) continue
+      const num = String(b.bill_number || '').trim().toUpperCase()
+      if (num) s.add(num)
+    }
+    return s
+  }, [existingBills])
 
   const updateRow = (uid, patch) => {
     setRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)))
@@ -1026,6 +1037,17 @@ export default function WholesaleBulkAiScanModal({
                 {rows.map((r) => {
                   const isBusy = r.status === 'queued' || r.status === 'scanning' || r.status === 'saving'
                   const isSaved = r.status === 'saved'
+                  const normBillNo = String(r.bill_number || '').trim().toUpperCase()
+                  const isDupInQueue = Boolean(normBillNo) && rows.some((o) => o.uid !== r.uid && String(o.bill_number || '').trim().toUpperCase() === normBillNo)
+                  const isDuplicateBill = Boolean(normBillNo) && (existingBillNoSet.has(normBillNo) || isDupInQueue)
+                  const rowParty = r.party_id ? eligibleParties.find((p) => String(p.id) === String(r.party_id)) : null
+                  const rowAmt = Number(r.total_amount) || 0
+                  const isOverCreditLimit = Boolean(
+                    rowParty &&
+                    r.payment_terms === 'credit' &&
+                    Number(rowParty.credit_limit) > 0 &&
+                    (Number(rowParty.net_balance) || 0) + rowAmt > Number(rowParty.credit_limit)
+                  )
                   return (
                     <tr
                       key={r.uid}
@@ -1058,6 +1080,11 @@ export default function WholesaleBulkAiScanModal({
                         />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           {renderQuickViewBtn(r, 'View')}
+                          {isDuplicateBill && !isSaved && (
+                            <span style={{ fontSize: '0.64rem', background: 'rgba(239,68,68,0.16)', color: 'var(--red)', padding: '1px 5px', borderRadius: 4, fontWeight: 800, marginTop: 3 }} title="Ye Bill # pehle se enter hai ya queue mein duplicate hai">
+                              🔁 Duplicate #
+                            </span>
+                          )}
                           {r.bill_date && r.bill_date !== selectedDate && (
                             <span style={{ fontSize: '0.65rem', color: 'var(--green)', fontWeight: 700, marginTop: 3 }} title="Parchi Date selected">
                               📅 {fmtDate(r.bill_date)}
@@ -1152,6 +1179,11 @@ export default function WholesaleBulkAiScanModal({
                           {r.phone && (
                             <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: 3 }}>
                               📞 {r.phone}
+                            </span>
+                          )}
+                          {isOverCreditLimit && !isSaved && (
+                            <span style={{ fontSize: '0.64rem', background: 'rgba(239,68,68,0.16)', color: 'var(--red)', padding: '1px 5px', borderRadius: 4, fontWeight: 800, marginTop: 3 }} title={`Credit Limit: ${fmtRs(rowParty.credit_limit)}`}>
+                              🚨 Over Limit
                             </span>
                           )}
                           {r.party_name_raw && (
