@@ -14,10 +14,62 @@ const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
 const svc = require('../services/wholesaleService');
+const driveSvc = require('../services/wholesaleDriveService');
 
 function resolveActor(req) {
   return req.user?.username || req.user?.name || req.user?.email || 'Operator';
 }
+
+function getRequestOrigin(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'trace-erp-production.up.railway.app').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+// OAuth callback (authenticated via HMAC-signed state JWT rather than Bearer header)
+router.get('/drive/oauth-callback', async (req, res) => {
+  try {
+    const result = await driveSvc.handleOAuthCallback({
+      code: req.query.code,
+      state: req.query.state,
+      origin: getRequestOrigin(req)
+    });
+    res.send(`<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+      <div style="text-align:center;padding:32px;background:#1e293b;border-radius:14px;border:1px solid #334155;max-width:420px">
+        <div style="font-size:48px">✅</div>
+        <h2 style="margin:8px 0">Google Drive Connected!</h2>
+        <p style="color:#94a3b8;font-size:14px">Account: <strong>${result.account_email || 'Google Drive'}</strong><br/>Root Folder ID: <code>${result.root_folder_id}</code></p>
+        <p style="color:#4ade80;font-size:13px">Ab is tab ko band karein ya automatic close hone dein.</p>
+        <script>
+          try { if (window.opener) window.opener.postMessage('ws_drive_connected', '*'); } catch(_) {}
+          setTimeout(function() { window.close(); }, 1800);
+        </script>
+      </div>
+    </body></html>`);
+  } catch (err) {
+    res.status(400).send(`<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+      <div style="text-align:center;padding:32px;background:#1e293b;border-radius:14px;border:1px solid #ef4444;max-width:440px">
+        <div style="font-size:42px">❌</div>
+        <h3>Google Drive Connect Error</h3>
+        <p style="color:#fca5a5">${String(err.message || 'OAuth failed')}</p>
+      </div>
+    </body></html>`);
+  }
+});
+
+// Signed / JWT-protected Drive image streaming proxy
+router.get('/drive-photo/:fileId', async (req, res) => {
+  try {
+    const fileId = req.params.fileId;
+    const validSig = driveSvc.verifyDriveSignature(fileId, req.query.sig);
+    if (!validSig && !req.user) {
+      return res.status(401).json({ success: false, message: 'Unauthorized image request' });
+    }
+    await driveSvc.streamDriveFileToResponse(fileId, res);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
 
 function requireWholesaleAccess(req, res, next) {
   if (!req.user) {
@@ -38,11 +90,64 @@ function requireWholesaleAccess(req, res, next) {
 router.use(requireWholesaleAccess);
 
 // ── Compressed Photo Upload & AI Handwritten Bill Scanner ────────────────────
-router.post('/upload-photo', (req, res) => {
+router.post('/upload-photo', async (req, res) => {
   try {
-    const { image_base64, prefix } = req.body || {};
-    const photoUrl = svc.saveBase64Photo(image_base64, prefix || 'ws');
+    const { image_base64, prefix, file_name, bill_date } = req.body || {};
+    const photoUrl = await svc.savePhotoSmart(image_base64, prefix || 'ws', {
+      fileName: file_name || '',
+      monthYmd: bill_date || ''
+    });
     res.json({ success: true, photo_url: photoUrl });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ── Google Drive Storage Settings & 1-Click OAuth Connect (Super Admin) ──────
+router.get('/drive-settings', (req, res) => {
+  try {
+    const isSuperAdmin = req.user?.role === 'admin';
+    res.json({ success: true, data: driveSvc.getDriveSettings(isSuperAdmin) });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/drive-settings', (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Sirf Super Admin Google Drive connect kar sakta hai' });
+    }
+    const data = driveSvc.saveDriveSettings(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Google Drive settings save ho gayin!' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/drive/auth-url', (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Sirf Super Admin Google Drive authorize kar sakta hai' });
+    }
+    const url = driveSvc.buildOAuthAuthorizeUrl({ origin: getRequestOrigin(req), actor: resolveActor(req) });
+    res.json({ success: true, url });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/drive/test', async (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Sirf Super Admin Drive test kar sakta hai' });
+    }
+    const data = await driveSvc.testDriveConnection();
+    res.json({
+      success: true,
+      data,
+      message: `✅ Google Drive Connected (${data.email || 'Active'}) • Folder: Trace Wholesale/${data.month_folder}`
+    });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

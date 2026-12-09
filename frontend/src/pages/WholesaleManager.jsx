@@ -16,7 +16,8 @@ import {
   WholesaleChequesTab,
   WholesaleAnalyticsTab,
   WholesaleAuditTab,
-  WholesaleAiSettingsModal
+  WholesaleAiSettingsModal,
+  WholesaleDriveSettingsModal
 } from '../components/wholesale/WholesaleOpsTabs'
 
 export default function WholesaleManager() {
@@ -46,6 +47,8 @@ export default function WholesaleManager() {
   const [showDayCloseModal, setShowDayCloseModal] = useState(false)
   const [showAiSettingsModal, setShowAiSettingsModal] = useState(false)
   const [aiSettings, setAiSettings] = useState(null)
+  const [showDriveSettingsModal, setShowDriveSettingsModal] = useState(false)
+  const [driveSettings, setDriveSettings] = useState(null)
   const [lightbox, setLightbox] = useState(null) // { url, title }
 
   useEffect(() => {
@@ -61,18 +64,20 @@ export default function WholesaleManager() {
     if (!token) return
     setLoading(true)
     try {
-      const [sumRes, billsRes, dbkRes, partiesRes, aiRes] = await Promise.all([
+      const [sumRes, billsRes, dbkRes, partiesRes, aiRes, driveRes] = await Promise.all([
         wsFetch(`/summary?date=${selectedDate}`, { token }),
         wsFetch(`/bills?date=${selectedDate}`, { token }),
         wsFetch(`/daybook?date=${selectedDate}`, { token }),
         wsFetch('/parties', { token }),
-        wsFetch('/ai-settings', { token }).catch(() => ({ data: { has_key: false, ai_enabled: false } }))
+        wsFetch('/ai-settings', { token }).catch(() => ({ data: { has_key: false, ai_enabled: false } })),
+        wsFetch('/drive-settings', { token }).catch(() => ({ data: { connected: false, active: false } }))
       ])
       setSummary(sumRes.data)
       setBills(billsRes.data || [])
       setDaybookData(dbkRes.data)
       setParties(partiesRes.data || [])
       setAiSettings(aiRes.data || null)
+      setDriveSettings(driveRes.data || null)
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
@@ -187,18 +192,32 @@ export default function WholesaleManager() {
           </button>
 
           {user?.role === 'admin' && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShowAiSettingsModal(true)}
-              title="Manage Gemini AI Bill Scanner Key inside ERP"
-              style={{
-                borderColor: aiSettings?.has_key ? 'rgba(34,197,94,0.4)' : 'rgba(245,158,11,0.4)',
-                color: aiSettings?.has_key ? 'var(--green)' : '#f59e0b'
-              }}
-            >
-              {aiSettings?.has_key ? '🤖 AI Key ✅' : '⚙️ Setup AI Key'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowAiSettingsModal(true)}
+                title="Manage Gemini AI Bill Scanner Key inside ERP"
+                style={{
+                  borderColor: aiSettings?.has_key ? 'rgba(34,197,94,0.4)' : 'rgba(245,158,11,0.4)',
+                  color: aiSettings?.has_key ? 'var(--green)' : '#f59e0b'
+                }}
+              >
+                {aiSettings?.has_key ? '🤖 AI Key ✅' : '⚙️ Setup AI Key'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowDriveSettingsModal(true)}
+                title="Connect Google Drive 5TB Photo Storage (Zero Railway Disk)"
+                style={{
+                  borderColor: driveSettings?.active ? 'rgba(34,197,94,0.4)' : 'rgba(59,130,246,0.4)',
+                  color: driveSettings?.active ? 'var(--green)' : '#3b82f6'
+                }}
+              >
+                {driveSettings?.active ? '☁️ Drive ✅' : '☁️ Connect Drive'}
+              </button>
+            </>
           )}
 
           <button
@@ -560,6 +579,17 @@ export default function WholesaleManager() {
           addToast={addToast}
           onClose={() => setShowAiSettingsModal(false)}
           onSaved={(updated) => setAiSettings(updated)}
+        />
+      )}
+
+      {/* In-ERP Google Drive 5TB Storage Settings Modal (Super Admin Only) */}
+      {showDriveSettingsModal && (
+        <WholesaleDriveSettingsModal
+          initialSettings={driveSettings}
+          token={token}
+          addToast={addToast}
+          onClose={() => setShowDriveSettingsModal(false)}
+          onSaved={(updated) => setDriveSettings(updated)}
         />
       )}
 

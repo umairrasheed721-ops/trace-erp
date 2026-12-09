@@ -856,3 +856,209 @@ export function WholesaleAiSettingsModal({ initialSettings, token, addToast, onC
     </div>
   )
 }
+
+// ── 6. In-ERP Google Drive 5TB Storage & OAuth Connect Modal (Super Admin) ────
+export function WholesaleDriveSettingsModal({ initialSettings, token, addToast, onClose, onSaved }) {
+  const [clientId, setClientId] = useState(initialSettings?.client_id || '')
+  const [clientSecret, setClientSecret] = useState('')
+  const [rootFolderId, setRootFolderId] = useState(initialSettings?.root_folder_id || '')
+  const [enabled, setEnabled] = useState(initialSettings?.enabled !== false)
+  const [saving, setSaving] = useState(false)
+  const [connecting, setConnecting] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [liveStatus, setLiveStatus] = useState(initialSettings || null)
+
+  const redirectUri = `${window.location.origin}/api/wholesale/drive/oauth-callback`
+
+  useEffect(() => {
+    const onMsg = async (ev) => {
+      if (ev?.data === 'ws_drive_connected') {
+        try {
+          const res = await wsFetch('/drive-settings', { token })
+          setLiveStatus(res.data)
+          if (res.data?.root_folder_id) setRootFolderId(res.data.root_folder_id)
+          if (onSaved) onSaved(res.data)
+          addToast('✅ Google Drive successfully connect ho gaya!', 'success')
+        } catch (_) {}
+      }
+    }
+    window.addEventListener('message', onMsg)
+    return () => window.removeEventListener('message', onMsg)
+  }, [token])
+
+  const saveCredentials = async () => {
+    const body = {
+      client_id: clientId.trim(),
+      root_folder_id: rootFolderId.trim(),
+      enabled
+    }
+    if (clientSecret.trim()) body.client_secret = clientSecret.trim()
+    const res = await wsFetch('/drive-settings', { method: 'POST', token, body })
+    setLiveStatus(res.data)
+    if (onSaved) onSaved(res.data)
+    return res.data
+  }
+
+  const handleSave = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const updated = await saveCredentials()
+      addToast(updated?.active ? '✅ Google Drive active hai' : '💾 Drive credentials saved!', 'success')
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleAuthorizeDrive = async () => {
+    setConnecting(true)
+    try {
+      if (clientId.trim() || clientSecret.trim() || rootFolderId.trim()) {
+        await saveCredentials()
+      }
+      const res = await wsFetch('/drive/auth-url', { token })
+      if (!res.url) throw new Error('OAuth URL generate nahi ho saka')
+      window.open(res.url, 'ws_drive_oauth', 'width=560,height=680,noopener=no')
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setConnecting(false)
+    }
+  }
+
+  const handleTest = async () => {
+    setTesting(true)
+    try {
+      const res = await wsFetch('/drive/test', { method: 'POST', token })
+      addToast(res.message || '✅ Google Drive Connected!', 'success')
+      const s = await wsFetch('/drive-settings', { token })
+      setLiveStatus(s.data)
+      if (s.data?.root_folder_id) setRootFolderId(s.data.root_folder_id)
+      if (onSaved) onSaved(s.data)
+    } catch (err) {
+      addToast(`❌ Test Failed: ${err.message}`, 'error')
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 24, width: '100%', maxWidth: 560, maxHeight: '92vh', overflowY: 'auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.02rem' }}>☁️ Google Drive 5TB Photo Storage (Zero Railway Disk)</h3>
+            <p style={{ margin: 0, marginTop: 3, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              Tamam bill aur register photos seedha Google Drive (<code>Trace Wholesale / YYYY-MM</code>) mein save hongi.
+            </p>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕</button>
+        </div>
+
+        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', fontSize: '0.78rem' }}>
+            Status:{' '}
+            {liveStatus?.connected ? (
+              <strong style={{ color: 'var(--green)' }}>
+                ✅ Connected ({liveStatus.account_email || 'Google Drive'})
+                {liveStatus.root_folder_id ? ` • Folder Ready` : ''}
+              </strong>
+            ) : liveStatus?.has_credentials ? (
+              <strong style={{ color: '#f59e0b' }}>
+                ⚠️ Credentials Saved — Abhi "1-Click Connect Google Account" dabayein
+              </strong>
+            ) : (
+              <strong style={{ color: '#f59e0b' }}>⚠️ Abhi Google Drive connect nahi hai (Railway disk use ho rahi hai)</strong>
+            )}
+          </div>
+
+          <div>
+            <label className="form-label">OAuth Client ID *</label>
+            <input
+              className="form-input"
+              placeholder="528074565024-...apps.googleusercontent.com"
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="form-label">
+              OAuth Client Secret {liveStatus?.has_credentials ? '(Blank chhor dein agar pehle se save hai)' : '*'}
+            </label>
+            <input
+              type="password"
+              className="form-input"
+              placeholder={liveStatus?.has_credentials ? 'Saved — leave blank to keep' : 'GOCSPX-...'}
+              value={clientSecret}
+              onChange={(e) => setClientSecret(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="form-label">Root Folder ID (Trace Wholesale Folder URL ya ID)</label>
+            <input
+              className="form-input"
+              placeholder="Blank chhor dein — ERP khud 'Trace Wholesale' folder bana lega"
+              value={rootFolderId}
+              onChange={(e) => setRootFolderId(e.target.value)}
+            />
+          </div>
+
+          <div style={{ background: 'var(--bg-surface)', border: '1px dashed var(--border-bright)', borderRadius: 8, padding: '8px 10px', fontSize: '0.72rem' }}>
+            <div style={{ color: 'var(--text-muted)', fontWeight: 700, marginBottom: 4 }}>
+              Google Cloud OAuth Authorized Redirect URI:
+            </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <code style={{ flex: 1, overflowX: 'auto', fontSize: '0.7rem', color: 'var(--brand)' }}>{redirectUri}</code>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '2px 8px', fontSize: '0.68rem' }}
+                onClick={() => {
+                  navigator.clipboard.writeText(redirectUri)
+                  addToast('📋 Redirect URI copy ho gaya!', 'success')
+                }}
+              >
+                Copy
+              </button>
+            </div>
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            <span>Enable Google Drive Storage (Nayi photos Railway ke bajaye Drive mein jayein)</span>
+          </label>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleAuthorizeDrive}
+              disabled={connecting || (!clientId.trim() && !liveStatus?.has_credentials)}
+              style={{ background: '#2563eb', borderColor: '#2563eb', fontWeight: 700 }}
+            >
+              {connecting ? '⏳ Opening...' : '🔗 1-Click Connect Google Account'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleTest}
+              disabled={testing || !liveStatus?.connected}
+            >
+              {testing ? '⏳ Testing...' : '🔍 Test Drive'}
+            </button>
+            <button type="submit" className="btn btn-secondary" disabled={saving}>
+              {saving ? 'Saving...' : '💾 Save'}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={onClose} style={{ marginLeft: 'auto' }}>
+              Close
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}

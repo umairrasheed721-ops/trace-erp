@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { db, DB_DIR } = require('../db');
+const driveSvc = require('./wholesaleDriveService');
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -123,6 +124,33 @@ function saveBase64Photo(imageBase64, prefix = 'ws') {
   fs.writeFileSync(fullPath, buffer);
 
   return `/uploads/wholesale/${filename}`;
+}
+
+async function savePhotoSmart(imageBase64, prefix = 'ws', { fileName = '', monthYmd = '' } = {}) {
+  if (!imageBase64 || typeof imageBase64 !== 'string') {
+    throw new Error('Image data missing');
+  }
+  const driveSettings = driveSvc.getDriveSettings(false);
+  if (driveSettings.active) {
+    const match = imageBase64.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i);
+    if (!match) throw new Error('Only JPEG, PNG, or WebP images are supported');
+    const mime = match[1].toLowerCase();
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length > 1.5 * 1024 * 1024) {
+      throw new Error('Image size exceeds 1.5 MB limit. Please upload a compressed image.');
+    }
+    const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+    const safePrefix = String(prefix || 'ws').replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'ws';
+    const targetName = String(fileName || `${safePrefix}_${Date.now()}.${ext}`).trim();
+    const uploaded = await driveSvc.uploadBufferToDrive({
+      buffer,
+      mimeType: mime,
+      fileName: targetName,
+      monthYmd
+    });
+    return uploaded.photoUrl;
+  }
+  return saveBase64Photo(imageBase64, prefix);
 }
 
 // ── Parties & Zero-Drift Khata Balance Queries ───────────────────────────────
@@ -896,6 +924,13 @@ function createBill(payload, actor = '') {
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
     WHERE b.id = ?
   `).get(newId);
+  if (created?.photo_url && driveSvc.extractDriveFileId(created.photo_url)) {
+    driveSvc.organizeBillDriveFile(created.photo_url, {
+      billNumber,
+      billDate,
+      partyName: created.party_name
+    }).catch(() => {});
+  }
   return attachLineItemsToBills([created])[0];
 }
 
@@ -2241,7 +2276,7 @@ async function scanHandwrittenBill({ image_base64, mode = 'sale' } = {}) {
   const base64Body = match[2];
 
   // Save compressed photo immediately so operator doesn't have to upload twice
-  const photoUrl = saveBase64Photo(image_base64, mode === 'purchase' ? 'ai_vendor_bill' : 'ai_sale_bill');
+  const photoUrl = await savePhotoSmart(image_base64, mode === 'purchase' ? 'ai_vendor_bill' : 'ai_sale_bill');
 
   // Provide active party directory so Gemini can match Urdu/English handwritten names
   const activeParties = listParties().map((p) => ({
@@ -2351,17 +2386,25 @@ async function scanDayBookRegister({ image_base64, image_url } = {}) {
     if (!match) throw new Error('Valid JPEG, PNG, ya WebP image upload karein');
     mimeType = match[1].toLowerCase();
     base64Body = match[2];
-    photoUrl = saveBase64Photo(image_base64, 'ai_daybook');
+    photoUrl = await savePhotoSmart(image_base64, 'ai_daybook');
   } else if (image_url && typeof image_url === 'string') {
-    const safeName = path.basename(String(image_url).trim());
-    const fullPath = path.join(DB_DIR, 'uploads', 'wholesale', safeName);
-    if (!safeName || !fs.existsSync(fullPath)) {
-      throw new Error('Selected register photo disk par nahi mili');
+    const driveFileId = driveSvc.extractDriveFileId(image_url);
+    if (driveFileId) {
+      const fetched = await driveSvc.downloadDriveFileBuffer(driveFileId);
+      mimeType = fetched.mimeType || 'image/jpeg';
+      base64Body = fetched.buffer.toString('base64');
+      photoUrl = String(image_url).trim();
+    } else {
+      const safeName = path.basename(String(image_url).trim());
+      const fullPath = path.join(DB_DIR, 'uploads', 'wholesale', safeName);
+      if (!safeName || !fs.existsSync(fullPath)) {
+        throw new Error('Selected register photo disk par nahi mili');
+      }
+      const ext = path.extname(safeName).toLowerCase();
+      mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      base64Body = fs.readFileSync(fullPath).toString('base64');
+      photoUrl = `/uploads/wholesale/${safeName}`;
     }
-    const ext = path.extname(safeName).toLowerCase();
-    mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-    base64Body = fs.readFileSync(fullPath).toString('base64');
-    photoUrl = `/uploads/wholesale/${safeName}`;
   } else {
     throw new Error('Day Book register image upload ya select karein');
   }
@@ -2490,6 +2533,7 @@ module.exports = {
   todayPkt,
   todayWeekdayPkt,
   saveBase64Photo,
+  savePhotoSmart,
   listParties,
   createParty,
   updateParty,

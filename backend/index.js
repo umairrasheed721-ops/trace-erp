@@ -74,12 +74,18 @@ const JWT_SECRET = process.env.JWT_SECRET;
 app.use((req, res, next) => {
   // Public paths
   if (req.path.startsWith('/api/auth/callback')) return next();
+  if (req.path === '/api/wholesale/drive/oauth-callback') return next();
   if (req.path === '/api/auth/login') return next();
   if (req.path.startsWith('/api/webhooks/')) return next();
   if (req.path.startsWith('/api/public/')) return next();
 
+  // Signed Drive photo proxy (verified inside wholesale route via HMAC sig OR JWT token)
+  if (req.path.startsWith('/api/wholesale/drive-photo/') && req.query.sig) {
+    return next();
+  }
+
   // Media Proxy Route handles token from query parameter or authorization header
-  if (req.path.startsWith('/api/media/')) {
+  if (req.path.startsWith('/api/media/') || req.path.startsWith('/api/wholesale/drive-photo/')) {
     const token = req.query.token || (req.headers.authorization ? (req.headers.authorization.startsWith('Bearer ') ? req.headers.authorization.split(' ')[1] : req.headers.authorization) : '');
     if (!token) return res.status(401).json({ error: 'Authentication token required' });
     try {
