@@ -47,6 +47,15 @@ export default function WholesaleManager() {
   const [aiSettings, setAiSettings] = useState(null)
   const [lightbox, setLightbox] = useState(null) // { url, title }
 
+  useEffect(() => {
+    if (!lightbox) return undefined
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setLightbox(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [lightbox])
+
   const refreshAll = useCallback(async () => {
     if (!token) return
     setLoading(true)
@@ -551,14 +560,19 @@ export default function WholesaleManager() {
           onClick={() => setLightbox(null)}
           style={{
             position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.88)',
-            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20
+            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20, cursor: 'zoom-out'
           }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', maxWidth: 960, marginBottom: 10, color: '#fff' }}
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', maxWidth: 960, marginBottom: 10, color: '#fff', gap: 10 }}
           >
-            <span style={{ fontWeight: 700 }}>{lightbox.title || 'Attached Photo'}</span>
+            <div>
+              <span style={{ fontWeight: 700 }}>{lightbox.title || 'Attached Photo'}</span>
+              <span style={{ marginLeft: 10, fontSize: '0.74rem', opacity: 0.7 }}>
+                (Image par click karein ya Esc dabayein — fauran band ho jayega)
+              </span>
+            </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <a
                 href={lightbox.url}
@@ -572,10 +586,10 @@ export default function WholesaleManager() {
             </div>
           </div>
           <img
-            onClick={(e) => e.stopPropagation()}
             src={lightbox.url}
             alt={lightbox.title || 'Attachment'}
-            style={{ maxWidth: '94vw', maxHeight: '82vh', objectFit: 'contain', borderRadius: 10, border: '1px solid rgba(255,255,255,0.2)' }}
+            title="Click to close"
+            style={{ maxWidth: '94vw', maxHeight: '82vh', objectFit: 'contain', borderRadius: 10, border: '1px solid rgba(255,255,255,0.2)', cursor: 'zoom-out' }}
           />
         </div>
       )}

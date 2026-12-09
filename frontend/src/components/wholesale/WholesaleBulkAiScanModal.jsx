@@ -849,6 +849,31 @@ export default function WholesaleBulkAiScanModal({
     if (onSavedAny) onSavedAny()
   }
 
+  const renderQuickViewBtn = (r, label = 'View') => (
+    <button
+      type="button"
+      onClick={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`)}
+      title="Parchi image preview open karein (click ya Esc se fauran band)"
+      style={{
+        marginTop: 3,
+        padding: '1px 6px',
+        fontSize: '0.64rem',
+        fontWeight: 700,
+        borderRadius: 4,
+        border: '1px solid rgba(99,102,241,0.35)',
+        background: 'rgba(99,102,241,0.1)',
+        color: '#6366f1',
+        cursor: 'pointer',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 3,
+        lineHeight: 1.35
+      }}
+    >
+      👁️ {label}
+    </button>
+  )
+
   const counts = useMemo(() => {
     let scanning = 0
     let ready = 0
@@ -993,7 +1018,7 @@ export default function WholesaleBulkAiScanModal({
                       </td>
 
                       {/* Bill # */}
-                      <td style={{ padding: '8px 10px' }}>
+                      <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
                         <input
                           className="form-input"
                           style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }}
@@ -1002,15 +1027,18 @@ export default function WholesaleBulkAiScanModal({
                           onChange={(e) => updateRow(r.uid, { bill_number: e.target.value })}
                           placeholder="#"
                         />
-                        {r.detected_date && r.detected_date !== r.bill_date && (
-                          <div style={{ fontSize: '0.65rem', color: '#f59e0b', marginTop: 2 }}>
-                            Parchi: {fmtDate(r.detected_date)}
-                          </div>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {renderQuickViewBtn(r, 'View')}
+                          {r.detected_date && r.detected_date !== r.bill_date && (
+                            <span style={{ fontSize: '0.65rem', color: '#f59e0b', marginTop: 3 }}>
+                              Parchi: {fmtDate(r.detected_date)}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Terms */}
-                      <td style={{ padding: '8px 10px' }}>
+                      <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
                         <select
                           className="form-select"
                           style={{ padding: '5px 6px', fontSize: '0.78rem' }}
@@ -1021,10 +1049,11 @@ export default function WholesaleBulkAiScanModal({
                           <option value="cash">💵 Cash</option>
                           <option value="credit">📒 Credit</option>
                         </select>
+                        <div>{renderQuickViewBtn(r, 'View')}</div>
                       </td>
 
                       {/* Party */}
-                      <td style={{ padding: '8px 10px' }}>
+                      <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
                         <select
                           className="form-select"
                           style={{ padding: '5px 7px', fontSize: '0.78rem' }}
@@ -1053,15 +1082,18 @@ export default function WholesaleBulkAiScanModal({
                             </option>
                           ))}
                         </select>
-                        {r.party_name_raw && (
-                          <div style={{ fontSize: '0.68rem', color: r.party_id ? 'var(--green)' : '#f59e0b', marginTop: 2 }}>
-                            Read: "{r.party_name_raw}" {!r.party_id && r.payment_terms === 'credit' ? '⚠️ Select party' : ''}
-                          </div>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                          {renderQuickViewBtn(r, 'Party View')}
+                          {r.party_name_raw && (
+                            <span style={{ fontSize: '0.68rem', color: r.party_id ? 'var(--green)' : '#f59e0b' }}>
+                              Read: "{r.party_name_raw}" {!r.party_id && r.payment_terms === 'credit' ? '⚠️ Select party' : ''}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Amount */}
-                      <td style={{ padding: '8px 10px' }}>
+                      <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
                         <input
                           type="number"
                           min="1"
@@ -1072,50 +1104,54 @@ export default function WholesaleBulkAiScanModal({
                           disabled={isBusy || isSaved}
                           onChange={(e) => updateRow(r.uid, { total_amount: e.target.value })}
                         />
+                        <div style={{ textAlign: 'right' }}>{renderQuickViewBtn(r, 'View')}</div>
                       </td>
 
                       {/* Math Check */}
-                      <td style={{ padding: '8px 10px', fontSize: '0.74rem' }}>
+                      <td style={{ padding: '8px 10px', fontSize: '0.74rem', verticalAlign: 'top' }}>
                         {r.status === 'queued' && <span style={{ color: 'var(--text-muted)' }}>⏳ Queue mein hai...</span>}
                         {r.status === 'scanning' && <span style={{ color: '#818cf8', fontWeight: 700 }}>🤖 AI parh raha hai...</span>}
                         {r.status === 'error' && <span style={{ color: 'var(--red)', fontWeight: 700 }}>❌ {r.error}</span>}
                         {(r.status === 'ready' || r.status === 'saving' || r.status === 'saved') && (
                           <div>
-                            <button
-                              type="button"
-                              onClick={() => setBreakdownData({
-                                row_uid: r.uid,
-                                bill_number: r.bill_number,
-                                bill_date: r.bill_date,
-                                detected_date: r.detected_date,
-                                payment_terms: r.payment_terms,
-                                party_id: r.party_id,
-                                party_name_raw: r.party_name_raw,
-                                phone: r.phone || '',
-                                notes: r.notes,
-                                party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
-                                photo_url: r.photo_url,
-                                previewUrl: r.previewUrl,
-                                math_check: r.math_check
-                              })}
-                              title="Click kar ke Bill #, Date, Party, Cash/Credit aur Qty/Price review & edit karein"
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                padding: '3px 8px',
-                                borderRadius: 6,
-                                border: `1px solid ${r.math_ok ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)'}`,
-                                fontWeight: 800,
-                                fontSize: '0.69rem',
-                                cursor: 'pointer',
-                                background: r.math_ok ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)',
-                                color: r.math_ok ? 'var(--green)' : 'var(--red)'
-                              }}
-                            >
-                              <span>{r.math_ok ? '✅ MATH OK' : '🔴 MATH MISMATCH'}</span>
-                              <span style={{ opacity: 0.78, fontWeight: 600 }}>🔍 Breakdown</span>
-                            </button>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => setBreakdownData({
+                                  row_uid: r.uid,
+                                  bill_number: r.bill_number,
+                                  bill_date: r.bill_date,
+                                  detected_date: r.detected_date,
+                                  payment_terms: r.payment_terms,
+                                  party_id: r.party_id,
+                                  party_name_raw: r.party_name_raw,
+                                  phone: r.phone || '',
+                                  notes: r.notes,
+                                  party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
+                                  photo_url: r.photo_url,
+                                  previewUrl: r.previewUrl,
+                                  math_check: r.math_check
+                                })}
+                                title="Click kar ke Bill #, Date, Party, Cash/Credit aur Qty/Price review & edit karein"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '3px 8px',
+                                  borderRadius: 6,
+                                  border: `1px solid ${r.math_ok ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)'}`,
+                                  fontWeight: 800,
+                                  fontSize: '0.69rem',
+                                  cursor: 'pointer',
+                                  background: r.math_ok ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)',
+                                  color: r.math_ok ? 'var(--green)' : 'var(--red)'
+                                }}
+                              >
+                                <span>{r.math_ok ? '✅ MATH OK' : '🔴 MATH MISMATCH'}</span>
+                                <span style={{ opacity: 0.78, fontWeight: 600 }}>🔍 Breakdown</span>
+                              </button>
+                              {renderQuickViewBtn(r, 'View')}
+                            </div>
                             <div style={{ marginTop: 3, color: r.math_ok ? 'var(--text-secondary)' : 'var(--red)', lineHeight: 1.35 }}>
                               {r.math_summary}
                             </div>
