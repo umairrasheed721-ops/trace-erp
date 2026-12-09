@@ -30,6 +30,9 @@ export default function WholesaleDayBookAiModal({
   const [entries, setEntries] = useState([])
   const [reviewMode, setReviewMode] = useState('step') // 'step' | 'list'
   const [stepIdx, setStepIdx] = useState(0)
+  const [extraParties, setExtraParties] = useState([])
+  const [quickPartyForm, setQuickPartyForm] = useState(null) // { name, party_type, city, phone, saving }
+  const allParties = useMemo(() => [...parties, ...extraParties], [parties, extraParties])
   const [errorMsg, setErrorMsg] = useState('')
 
   const runScan = async ({ imageBase64 = '', imageUrl = '' }) => {
@@ -421,15 +424,89 @@ export default function WholesaleDayBookAiModal({
                           <input className="form-input" value={row.reference_no || ''} disabled={isSaved} placeholder="e.g. MA, H, MR, Tawakkal" onChange={(e) => updateEntry(row.uid, { reference_no: e.target.value })} />
                         </div>
                         <div style={{ gridColumn: '1 / -1' }}>
-                          <label className="form-label" style={{ fontSize: '0.72rem' }}>
-                            Party / Walk-in {row.party_name_raw && <span style={{ color: row.party_id ? 'var(--green)' : '#f59e0b', marginLeft: 6 }}>Read: "{row.party_name_raw}"</span>}
+                          <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                            <span>
+                              Party / Walk-in {row.party_name_raw && <span style={{ color: row.party_id ? 'var(--green)' : '#f59e0b', marginLeft: 6 }}>Read: "{row.party_name_raw}"</span>}
+                            </span>
+                            {!isSaved && !row.party_id && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ fontSize: '0.68rem', padding: '2px 8px', color: '#818cf8', borderColor: 'rgba(129,140,248,0.4)' }}
+                                onClick={() => setQuickPartyForm({
+                                  name: row.party_name_raw || '',
+                                  party_type: row.direction === 'out' ? 'vendor' : 'customer',
+                                  city: '',
+                                  phone: '',
+                                  saving: false
+                                })}
+                              >
+                                ➕ Register "{row.party_name_raw || 'New Party'}"
+                              </button>
+                            )}
                           </label>
                           <select className="form-select" value={row.party_id || ''} disabled={isSaved} onChange={(e) => updateEntry(row.uid, { party_id: e.target.value ? Number(e.target.value) : null })}>
                             <option value="">— Walk-in / Shop Kharch —</option>
-                            {parties.map((p) => (
+                            {allParties.map((p) => (
                               <option key={p.id} value={p.id}>{p.name}{p.city ? ` (${p.city})` : ''}</option>
                             ))}
                           </select>
+                          {quickPartyForm && !isSaved && (
+                            <div style={{ marginTop: 8, padding: 10, borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid rgba(129,140,248,0.35)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8, alignItems: 'end' }}>
+                              <div>
+                                <label className="form-label" style={{ fontSize: '0.68rem' }}>Party Name *</label>
+                                <input className="form-input" value={quickPartyForm.name} onChange={(e) => setQuickPartyForm({ ...quickPartyForm, name: e.target.value })} />
+                              </div>
+                              <div>
+                                <label className="form-label" style={{ fontSize: '0.68rem' }}>Type</label>
+                                <select className="form-select" value={quickPartyForm.party_type} onChange={(e) => setQuickPartyForm({ ...quickPartyForm, party_type: e.target.value })}>
+                                  <option value="customer">Credit Customer</option>
+                                  <option value="cash_customer">Cash Customer</option>
+                                  <option value="vendor">Vendor / Supplier</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="form-label" style={{ fontSize: '0.68rem' }}>City</label>
+                                <input className="form-input" placeholder="Optional" value={quickPartyForm.city} onChange={(e) => setQuickPartyForm({ ...quickPartyForm, city: e.target.value })} />
+                              </div>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={quickPartyForm.saving || !quickPartyForm.name.trim()}
+                                  onClick={async () => {
+                                    setQuickPartyForm((f) => ({ ...f, saving: true }))
+                                    try {
+                                      const res = await wsFetch('/parties', {
+                                        method: 'POST',
+                                        token,
+                                        body: {
+                                          name: quickPartyForm.name.trim(),
+                                          party_type: quickPartyForm.party_type,
+                                          city: quickPartyForm.city.trim(),
+                                          phone: quickPartyForm.phone.trim(),
+                                          opening_balance: 0
+                                        }
+                                      })
+                                      const created = res.data
+                                      if (created?.id) {
+                                        setExtraParties((prev) => [...prev, created])
+                                        updateEntry(row.uid, { party_id: created.id })
+                                        addToast(`✅ "${created.name}" register ho gayi`, 'success')
+                                      }
+                                      setQuickPartyForm(null)
+                                    } catch (err) {
+                                      addToast(err.message, 'error')
+                                      setQuickPartyForm((f) => ({ ...f, saving: false }))
+                                    }
+                                  }}
+                                >
+                                  {quickPartyForm.saving ? '...' : '✅ Save'}
+                                </button>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setQuickPartyForm(null)}>✕</button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                         <div style={{ gridColumn: '1 / -1' }}>
                           <label className="form-label" style={{ fontSize: '0.72rem' }}>Description / Ref</label>
