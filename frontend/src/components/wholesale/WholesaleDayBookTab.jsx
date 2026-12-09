@@ -446,8 +446,8 @@ export default function WholesaleDayBookTab({
                 </button>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 10, alignItems: 'end' }}>
-                <div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+                <div style={{ flex: '0 0 140px' }}>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>In / Out *</label>
                   <div style={{ display: 'flex', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', padding: 3, border: '1px solid var(--border)' }}>
                     <button
@@ -477,7 +477,7 @@ export default function WholesaleDayBookTab({
                   </div>
                 </div>
 
-                <div>
+                <div style={{ flex: '0 0 225px' }}>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Mode *</label>
                   <div style={{ display: 'flex', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', padding: 3, border: '1px solid var(--border)', gap: 2 }}>
                     {[
