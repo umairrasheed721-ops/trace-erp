@@ -300,5 +300,22 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #13 (wholesale_bill_items) failed:', e.message);
     }
+  },
+
+  // 14. Assigned Manager Name & WhatsApp Phone on wholesale_parties
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_parties)').all();
+      const hasCol = (n) => cols.some((c) => c.name === n);
+      if (!hasCol('assigned_manager_name')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN assigned_manager_name TEXT DEFAULT ''");
+      }
+      if (!hasCol('assigned_manager_phone')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN assigned_manager_phone TEXT DEFAULT ''");
+      }
+      console.log('✅ [Wholesale Migration #14] Verified assigned_manager columns on wholesale_parties.');
+    } catch (e) {
+      console.error('Wholesale Migration #14 (assigned_manager) failed:', e.message);
+    }
   }
 ];

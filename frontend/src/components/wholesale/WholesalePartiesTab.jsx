@@ -24,6 +24,8 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
     confirm_zero_balance: (isEdit && Number(initialParty?.opening_balance) === 0) || defaultType === 'cash_customer',
     vasooli_day: initialParty?.vasooli_day || '',
     credit_limit: initialParty?.credit_limit ?? '',
+    assigned_manager_name: initialParty?.assigned_manager_name || '',
+    assigned_manager_phone: initialParty?.assigned_manager_phone || '',
     notes: initialParty?.notes || ''
   }))
   const [saving, setSaving] = useState(false)
@@ -163,6 +165,27 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
               value={form.credit_limit}
               onChange={(e) => setForm({ ...form, credit_limit: e.target.value })}
             />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <label className="form-label">Assigned Manager (Optional)</label>
+              <input
+                className="form-input"
+                placeholder="e.g. Bilal / Usman"
+                value={form.assigned_manager_name}
+                onChange={(e) => setForm({ ...form, assigned_manager_name: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label">Manager WhatsApp #</label>
+              <input
+                className="form-input"
+                placeholder="e.g. 03001234567"
+                value={form.assigned_manager_phone}
+                onChange={(e) => setForm({ ...form, assigned_manager_phone: e.target.value })}
+              />
+            </div>
           </div>
 
           {/* Mandatory Initial Balance Box (Skipped for Cash Customer) */}
@@ -535,6 +558,9 @@ export default function WholesalePartiesTab({
   const [showTallyModal, setShowTallyModal] = useState(false)
   const [tplDraft, setTplDraft] = useState('')
   const [savingTpl, setSavingTpl] = useState(false)
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [showBulkWaModal, setShowBulkWaModal] = useState(false)
+  const [bulkSentIds, setBulkSentIds] = useState(() => new Set())
 
   const summary = useMemo(() => {
     let totalLene = 0
@@ -636,6 +662,19 @@ export default function WholesalePartiesTab({
           <button type="button" className="btn btn-primary" onClick={() => onOpenNewParty('customer')}>
             ➕ Add Party
           </button>
+          {selectedIds.size > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+              onClick={() => {
+                setBulkSentIds(new Set())
+                setShowBulkWaModal(true)
+              }}
+            >
+              📲 Bulk WA Tally ({selectedIds.size})
+            </button>
+          )}
           {isSuperAdmin && (
             <button
               type="button"
@@ -658,6 +697,17 @@ export default function WholesalePartiesTab({
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.7rem', color: 'var(--text-muted)', textAlign: 'left', whiteSpace: 'nowrap' }}>
+                <th style={{ padding: '10px 8px', width: 30, textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={filtered.length > 0 && filtered.every((p) => selectedIds.has(p.id))}
+                    onChange={(e) => {
+                      if (e.target.checked) setSelectedIds(new Set(filtered.map((p) => p.id)))
+                      else setSelectedIds(new Set())
+                    }}
+                    title="Select all visible parties for Bulk WhatsApp"
+                  />
+                </th>
                 <th style={{ padding: '10px 10px' }}>Party / Shop</th>
                 <th style={{ padding: '10px 8px' }}>Type</th>
                 <th style={{ padding: '10px 8px' }}>City / Phone</th>
@@ -685,6 +735,20 @@ export default function WholesalePartiesTab({
                   const totalPaid = Number(p.total_paid) || 0
                   return (
                     <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.84rem' }}>
+                      <td style={{ padding: '10px 8px', textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(p.id)}
+                          onChange={(e) => {
+                            setSelectedIds((prev) => {
+                              const next = new Set(prev)
+                              if (e.target.checked) next.add(p.id)
+                              else next.delete(p.id)
+                              return next
+                            })
+                          }}
+                        />
+                      </td>
                       <td style={{ padding: '10px 10px', fontWeight: 700, maxWidth: 210 }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <span
@@ -707,6 +771,11 @@ export default function WholesalePartiesTab({
                             {p.last_activity_date && (
                               <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 400 }}>
                                 Last: {fmtDate(p.last_activity_date)}
+                              </span>
+                            )}
+                            {p.assigned_manager_name && (
+                              <span style={{ fontSize: '0.65rem', background: 'rgba(168,85,247,0.12)', color: '#a855f7', padding: '1px 6px', borderRadius: 6, fontWeight: 700 }}>
+                                👤 {p.assigned_manager_name}
                               </span>
                             )}
                             {p.vasooli_day && (
@@ -913,6 +982,83 @@ export default function WholesalePartiesTab({
               >
                 {savingTpl ? 'Saving...' : '💾 Save'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBulkWaModal && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: 680, maxHeight: '88vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <div style={{ padding: '14px 18px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem' }}>📲 Bulk WhatsApp Balance Tally ({bulkSentIds.size} / {selectedIds.size} Sent)</h3>
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                  Har click par active WA Web / WA App mode se message open hoga aur row ✅ mark hoti jayegi.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {(() => {
+                  const nextParty = parties.find((p) => selectedIds.has(p.id) && !bulkSentIds.has(p.id) && String(p.phone || '').trim())
+                  return nextParty ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                      onClick={async () => {
+                        await openWhatsAppDirect(nextParty.phone, buildBalanceTallyText(nextParty, tallyTemplate), addToast)
+                        setBulkSentIds((prev) => new Set(prev).add(nextParty.id))
+                      }}
+                    >
+                      ▶ Send Next ({nextParty.name.slice(0, 18)})
+                    </button>
+                  ) : null
+                })()}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowBulkWaModal(false)}>✕ Close</button>
+              </div>
+            </div>
+            <div style={{ overflowY: 'auto', padding: 14 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                <thead>
+                  <tr style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'left' }}>
+                    <th style={{ padding: '8px 10px' }}>Party</th>
+                    <th style={{ padding: '8px 10px' }}>Phone</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Balance</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {parties.filter((p) => selectedIds.has(p.id)).map((p) => {
+                    const isSent = bulkSentIds.has(p.id)
+                    const hasPhone = Boolean(String(p.phone || '').trim())
+                    return (
+                      <tr key={p.id} style={{ borderTop: '1px solid var(--border)', opacity: isSent ? 0.6 : 1 }}>
+                        <td style={{ padding: '8px 10px', fontWeight: 700 }}>{p.name}</td>
+                        <td style={{ padding: '8px 10px', color: hasPhone ? 'var(--text-secondary)' : 'var(--red)' }}>
+                          {hasPhone ? p.phone : '⚠️ No Phone'}
+                        </td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>
+                          {formatBalanceBadge(p.net_balance).text}
+                        </td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${isSent ? 'btn-secondary' : 'btn-primary'}`}
+                            disabled={!hasPhone}
+                            style={!isSent && hasPhone ? { background: '#16a34a', borderColor: '#16a34a' } : undefined}
+                            onClick={async () => {
+                              await openWhatsAppDirect(p.phone, buildBalanceTallyText(p, tallyTemplate), addToast)
+                              setBulkSentIds((prev) => new Set(prev).add(p.id))
+                            }}
+                          >
+                            {isSent ? '✅ Sent (Resend)' : '📲 Send'}
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

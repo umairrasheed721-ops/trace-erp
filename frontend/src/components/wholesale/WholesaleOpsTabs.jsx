@@ -17,6 +17,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
+  const [managerFilter, setManagerFilter] = useState('all')
   const [search, setSearch] = useState('')
 
   const loadVasooli = async () => {
@@ -36,21 +37,60 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   }, [])
 
   const parties = data?.parties || []
+
+  const managerGroups = useMemo(() => {
+    const map = new Map()
+    for (const p of parties) {
+      const mName = String(p.assigned_manager_name || '').trim()
+      if (!mName) continue
+      if (!map.has(mName)) {
+        map.set(mName, { name: mName, phone: p.assigned_manager_phone || '', list: [] })
+      }
+      const g = map.get(mName)
+      if (!g.phone && p.assigned_manager_phone) g.phone = p.assigned_manager_phone
+      g.list.push(p)
+    }
+    return Array.from(map.values())
+  }, [parties])
+
   const filtered = useMemo(() => {
     return parties.filter((p) => {
       if (filter === 'due_today' && !p.is_due_today) return false
       if (filter === 'stuck_15' && (Number(p.days_since_payment) || 0) < 15) return false
+      if (managerFilter === '__unassigned' && String(p.assigned_manager_name || '').trim()) return false
+      if (managerFilter !== 'all' && managerFilter !== '__unassigned' && String(p.assigned_manager_name || '').trim() !== managerFilter) return false
       if (search.trim()) {
         const q = search.trim().toLowerCase()
         return (
           (p.name || '').toLowerCase().includes(q) ||
           (p.city || '').toLowerCase().includes(q) ||
-          (p.phone || '').toLowerCase().includes(q)
+          (p.phone || '').toLowerCase().includes(q) ||
+          (p.assigned_manager_name || '').toLowerCase().includes(q)
         )
       }
       return true
     })
-  }, [parties, filter, search])
+  }, [parties, filter, managerFilter, search])
+
+  const handleShareListToManager = async (mgr) => {
+    const target = mgr.list
+    if (!target || target.length === 0) return
+    const lines = [
+      `Assalam-o-Alaikum *${mgr.name}*,`,
+      ``,
+      `⚠️ *TRACE WHOLESALE — Unpaid / Vasooli Follow-up List*`,
+      `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())}) • *${target.length} Parties*`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      ...target.map((p, i) => {
+        const city = p.city ? ` (${p.city})` : ''
+        const phone = p.phone ? ` | 📞 ${p.phone}` : ''
+        return `${i + 1}. *${p.name}*${city} — *${fmtRs(p.net_balance)}* [${p.days_since_payment}d]${phone}`
+      }),
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `Baraye meharbani in parties se payment follow-up kar ke update dein. Shukriya!`
+    ]
+    await openWhatsAppDirect(mgr.phone, lines.join('\n'), addToast)
+  }
 
   const handleSendCustomerReminder = async (party) => {
     const msg = buildPartyReminderText(party)
@@ -121,7 +161,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
 
       {/* Filter & Search */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {[
             { id: 'due_today', label: `🔔 Due Today / Weekly (${parties.filter((p) => p.is_due_today).length})` },
             { id: 'stuck_15', label: `🚨 Stuck 15+ Days (${data?.stuck_15d_count || 0})` },
@@ -136,16 +176,44 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
               {f.label}
             </button>
           ))}
+          {managerGroups.length > 0 && (
+            <select
+              className="form-select"
+              style={{ padding: '4px 8px', fontSize: '0.75rem', width: 175 }}
+              value={managerFilter}
+              onChange={(e) => setManagerFilter(e.target.value)}
+            >
+              <option value="all">👤 All Managers</option>
+              {managerGroups.map((m) => (
+                <option key={m.name} value={m.name}>👤 {m.name} ({m.list.length})</option>
+              ))}
+              <option value="__unassigned">— Unassigned —</option>
+            </select>
+          )}
         </div>
-
-        <input
-          className="form-input"
-          placeholder="🔍 Search Party, City, Phone..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ maxWidth: 260 }}
-        />
+        <input className="form-input" placeholder="🔍 Search customer or manager..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ minWidth: 220 }} />
       </div>
+
+      {/* Manager-Wise Unpaid List Share Strip */}
+      {managerGroups.length > 0 && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, padding: '10px 12px', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', alignSelf: 'center' }}>
+            📲 Share Unpaid List to Manager:
+          </span>
+          {managerGroups.map((mgr) => (
+            <button
+              key={mgr.name}
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => handleShareListToManager(mgr)}
+              style={{ borderColor: 'rgba(168,85,247,0.4)', color: '#a855f7', fontWeight: 700 }}
+              title={mgr.phone ? `Send ${mgr.list.length} unpaid parties list to ${mgr.name} (${mgr.phone})` : 'Manager phone set nahi — WhatsApp list copy/open hogi'}
+            >
+              👤 {mgr.name} ({mgr.list.length}) 📲
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Parties List */}
       <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>

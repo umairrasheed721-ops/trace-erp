@@ -302,13 +302,15 @@ function createParty(payload, actor = '') {
   const { openingBalance, openingType } = validatePartyInitialBalance({ ...payload, party_type: partyType });
   const vasooliDay = String(payload.vasooli_day || '').trim();
   const creditLimit = Math.max(0, Number(payload.credit_limit) || 0);
+  const managerName = String(payload.assigned_manager_name || '').trim();
+  const managerPhone = String(payload.assigned_manager_phone || '').trim();
 
   const res = db.prepare(`
     INSERT INTO wholesale_parties (
       name, phone, city, party_type, opening_balance, opening_balance_type,
-      initial_balance_confirmed, vasooli_day, credit_limit, notes, created_by
+      initial_balance_confirmed, vasooli_day, credit_limit, assigned_manager_name, assigned_manager_phone, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
   `).run(
     name,
     String(payload.phone || '').trim(),
@@ -318,6 +320,8 @@ function createParty(payload, actor = '') {
     openingType,
     vasooliDay,
     creditLimit,
+    managerName,
+    managerPhone,
     String(payload.notes || '').trim(),
     actor
   );
@@ -353,12 +357,14 @@ function updateParty(id, payload, actor = '') {
 
   const vasooliDay = payload.vasooli_day !== undefined ? String(payload.vasooli_day || '').trim() : (existing.vasooli_day || '');
   const creditLimit = payload.credit_limit !== undefined ? Math.max(0, Number(payload.credit_limit) || 0) : (existing.credit_limit || 0);
+  const managerName = payload.assigned_manager_name !== undefined ? String(payload.assigned_manager_name || '').trim() : (existing.assigned_manager_name || '');
+  const managerPhone = payload.assigned_manager_phone !== undefined ? String(payload.assigned_manager_phone || '').trim() : (existing.assigned_manager_phone || '');
   const isActive = payload.is_active !== undefined ? (payload.is_active ? 1 : 0) : existing.is_active;
 
   db.prepare(`
     UPDATE wholesale_parties
     SET name = ?, phone = ?, city = ?, party_type = ?, opening_balance = ?, opening_balance_type = ?,
-        initial_balance_confirmed = 1, vasooli_day = ?, credit_limit = ?, notes = ?, is_active = ?,
+        initial_balance_confirmed = 1, vasooli_day = ?, credit_limit = ?, assigned_manager_name = ?, assigned_manager_phone = ?, notes = ?, is_active = ?,
         updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -370,6 +376,8 @@ function updateParty(id, payload, actor = '') {
     openingType,
     vasooliDay,
     creditLimit,
+    managerName,
+    managerPhone,
     String(payload.notes ?? existing.notes).trim(),
     isActive,
     partyId
