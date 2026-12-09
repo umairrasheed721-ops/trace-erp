@@ -6,41 +6,176 @@ import {
   compressImageToBase64
 } from './wholesaleHelpers'
 
-export function WholesaleMathBreakdownModal({ data, onClose }) {
+export function WholesaleMathBreakdownModal({ data, onClose, onApplyCorrection }) {
+  const mc = data?.math_check || {}
+  const photo = data?.photo_url || data?.previewUrl || ''
+
+  const [lines, setLines] = useState(() => {
+    const raw = Array.isArray(mc.line_checks) ? mc.line_checks : []
+    return raw.map((l, idx) => ({
+      id: `ln_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      label: l.label || `Line ${idx + 1}`,
+      qty: l.qty ?? '',
+      rate: l.rate ?? '',
+      written_amount: l.written_amount ?? l.expected_amount ?? 0
+    }))
+  })
+  const [extraCharges, setExtraCharges] = useState(() => Number(mc.extra_charges_detected) || 0)
+  const [prevBalance, setPrevBalance] = useState(() => Number(mc.previous_balance_detected) || 0)
+
+  const computed = useMemo(() => {
+    const mismatches = []
+    let sumCalculated = 0
+    let sumWritten = 0
+
+    const evaluatedLines = lines.map((l, idx) => {
+      const q = Number(l.qty)
+      const r = Number(l.rate)
+      const w = Number(l.written_amount) || 0
+      const hasQtyRate = Number.isFinite(q) && Number.isFinite(r) && q > 0 && r > 0
+      const expected = hasQtyRate ? Math.round(q * r * 100) / 100 : w
+      const lineOk = !hasQtyRate || Math.abs(expected - w) <= 1
+      if (!lineOk) {
+        mismatches.push(`${l.label || `Line ${idx + 1}`}: ${q} × ${fmtNumLocal(r)} = ${fmtNumLocal(expected)} (likha ${fmtNumLocal(w)})`)
+      }
+      sumCalculated += expected
+      sumWritten += w
+      return {
+        line_no: idx + 1,
+        id: l.id,
+        label: l.label,
+        qty: hasQtyRate ? q : null,
+        rate: hasQtyRate ? r : null,
+        expected_amount: expected,
+        written_amount: w,
+        line_ok: lineOk
+      }
+    })
+
+    const extra = Math.max(0, Number(extraCharges) || 0)
+    const prev = Math.max(0, Number(prevBalance) || 0)
+    const baseSum = evaluatedLines.length > 0 ? sumCalculated : (Number(mc.written_new_bill_total || mc.calculated_new_bill_total) || 0)
+    const newBillTotal = Math.round((baseSum + extra) * 100) / 100
+    const grandTotal = Math.round((newBillTotal + prev) * 100) / 100
+    const mathOk = mismatches.length === 0 && newBillTotal > 0
+
+    let mathSummary = ''
+    if (mismatches.length > 0) {
+      mathSummary = mismatches.join(' | ')
+    } else if (newBillTotal > 0) {
+      const parts = []
+      if (evaluatedLines.length > 0) parts.push(`${evaluatedLines.length} lines = Rs. ${fmtNumLocal(baseSum)}`)
+      if (extra > 0) parts.push(`+ Add Rs. ${fmtNumLocal(extra)}`)
+      if (prev > 0) parts.push(`(P-B Rs. ${fmtNumLocal(prev)} alag)`)
+      mathSummary = `✅ Calculation 100% Verified${parts.length ? `: ${parts.join(' ')}` : ''}`
+    } else {
+      mathSummary = '⚠️ Total amount 0 se bari honi chahiye'
+    }
+
+    return {
+      evaluatedLines,
+      mismatches,
+      sumCalculated: Math.round(sumCalculated * 100) / 100,
+      sumWritten: Math.round(sumWritten * 100) / 100,
+      extra,
+      prev,
+      newBillTotal,
+      grandTotal,
+      mathOk,
+      mathSummary
+    }
+  }, [lines, extraCharges, prevBalance, mc.written_new_bill_total, mc.calculated_new_bill_total])
+
   if (!data) return null
-  const mc = data.math_check || {}
-  const lines = Array.isArray(mc.line_checks) ? mc.line_checks : []
-  const photo = data.photo_url || data.previewUrl || ''
+
+  function fmtNumLocal(n) {
+    return Math.round(Number(n) || 0).toLocaleString('en-US')
+  }
+
+  const updateLine = (id, field, val) => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== id) return l
+        const next = { ...l, [field]: val }
+        if (field === 'qty' || field === 'rate') {
+          const q = Number(next.qty)
+          const r = Number(next.rate)
+          if (Number.isFinite(q) && Number.isFinite(r) && q > 0 && r > 0) {
+            next.written_amount = Math.round(q * r * 100) / 100
+          }
+        }
+        return next
+      })
+    )
+  }
+
+  const addLine = () => {
+    setLines((prev) => [
+      ...prev,
+      {
+        id: `ln_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        label: `Line ${prev.length + 1}`,
+        qty: 1,
+        rate: '',
+        written_amount: 0
+      }
+    ])
+  }
+
+  const removeLine = (id) => {
+    setLines((prev) => prev.filter((l) => l.id !== id))
+  }
+
+  const handleApply = () => {
+    const updatedMathCheck = {
+      ...mc,
+      math_ok: computed.mathOk,
+      mismatches: computed.mismatches,
+      line_checks: computed.evaluatedLines.map(({ id, ...rest }) => rest),
+      sum_line_totals: computed.sumCalculated,
+      written_subtotal: computed.sumWritten,
+      calculated_new_bill_total: computed.newBillTotal,
+      written_new_bill_total: computed.newBillTotal,
+      extra_charges_detected: computed.extra,
+      previous_balance_detected: computed.prev,
+      written_grand_total: computed.grandTotal,
+      math_summary: computed.mathSummary
+    }
+    if (onApplyCorrection) {
+      onApplyCorrection(updatedMathCheck, computed.newBillTotal)
+    }
+    onClose()
+  }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: photo ? 940 : 580, maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: photo ? 1040 : 680, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
             <h3 style={{ margin: 0, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-              🧮 AI Calculation Breakdown
+              🧮 Editable AI Calculation Breakdown
               <span
                 style={{
                   fontSize: '0.72rem',
                   padding: '2px 9px',
                   borderRadius: 10,
-                  background: mc.math_ok ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)',
-                  color: mc.math_ok ? 'var(--green)' : 'var(--red)'
+                  background: computed.mathOk ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)',
+                  color: computed.mathOk ? 'var(--green)' : 'var(--red)'
                 }}
               >
-                {mc.math_ok ? '✅ MATH OK' : '🔴 MATH MISMATCH'}
+                {computed.mathOk ? '✅ MATH OK' : '🔴 MATH MISMATCH'}
               </span>
             </h3>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 2 }}>
-              Bill #{data.bill_number || '—'} • Party: {data.party_label || '—'}
+              Bill #{data.bill_number || '—'} • Party: {data.party_label || '—'} — Qty, Price ya Line edit karein, totals khud update honge.
             </div>
           </div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
         </div>
 
-        <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(240px, 42%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
+        <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(240px, 38%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
           {photo && (
-            <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: '65vh' }}>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: '65vh', position: 'sticky', top: 0 }}>
               <img src={photo} alt="Bill Parchi" style={{ width: '100%', display: 'block', objectFit: 'contain' }} />
             </div>
           )}
@@ -52,85 +187,171 @@ export function WholesaleMathBreakdownModal({ data, onClose }) {
                 borderRadius: 8,
                 fontSize: '0.8rem',
                 fontWeight: 700,
-                background: mc.math_ok ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)',
-                color: mc.math_ok ? 'var(--green)' : 'var(--red)',
-                border: `1px solid ${mc.math_ok ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)'}`
+                background: computed.mathOk ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)',
+                color: computed.mathOk ? 'var(--green)' : 'var(--red)',
+                border: `1px solid ${computed.mathOk ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)'}`
               }}
             >
-              {mc.math_summary || 'No summary'}
+              {computed.mathSummary}
             </div>
 
-            {lines.length > 0 ? (
-              <div style={{ border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+            {/* Editable Lines Table */}
+            <div style={{ border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                   <thead>
-                    <tr style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: '0.71rem', textAlign: 'left' }}>
-                      <th style={{ padding: '8px 10px' }}>Item / Line</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Qty × Rate</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Sahi Total</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Bill Likha</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'center' }}>Check</th>
+                    <tr style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'left' }}>
+                      <th style={{ padding: '8px 8px' }}>Item / Line</th>
+                      <th style={{ padding: '8px 6px', width: 68, textAlign: 'right' }}>Qty</th>
+                      <th style={{ padding: '8px 6px', width: 85, textAlign: 'right' }}>Rate / Price</th>
+                      <th style={{ padding: '8px 8px', textAlign: 'right' }}>Formula Total</th>
+                      <th style={{ padding: '8px 6px', width: 92, textAlign: 'right' }}>Bill Likha</th>
+                      <th style={{ padding: '8px 6px', width: 58, textAlign: 'center' }}>Action</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {lines.map((l) => (
-                      <tr key={l.line_no} style={{ borderTop: '1px solid var(--border)', background: l.line_ok ? 'transparent' : 'rgba(239,68,68,0.06)' }}>
-                        <td style={{ padding: '8px 10px', fontWeight: 600 }}>{l.label || `Line ${l.line_no}`}</td>
-                        <td style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                          {l.qty && l.rate ? `${l.qty} × ${fmtRs(l.rate)}` : '—'}
+                    {computed.evaluatedLines.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>
+                          Koi line item nahi — neeche "➕ Add Line" se enter karein ya Extra Charges edit karein.
                         </td>
-                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>{fmtRs(l.expected_amount)}</td>
-                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 800, color: l.line_ok ? 'var(--text-primary)' : 'var(--red)' }}>
-                          {fmtRs(l.written_amount)}
-                        </td>
-                        <td style={{ padding: '8px 10px', textAlign: 'center' }}>{l.line_ok ? '✅' : '🔴'}</td>
                       </tr>
-                    ))}
+                    ) : (
+                      computed.evaluatedLines.map((ev, idx) => {
+                        const rawLine = lines[idx]
+                        return (
+                          <tr key={ev.id} style={{ borderTop: '1px solid var(--border)', background: ev.line_ok ? 'transparent' : 'rgba(239,68,68,0.06)' }}>
+                            <td style={{ padding: '6px 8px' }}>
+                              <input
+                                className="form-input"
+                                style={{ padding: '4px 6px', fontSize: '0.77rem' }}
+                                value={rawLine.label}
+                                onChange={(e) => updateLine(ev.id, 'label', e.target.value)}
+                              />
+                            </td>
+                            <td style={{ padding: '6px 6px' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                className="form-input"
+                                style={{ padding: '4px 6px', fontSize: '0.77rem', textAlign: 'right' }}
+                                value={rawLine.qty}
+                                onChange={(e) => updateLine(ev.id, 'qty', e.target.value)}
+                                placeholder="Qty"
+                              />
+                            </td>
+                            <td style={{ padding: '6px 6px' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                className="form-input"
+                                style={{ padding: '4px 6px', fontSize: '0.77rem', textAlign: 'right' }}
+                                value={rawLine.rate}
+                                onChange={(e) => updateLine(ev.id, 'rate', e.target.value)}
+                                placeholder="Price"
+                              />
+                            </td>
+                            <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                              {fmtRs(ev.expected_amount)}
+                            </td>
+                            <td style={{ padding: '6px 6px' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                className="form-input"
+                                style={{
+                                  padding: '4px 6px', fontSize: '0.77rem', textAlign: 'right', fontWeight: 700,
+                                  color: ev.line_ok ? 'var(--text-primary)' : 'var(--red)'
+                                }}
+                                value={rawLine.written_amount}
+                                onChange={(e) => updateLine(ev.id, 'written_amount', e.target.value)}
+                              />
+                            </td>
+                            <td style={{ padding: '6px 6px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                              <span style={{ marginRight: 4 }}>{ev.line_ok ? '✅' : '🔴'}</span>
+                              <button
+                                type="button"
+                                onClick={() => removeLine(ev.id)}
+                                title="Remove line"
+                                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--red)', fontSize: '0.82rem' }}
+                              >
+                                🗑️
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
-            ) : (
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', padding: '10px 12px', background: 'var(--bg-elevated)', borderRadius: 8 }}>
-                Is bill par alag line items nahi the — direct total amount check ki gayi.
+              <div style={{ padding: '8px 10px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={addLine}>
+                  ➕ Add Line Item
+                </button>
+                <span style={{ fontSize: '0.76rem', fontWeight: 700 }}>
+                  Lines Formula Sum: <strong style={{ color: 'var(--brand)' }}>{fmtRs(computed.sumCalculated)}</strong>
+                </span>
               </div>
-            )}
+            </div>
 
-            {/* Totals Breakdown Box */}
-            <div style={{ background: 'var(--bg-elevated)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.82rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Lines Jama (Calculated Sum):</span>
-                <strong>{fmtRs(mc.sum_line_totals)}</strong>
+            {/* Editable Totals Breakdown Box */}
+            <div style={{ background: 'var(--bg-elevated)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.82rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Extra Charges / ADD (Rs):</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  className="form-input"
+                  style={{ width: 130, padding: '4px 8px', textAlign: 'right', fontWeight: 700 }}
+                  value={extraCharges}
+                  onChange={(e) => setExtraCharges(e.target.value)}
+                />
               </div>
-              {Number(mc.written_subtotal) > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Bill Written Subtotal:</span>
-                  <strong>{fmtRs(mc.written_subtotal)}</strong>
-                </div>
-              )}
-              {Number(mc.extra_charges_detected) > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Extra Charges (ADD):</span>
-                  <strong style={{ color: '#f59e0b' }}>+{fmtRs(mc.extra_charges_detected)}</strong>
-                </div>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: 6, marginTop: 2, fontSize: '0.9rem' }}>
-                <span style={{ fontWeight: 800 }}>✅ Aaj Ka Naya Bill Total:</span>
-                <strong style={{ color: 'var(--green)' }}>{fmtRs(mc.written_new_bill_total || mc.calculated_new_bill_total)}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Purana Baqaya (P-B — Naye Bill se alag):</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  className="form-input"
+                  style={{ width: 130, padding: '4px 8px', textAlign: 'right' }}
+                  value={prevBalance}
+                  onChange={(e) => setPrevBalance(e.target.value)}
+                />
               </div>
-              {Number(mc.previous_balance_detected) > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: '0.77rem' }}>
-                  <span>Purana Baqaya (P-B — Naye bill se alag rakha gaya):</span>
-                  <span>+{fmtRs(mc.previous_balance_detected)}</span>
-                </div>
-              )}
-              {Number(mc.written_grand_total) > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 2, fontSize: '0.94rem' }}>
+                <span style={{ fontWeight: 800 }}>✅ Aaj Ka Corrected Bill Total:</span>
+                <strong style={{ color: 'var(--green)', fontSize: '1.02rem' }}>{fmtRs(computed.newBillTotal)}</strong>
+              </div>
+              {computed.prev > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
-                  <span>Parchi Grand Total (Naya + P-B):</span>
-                  <span>{fmtRs(mc.written_grand_total)}</span>
+                  <span>Parchi Grand Total (Corrected + P-B):</span>
+                  <span>{fmtRs(computed.grandTotal)}</span>
                 </div>
               )}
             </div>
           </div>
+        </div>
+
+        {/* Footer */}
+        <div style={{ padding: '12px 20px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          {onApplyCorrection && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleApply}
+              disabled={computed.newBillTotal <= 0}
+              style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+            >
+              ✅ Apply Corrected Total ({fmtRs(computed.newBillTotal)})
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -529,13 +750,14 @@ export default function WholesaleBulkAiScanModal({
                             <button
                               type="button"
                               onClick={() => setBreakdownData({
+                                row_uid: r.uid,
                                 bill_number: r.bill_number,
                                 party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
                                 photo_url: r.photo_url,
                                 previewUrl: r.previewUrl,
                                 math_check: r.math_check
                               })}
-                              title="Click kar ke line-by-line calculation breakdown dekhein"
+                              title="Click kar ke Qty/Price edit aur calculation breakdown dekhein"
                               style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
@@ -603,7 +825,21 @@ export default function WholesaleBulkAiScanModal({
       </div>
 
       {breakdownData && (
-        <WholesaleMathBreakdownModal data={breakdownData} onClose={() => setBreakdownData(null)} />
+        <WholesaleMathBreakdownModal
+          data={breakdownData}
+          onClose={() => setBreakdownData(null)}
+          onApplyCorrection={(updatedMc, newTotal) => {
+            if (breakdownData.row_uid) {
+              updateRow(breakdownData.row_uid, {
+                total_amount: String(newTotal),
+                math_ok: updatedMc.math_ok,
+                math_summary: updatedMc.math_summary,
+                math_check: updatedMc
+              })
+              addToast(`✅ Bill #${breakdownData.bill_number} ka total ${fmtRs(newTotal)} par update ho gaya!`, 'success')
+            }
+          }}
+        />
       )}
     </div>
   )

@@ -1149,7 +1149,15 @@ export default function WholesaleBillsSection({
       )}
 
       {singleBreakdown && (
-        <WholesaleMathBreakdownModal data={singleBreakdown} onClose={() => setSingleBreakdown(null)} />
+        <WholesaleMathBreakdownModal
+          data={singleBreakdown}
+          onClose={() => setSingleBreakdown(null)}
+          onApplyCorrection={(updatedMc, newTotal) => {
+            setAmount(String(newTotal))
+            setAiScanResult((prev) => (prev ? { ...prev, math_check: updatedMc } : prev))
+            addToast(`✅ Corrected bill total ${fmtRs(newTotal)} form mein apply ho gaya!`, 'success')
+          }}
+        />
       )}
     </div>
   )
