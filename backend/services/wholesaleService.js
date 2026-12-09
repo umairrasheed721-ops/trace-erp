@@ -2190,19 +2190,23 @@ function saveWholesaleAiSettings({ gemini_api_key, ai_model, ai_enabled }, actor
   return getWholesaleAiSettings(true);
 }
 
-async function callGeminiGenerateContent({ apiKey, model, contents, responseMimeType = 'text/plain', timeoutMs = 20000 }) {
+async function callGeminiGenerateContent({ apiKey, model, contents, responseMimeType = 'text/plain', timeoutMs = 20000, thinkingBudget = 0 }) {
   const fetchFn = typeof globalThis.fetch === 'function' ? globalThis.fetch : require('node-fetch');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const generationConfig = {
+      temperature: 0.1,
+      responseMimeType
+    };
+    if (thinkingBudget > 0 && /gemini-2\.5/i.test(String(model || ''))) {
+      generationConfig.thinkingConfig = { thinkingBudget };
+    }
     const body = {
       contents,
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType
-      }
+      generationConfig
     };
 
     const res = await fetchFn(endpoint, {
@@ -2218,7 +2222,9 @@ async function callGeminiGenerateContent({ apiKey, model, contents, responseMime
       throw new Error(msg);
     }
 
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const nonThoughtText = parts.filter((p) => !p?.thought && typeof p?.text === 'string').map((p) => p.text).join('');
+    const text = nonThoughtText || parts[0]?.text || '';
     if (!text) throw new Error('Gemini API ne khali response diya');
     return text;
   } finally {
@@ -2521,30 +2527,37 @@ Extract EVERY financial IN (Vasooli/Jama) and OUT (Paid/Banam/Expense/Kharch) li
 Existing Parties in Database (match if handwritten name clearly matches a customer/vendor):
 ${JSON.stringify(activeParties.slice(0, 500))}
 ${learnedPromptBlock}
-Conventions:
-- URDU HANDWRITING MATCHING: Names in "تفصیل آمدن" and "تفصیل خرچ" are mostly handwritten in Urdu Nastaliq/Shikasta while database names are in Roman Urdu / English (e.g. "الجنت ٹریڈ سینٹر" = "Al-Jannat Trade Centre", "اربن سٹون" = "Urban Stone", "سٹار کلب" = "Star Club Panorama", "توکل" = "Tawakal Trader", "نعمان" = "Numan Malik", "سہارا" = "Sahara Tex"). Phonetically transliterate Urdu script AND check the Learned Dictionary above so matched_party_id is detected on the first go! Also keep the exact Urdu/English text read in "party_name_raw".
-- "direction": "in" for money received (Jama, Vasooli, Wasooli, Cash IN, Online Received, Party Payment IN) OR "out" for money paid/spent (Banam, Paid, Diya, Vendor Payment, Shop Kharch, Tea, Mazdoori, Kiraya, Petrol, Freight).
-- "payment_mode": STRICT RULE — Look at the middle "صفحہ" (Page/Ref) column:
-  * If "صفحہ" column is EMPTY/blank (no account/vendor code written), set "payment_mode": "cash".
-  * If "صفحہ" column has ANY account/bank/vendor reference code (e.g. "MA", "H", "MR", "MH", "JH", "Mi", "RDF", "Tawakkal", "Noman", "Sahara", "K-Tex", "SW", "SWM", "AR", "CYAN", "TSH"), set "payment_mode": "online" and put that exact code in "reference_no".
-  * Only use "discount" if Kassar/Rebate/Chhoot/Discount is explicitly written.
-- "صفحہ" (Page/Ref) column: Extract the exact code into "reference_no" (and if it's a Cash Bill # like "4682", "4702", put "Bill #4702" in "description").
-- For Shop Expenses (Chai, Mazdoori, Bilty, Kiraya, Utility, General Cash), set matched_party_id: null and put clear label in "description".
-- Convert visible date like "09-12-26" or "09/12/2026" to "YYYY-MM-DD", or "" if unreadable.
-- Extract any bottom page totals written on register into written_total_in and written_total_out (0 if not written).
+PHYSICAL REGISTER LAYOUT & STRICT HORIZONTAL ROW-ALIGNMENT RULES (CRITICAL — ZERO LINE SHIFTING):
+1. PAGE GEOMETRY:
+   - RIGHT PAGE ("تفصیل آمدن" = IN / Income): Columns from right-to-left are: تاریخ (Date) | تفصیل آمدن (Party/Detail) | صفحہ (Account/Ref code) | رقم (Amount in Rs).
+   - LEFT PAGE ("تفصیل خرچ" = OUT / Expense): Columns from right-to-left are: تاریخ (Date) | تفصیل خرچ (Vendor/Expense Detail) | صفحہ (Account/Ref code) | رقم (Amount in Rs).
+2. ANCHOR EVERY ENTRY BY ITS "رقم" (AMOUNT) RULED LINE FIRST:
+   - Scan down the "رقم" (Amount) column one horizontal blue ruled line at a time (row_no: 1, 2, 3...).
+   - For EACH amount, trace STRICTLY horizontally along THAT EXACT SAME single blue ruled line to read its middle "صفحہ" cell and its right-hand "تفصیل" cell.
+   - NEVER MERGE TWO ADJACENT LINES' URDU NAMES into one entry (never output "Name1 — Name2")! If Line 1 has amount 200000 + ref MA + Urdu name on Line 1, and Line 2 below has amount 40000 + ref H + Urdu name on Line 2, keep Line 1's Urdu name ONLY on row_no 1 and Line 2's Urdu name ONLY on row_no 2. Merging two lines shifts every subsequent row by 1 line — verify before outputting that each party_name_raw sits on the exact same horizontal ruled line as its amount!
+3. URDU HANDWRITING MATCHING:
+   - Names in "تفصیل آمدن" and "تفصیل خرچ" are mostly handwritten in Urdu Nastaliq/Shikasta while database names are in Roman Urdu / English (e.g. "الجنت ٹریڈ سینٹر" = "Al-Jannat Trade Centre", "ضمیر صاحب" / "ناصر صاحب" = "Zameer Panorama" / "Nasir SHB", "اربن سٹون" = "Urban Stone", "سٹائلش" = "Stylish (wahcantt)", "حاکم ٹانڈہ" = "Al-Hakim", "سٹار کلب" = "Star Club Panorama", "توکل" = "Tawakal Trader", "نعمان" = "Numan Malik", "سہارا" = "Sahara Tex"). Phonetically transliterate Urdu script AND check the Learned Dictionary above so matched_party_id is accurate on the first go. Put ONLY that single line's handwritten name in "party_name_raw".
+4. MODE & REFERENCE ("صفحہ" COLUMN):
+   - If "صفحہ" column on that line is EMPTY/blank, set "payment_mode": "cash" and "reference_no": "".
+   - If "صفحہ" column has ANY account/bank/vendor reference code (e.g. "MA", "H", "MR", "MH", "JH", "Mi", "RDF", "توکل", "نعمان", "سہارا", "K-Tex", "SW", "AR", "CYAN", "TSH"), set "payment_mode": "online" and put that exact code in "reference_no".
+   - Only use "discount" if Kassar/Rebate/Chhoot/Discount is explicitly written.
+   - If "تفصیل" has a 4-digit Cash Bill # (like "4682", "4702", "4705"), set matched_party_id: null and put "Bill #4702" in "description".
+   - For Shop Expenses (Chai, Mazdoori, Bilty, Kiraya, دکان خرچ), set matched_party_id: null and put clear label in "description".
+5. Convert visible date like "08-12-26" or "08/12/2026" to "YYYY-MM-DD", or "" if unreadable. Extract bottom page totals into written_total_in and written_total_out (0 if not written).
 
-Return ONLY valid JSON with this exact schema:
+Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> reference_no -> party_name_raw on the same horizontal line):
 {
   "sheet_date": "YYYY-MM-DD or ''",
   "entries": [
     {
+      "row_no": 1,
       "direction": "in" or "out",
-      "payment_mode": "cash" or "online" or "discount",
-      "party_name_raw": "handwritten party/source name or ''",
-      "matched_party_id": number or null,
       "amount": number,
-      "reference_no": "bank/slip/cheque ref or ''",
-      "description": "short Urdu/English note or expense detail"
+      "reference_no": "exact code in صفحہ column or ''",
+      "payment_mode": "cash" or "online" or "discount",
+      "party_name_raw": "single-line handwritten party/source name on THIS exact horizontal line or ''",
+      "matched_party_id": number or null,
+      "description": "short Urdu/English note, Bill #, or expense detail"
     }
   ],
   "written_total_in": number,
@@ -2564,7 +2577,8 @@ Return ONLY valid JSON with this exact schema:
       }
     ],
     responseMimeType: 'application/json',
-    timeoutMs: 28000
+    timeoutMs: 42000,
+    thinkingBudget: 2048
   });
 
   let parsed = {};
@@ -2662,8 +2676,11 @@ function learnAiPartyAlias(rawText, partyId) {
   try {
     const pid = Number(partyId);
     if (!Number.isFinite(pid) || pid <= 0) return false;
-    const norm = normalizeAiAliasKey(rawText);
-    if (!norm || norm.length < 2) return false;
+    const rawStr = String(rawText || '').trim();
+    // Reject multi-line or merged multi-party strings (e.g. "Name A — Name B") so shifted OCR never poisons memory
+    if (rawStr.includes('—') || rawStr.includes('\n') || /\s-\s/.test(rawStr)) return false;
+    const norm = normalizeAiAliasKey(rawStr);
+    if (!norm || norm.length < 2 || norm.length > 60) return false;
     if (/^\d+$/.test(norm)) return false; // skip pure bill serial numbers like 4702
     if (NON_PARTY_ALIAS_STOPWORDS.has(norm)) return false;
 
@@ -2684,6 +2701,38 @@ function learnAiPartyAlias(rawText, partyId) {
     console.warn('[Wholesale AI Alias] learnAiPartyAlias skipped:', err.message);
     return false;
   }
+}
+
+function listAiPartyAliases() {
+  try {
+    return db.prepare(`
+      SELECT a.id, a.raw_text, a.party_id, a.hit_count, a.updated_at,
+             COALESCE(p.name, '') AS party_name, COALESCE(p.city, '') AS party_city
+      FROM wholesale_ai_aliases a
+      LEFT JOIN wholesale_parties p ON p.id = a.party_id
+      ORDER BY a.id DESC
+    `).all();
+  } catch (_) {
+    return [];
+  }
+}
+
+function deleteAiPartyAlias({ id, raw_text } = {}) {
+  if (id && Number(id) > 0) {
+    const r = db.prepare('DELETE FROM wholesale_ai_aliases WHERE id = ?').run(Number(id));
+    return { deleted: r.changes };
+  }
+  const norm = normalizeAiAliasKey(raw_text);
+  if (norm) {
+    const r = db.prepare('DELETE FROM wholesale_ai_aliases WHERE raw_text = ?').run(norm);
+    return { deleted: r.changes };
+  }
+  return { deleted: 0 };
+}
+
+function clearAllAiPartyAliases() {
+  const r = db.prepare('DELETE FROM wholesale_ai_aliases').run();
+  return { deleted: r.changes };
 }
 
 function getLearnedAiAliases(limit = 150) {
@@ -2738,6 +2787,9 @@ module.exports = {
   normalizeAiAliasKey,
   learnAiPartyAlias,
   getLearnedAiAliases,
+  listAiPartyAliases,
+  deleteAiPartyAlias,
+  clearAllAiPartyAliases,
   todayPkt,
   todayWeekdayPkt,
   saveBase64Photo,

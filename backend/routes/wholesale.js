@@ -251,6 +251,33 @@ router.post('/daybook/ai-scan', async (req, res) => {
   }
 });
 
+router.get('/ai-aliases', (req, res) => {
+  try {
+    res.json({ success: true, data: svc.listAiPartyAliases() });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/ai-aliases', (req, res) => {
+  try {
+    if (String(req.query.all || '') === '1') {
+      if (req.user?.role !== 'admin') {
+        return res.status(403).json({ success: false, message: 'Tamam AI aliases sirf Super Admin clear kar sakta hai' });
+      }
+      const out = svc.clearAllAiPartyAliases();
+      return res.json({ success: true, data: out, message: `🧹 ${out.deleted} learned aliases cleared` });
+    }
+    const out = svc.deleteAiPartyAlias({
+      id: req.query.id || req.body?.id,
+      raw_text: req.query.raw_text || req.body?.raw_text
+    });
+    res.json({ success: true, data: out, message: '🧹 Learned Urdu mapping removed' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 function isAdminUser(req) {
   return req.user?.role === 'admin';
 }

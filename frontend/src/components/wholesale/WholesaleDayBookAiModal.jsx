@@ -60,6 +60,8 @@ export default function WholesaleDayBookAiModal({
             : desc
           return {
             ...e,
+            initial_party_id: e.party_id || '',
+            learn_alias: !e.party_id && !String(e.party_name_raw || '').includes('—'),
             description: mergedDesc,
             status: 'ready', // 'ready' | 'saving' | 'saved' | 'error'
             error: ''
@@ -88,8 +90,29 @@ export default function WholesaleDayBookAiModal({
   const handleFilePick = async (file) => {
     if (!file) return
     try {
-      const b64 = await compressImageToBase64(file, 1500, 0.82)
+      const b64 = await compressImageToBase64(file, 2200, 0.88)
       await runScan({ imageBase64: b64 })
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleUnlearnAlias = async (rawText) => {
+    if (!rawText) return
+    try {
+      await wsFetch('/ai-aliases', {
+        method: 'DELETE',
+        token,
+        body: { raw_text: rawText }
+      })
+      setEntries((prev) =>
+        prev.map((r) =>
+          r.party_name_raw === rawText
+            ? { ...r, learned_match: false, learn_alias: false }
+            : r
+        )
+      )
+      addToast(`🧹 "${rawText}" ki ghalat learned mapping hata di gayi`, 'info')
     } catch (err) {
       addToast(err.message, 'error')
     }
@@ -185,7 +208,7 @@ export default function WholesaleDayBookAiModal({
           payment_mode: row.payment_mode,
           amount: amt,
           party_id: row.party_id ? Number(row.party_id) : null,
-          ai_raw_name: (row.party_name_raw || '').trim(),
+          ai_raw_name: row.learn_alias ? (row.party_name_raw || '').trim() : '',
           reference_no: (row.reference_no || '').trim(),
           description: desc
         }
@@ -427,11 +450,46 @@ export default function WholesaleDayBookAiModal({
                         </div>
                         <div style={{ gridColumn: '1 / -1' }}>
                           <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                            <span>
-                              Party / Walk-in {row.party_name_raw && (
-                                <span style={{ color: row.party_id ? 'var(--green)' : '#f59e0b', marginLeft: 6 }}>
-                                  Read: "{row.party_name_raw}" {row.learned_match && <span title="AI Learned Memory Match" style={{ color: '#818cf8', fontWeight: 800 }}>🧠 Learned</span>}
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span>Party / Walk-in</span>
+                              {row.party_name_raw && (
+                                <span style={{ color: row.party_id ? 'var(--green)' : '#f59e0b' }}>
+                                  Read: "{row.party_name_raw}"
                                 </span>
+                              )}
+                              {row.learned_match && (
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#818cf8', fontWeight: 800 }}>
+                                  🧠 Learned
+                                  {!isSaved && (
+                                    <button
+                                      type="button"
+                                      title="Is learned Urdu mapping ko delete karein"
+                                      onClick={() => handleUnlearnAlias(row.party_name_raw)}
+                                      style={{
+                                        border: '1px solid rgba(239,68,68,0.35)',
+                                        background: 'rgba(239,68,68,0.1)',
+                                        color: 'var(--red)',
+                                        borderRadius: 4,
+                                        padding: '0 5px',
+                                        fontSize: '0.65rem',
+                                        cursor: 'pointer',
+                                        fontWeight: 700
+                                      }}
+                                    >
+                                      ✕ Unlearn
+                                    </button>
+                                  )}
+                                </span>
+                              )}
+                              {!isSaved && row.party_id && row.party_name_raw && !row.learned_match && !row.party_name_raw.includes('—') && (
+                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.68rem', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 600 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(row.learn_alias)}
+                                    onChange={(e) => updateEntry(row.uid, { learn_alias: e.target.checked })}
+                                  />
+                                  🧠 Learn Urdu
+                                </label>
                               )}
                             </span>
                             {!isSaved && !row.party_id && (
@@ -629,8 +687,42 @@ export default function WholesaleDayBookAiModal({
                                   onChange={(val) => updateEntry(r.uid, { party_id: val })}
                                 />
                                 {r.party_name_raw && (
-                                  <div style={{ fontSize: '0.67rem', color: r.party_id ? 'var(--green)' : '#f59e0b', marginTop: 2 }}>
-                                    Read: "{r.party_name_raw}" {r.learned_match && <span style={{ color: '#818cf8', fontWeight: 800 }}>🧠 Learned</span>}
+                                  <div style={{ fontSize: '0.67rem', color: r.party_id ? 'var(--green)' : '#f59e0b', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <span>Read: "{r.party_name_raw}"</span>
+                                    {r.learned_match && (
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: '#818cf8', fontWeight: 800 }}>
+                                        🧠 Learned
+                                        {!isSaved && (
+                                          <button
+                                            type="button"
+                                            title="Unlearn wrong mapping"
+                                            onClick={() => handleUnlearnAlias(r.party_name_raw)}
+                                            style={{
+                                              border: 'none',
+                                              background: 'rgba(239,68,68,0.14)',
+                                              color: 'var(--red)',
+                                              borderRadius: 4,
+                                              padding: '0 4px',
+                                              fontSize: '0.63rem',
+                                              cursor: 'pointer',
+                                              fontWeight: 800
+                                            }}
+                                          >
+                                            ✕
+                                          </button>
+                                        )}
+                                      </span>
+                                    )}
+                                    {!isSaved && r.party_id && !r.learned_match && !r.party_name_raw.includes('—') && (
+                                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 600 }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={Boolean(r.learn_alias)}
+                                          onChange={(e) => updateEntry(r.uid, { learn_alias: e.target.checked })}
+                                        />
+                                        Learn
+                                      </label>
+                                    )}
                                   </div>
                                 )}
                               </td>
