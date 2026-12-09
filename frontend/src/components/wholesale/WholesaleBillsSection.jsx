@@ -50,6 +50,9 @@ export default function WholesaleBillsSection({
   const [saving, setSaving] = useState(false)
 
   const [termsFilter, setTermsFilter] = useState('all')
+  const [partyFilter, setPartyFilter] = useState('all')
+  const [verifyFilter, setVerifyFilter] = useState('all')
+  const [photoFilter, setPhotoFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [editingBill, setEditingBill] = useState(null)
   const [viewingItemsBill, setViewingItemsBill] = useState(null)
@@ -95,6 +98,11 @@ export default function WholesaleBillsSection({
       if (termsFilter === 'void' && !isVoid) return false
       if (termsFilter === 'cash' && (isVoid || b.payment_terms !== 'cash')) return false
       if (termsFilter === 'credit' && (isVoid || b.payment_terms !== 'credit')) return false
+      if (partyFilter !== 'all' && String(b.party_id || '') !== partyFilter) return false
+      if (verifyFilter === 'verified' && !b.verified_by) return false
+      if (verifyFilter === 'pending' && b.verified_by) return false
+      if (photoFilter === 'with' && !b.photo_url) return false
+      if (photoFilter === 'without' && b.photo_url) return false
       if (search.trim()) {
         const q = search.trim().toLowerCase()
         return (
@@ -876,8 +884,8 @@ export default function WholesaleBillsSection({
       )}
 
       {/* Filter & Search Bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {[
             { id: 'all', label: `All (${filteredBills.length})` },
             { id: 'cash', label: '💵 Cash Only' },
@@ -893,6 +901,25 @@ export default function WholesaleBillsSection({
               {t.label}
             </button>
           ))}
+
+          <select className="form-input" value={partyFilter} onChange={(e) => setPartyFilter(e.target.value)} style={{ width: 'auto', minWidth: 140, padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">👤 All Parties</option>
+            {parties.map((p) => (
+              <option key={p.id} value={String(p.id)}>{p.name}</option>
+            ))}
+          </select>
+
+          <select className="form-input" value={verifyFilter} onChange={(e) => setVerifyFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">📋 All Status</option>
+            <option value="verified">✅ Verified</option>
+            <option value="pending">⏳ Pending</option>
+          </select>
+
+          <select className="form-input" value={photoFilter} onChange={(e) => setPhotoFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">🖼️ All Photos</option>
+            <option value="with">📸 With Photo</option>
+            <option value="without">⚠️ No Photo</option>
+          </select>
         </div>
 
         <input
@@ -900,7 +927,7 @@ export default function WholesaleBillsSection({
           placeholder="🔍 Search Bill #, Party, Note..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          style={{ maxWidth: 280 }}
+          style={{ maxWidth: 240 }}
         />
       </div>
 

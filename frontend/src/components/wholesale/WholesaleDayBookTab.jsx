@@ -44,6 +44,9 @@ export default function WholesaleDayBookTab({
   const [aiModalSheet, setAiModalSheet] = useState(null) // { sheet?: obj } | null
   const [dirFilter, setDirFilter] = useState('all')
   const [modeFilter, setModeFilter] = useState('all')
+  const [partyTypeFilter, setPartyTypeFilter] = useState('all')
+  const [verifyFilter, setVerifyFilter] = useState('all')
+  const [search, setSearch] = useState('')
 
   const sheets = daybookData?.sheets || []
   const entries = daybookData?.entries || []
@@ -77,9 +80,21 @@ export default function WholesaleDayBookTab({
     return entries.filter((e) => {
       if (dirFilter !== 'all' && e.direction !== dirFilter) return false
       if (modeFilter !== 'all' && e.payment_mode !== modeFilter) return false
+      if (partyTypeFilter === 'party' && !e.party_id) return false
+      if (partyTypeFilter === 'general' && e.party_id) return false
+      if (verifyFilter === 'verified' && !e.verified_by) return false
+      if (verifyFilter === 'pending' && e.verified_by) return false
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        return (
+          (e.party_name || '').toLowerCase().includes(q) ||
+          (e.description || '').toLowerCase().includes(q) ||
+          (e.reference_no || '').toLowerCase().includes(q)
+        )
+      }
       return true
     })
-  }, [entries, dirFilter, modeFilter])
+  }, [entries, dirFilter, modeFilter, partyTypeFilter, verifyFilter, search])
 
   const handleUploadRegisterSheet = async (file) => {
     if (!file) return
@@ -633,7 +648,7 @@ export default function WholesaleDayBookTab({
               ))}
             </div>
 
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {[
                 { id: 'all', label: 'All Modes' },
                 { id: 'cash', label: '💵 Cash' },
@@ -649,6 +664,23 @@ export default function WholesaleDayBookTab({
                   {m.label}
                 </button>
               ))}
+              <select className="form-input" value={partyTypeFilter} onChange={(e) => setPartyTypeFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+                <option value="all">📋 All Entries</option>
+                <option value="party">📒 Party Ledger</option>
+                <option value="general">🏪 Shop Kharch / General</option>
+              </select>
+              <select className="form-input" value={verifyFilter} onChange={(e) => setVerifyFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+                <option value="all">🛡️ All Status</option>
+                <option value="verified">✅ Verified</option>
+                <option value="pending">⏳ Pending</option>
+              </select>
+              <input
+                className="form-input"
+                placeholder="🔍 Search Party, Note, Ref..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                style={{ width: 190 }}
+              />
             </div>
           </div>
 

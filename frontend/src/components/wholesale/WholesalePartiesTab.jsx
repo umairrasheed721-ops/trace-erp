@@ -553,6 +553,10 @@ export default function WholesalePartiesTab({
   onPreviewPhoto
 }) {
   const [filter, setFilter] = useState('all')
+  const [cityFilter, setCityFilter] = useState('all')
+  const [managerFilter, setManagerFilter] = useState('all')
+  const [phoneFilter, setPhoneFilter] = useState('all')
+  const [sortBy, setSortBy] = useState('name')
   const [search, setSearch] = useState('')
   const [ledgerPartyId, setLedgerPartyId] = useState(null)
   const [showTallyModal, setShowTallyModal] = useState(false)
@@ -579,24 +583,53 @@ export default function WholesalePartiesTab({
     return { totalLene, leneCount, totalDene, deneCount }
   }, [parties])
 
+  const { cities, managers } = useMemo(() => {
+    const citySet = new Set()
+    const mgrSet = new Set()
+    for (const p of parties) {
+      if (p.city && String(p.city).trim()) citySet.add(String(p.city).trim())
+      if (p.assigned_manager && String(p.assigned_manager).trim()) mgrSet.add(String(p.assigned_manager).trim())
+    }
+    return {
+      cities: Array.from(citySet).sort((a, b) => a.localeCompare(b)),
+      managers: Array.from(mgrSet).sort((a, b) => a.localeCompare(b))
+    }
+  }, [parties])
+
   const filtered = useMemo(() => {
-    return parties.filter((p) => {
+    const list = parties.filter((p) => {
       if (filter === 'customer' && p.party_type !== 'customer' && p.party_type !== 'both') return false
       if (filter === 'cash_customer' && p.party_type !== 'cash_customer') return false
       if (filter === 'vendor' && p.party_type !== 'vendor' && p.party_type !== 'both') return false
       if (filter === 'receivable' && !(p.net_balance > 0.01)) return false
       if (filter === 'payable' && !(p.net_balance < -0.01)) return false
+      if (cityFilter !== 'all' && String(p.city || '').trim() !== cityFilter) return false
+      if (managerFilter === '__unassigned__' && p.assigned_manager && String(p.assigned_manager).trim()) return false
+      if (managerFilter !== 'all' && managerFilter !== '__unassigned__' && String(p.assigned_manager || '').trim() !== managerFilter) return false
+      if (phoneFilter === 'has' && !(p.phone && String(p.phone).trim())) return false
+      if (phoneFilter === 'missing' && p.phone && String(p.phone).trim()) return false
       if (search.trim()) {
         const q = search.trim().toLowerCase()
         return (
           (p.name || '').toLowerCase().includes(q) ||
           (p.city || '').toLowerCase().includes(q) ||
-          (p.phone || '').toLowerCase().includes(q)
+          (p.phone || '').toLowerCase().includes(q) ||
+          (p.assigned_manager || '').toLowerCase().includes(q)
         )
       }
       return true
     })
-  }, [parties, filter, search])
+    return [...list].sort((a, b) => {
+      if (sortBy === 'highest_lene') return (Number(b.net_balance) || 0) - (Number(a.net_balance) || 0)
+      if (sortBy === 'highest_cash') return (Number(b.cash_sales_total) || 0) - (Number(a.cash_sales_total) || 0)
+      if (sortBy === 'oldest_activity') {
+        const da = a.last_activity_date || ''
+        const db = b.last_activity_date || ''
+        return da.localeCompare(db)
+      }
+      return (a.name || '').localeCompare(b.name || '')
+    })
+  }, [parties, filter, cityFilter, managerFilter, phoneFilter, sortBy, search])
 
   const handleDeleteParty = async (party) => {
     if (!window.confirm(`Kya aap "${party.name}" ko delete/archive karna chahte hain?`)) return
@@ -651,13 +684,33 @@ export default function WholesalePartiesTab({
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <select className="form-input" value={cityFilter} onChange={(e) => setCityFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">📍 All Cities</option>
+            {cities.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <select className="form-input" value={managerFilter} onChange={(e) => setManagerFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">👤 All Managers</option>
+            {managers.map((m) => <option key={m} value={m}>{m}</option>)}
+            <option value="__unassigned__">⚠️ Unassigned</option>
+          </select>
+          <select className="form-input" value={phoneFilter} onChange={(e) => setPhoneFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">📞 All Phones</option>
+            <option value="has">✅ Has Phone</option>
+            <option value="missing">⚠️ Missing Phone</option>
+          </select>
+          <select className="form-input" value={sortBy} onChange={(e) => setSortBy(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="name">🔤 Name A–Z</option>
+            <option value="highest_lene">📈 Highest Lene</option>
+            <option value="highest_cash">💵 Highest Cash Worth</option>
+            <option value="oldest_activity">🕒 Oldest Activity</option>
+          </select>
           <input
             className="form-input"
             placeholder="🔍 Search Party Name, City, Phone..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            style={{ minWidth: 240 }}
+            style={{ minWidth: 210 }}
           />
           <button type="button" className="btn btn-primary" onClick={() => onOpenNewParty('customer')}>
             ➕ Add Party

@@ -305,6 +305,8 @@ export function WholesaleChequesTab({ token, addToast, isSuperAdmin = false, par
   const [cheques, setCheques] = useState([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState('pending')
+  const [dirFilter, setDirFilter] = useState('all')
+  const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
 
@@ -337,9 +339,20 @@ export function WholesaleChequesTab({ token, addToast, isSuperAdmin = false, par
   }, [])
 
   const filtered = useMemo(() => {
-    if (statusFilter === 'all') return cheques
-    return cheques.filter((c) => c.status === statusFilter)
-  }, [cheques, statusFilter])
+    return cheques.filter((c) => {
+      if (statusFilter !== 'all' && c.status !== statusFilter) return false
+      if (dirFilter !== 'all' && c.direction !== dirFilter) return false
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        return (
+          (c.party_name || '').toLowerCase().includes(q) ||
+          (c.cheque_number || '').toLowerCase().includes(q) ||
+          (c.bank_name || '').toLowerCase().includes(q)
+        )
+      }
+      return true
+    })
+  }, [cheques, statusFilter, dirFilter, search])
 
   const pendingTotal = useMemo(
     () => cheques.filter((c) => c.status === 'pending').reduce((s, c) => s + (Number(c.amount) || 0), 0),
@@ -480,17 +493,31 @@ export function WholesaleChequesTab({ token, addToast, isSuperAdmin = false, par
       </form>
 
       {/* Filter Pills */}
-      <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
-        {[
-          { id: 'pending', label: `⏳ Pending (${cheques.filter((c) => c.status === 'pending').length})` },
-          { id: 'cleared', label: `✅ Cleared (${cheques.filter((c) => c.status === 'cleared').length})` },
-          { id: 'bounced', label: `❌ Bounced (${cheques.filter((c) => c.status === 'bounced').length})` },
-          { id: 'all', label: `All (${cheques.length})` }
-        ].map((f) => (
-          <button key={f.id} type="button" className={`btn btn-sm ${statusFilter === f.id ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setStatusFilter(f.id)}>
-            {f.label}
-          </button>
-        ))}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {[
+            { id: 'pending', label: `⏳ Pending (${cheques.filter((c) => c.status === 'pending').length})` },
+            { id: 'cleared', label: `✅ Cleared (${cheques.filter((c) => c.status === 'cleared').length})` },
+            { id: 'bounced', label: `❌ Bounced (${cheques.filter((c) => c.status === 'bounced').length})` },
+            { id: 'all', label: `All (${cheques.length})` }
+          ].map((f) => (
+            <button key={f.id} type="button" className={`btn btn-sm ${statusFilter === f.id ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setStatusFilter(f.id)}>
+              {f.label}
+            </button>
+          ))}
+          <select className="form-input" value={dirFilter} onChange={(e) => setDirFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">🔄 All Directions</option>
+            <option value="in">🟢 Received (Customer)</option>
+            <option value="out">🔴 Issued (Vendor)</option>
+          </select>
+        </div>
+        <input
+          className="form-input"
+          placeholder="🔍 Search Party, Cheque #, Bank..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          style={{ maxWidth: 250 }}
+        />
       </div>
 
       {/* Cheques Table */}
@@ -732,6 +759,9 @@ export function WholesaleAnalyticsTab({ token, addToast }) {
 export function WholesaleAuditTab({ token, addToast }) {
   const [logs, setLogs] = useState([])
   const [loading, setLoading] = useState(true)
+  const [entityFilter, setEntityFilter] = useState('all')
+  const [actionFilter, setActionFilter] = useState('all')
+  const [search, setSearch] = useState('')
 
   const loadLogs = async () => {
     setLoading(true)
@@ -749,16 +779,56 @@ export function WholesaleAuditTab({ token, addToast }) {
     loadLogs()
   }, [])
 
+  const filteredLogs = useMemo(() => {
+    return logs.filter((l) => {
+      if (entityFilter !== 'all' && (l.entity_type || '').toLowerCase() !== entityFilter) return false
+      if (actionFilter !== 'all' && !(l.action || '').toUpperCase().includes(actionFilter)) return false
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        return (
+          (l.actor || '').toLowerCase().includes(q) ||
+          (l.summary || '').toLowerCase().includes(q) ||
+          (l.action || '').toLowerCase().includes(q)
+        )
+      }
+      return true
+    })
+  }, [logs, entityFilter, actionFilter, search])
+
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
         <div>
           <h3 style={{ margin: 0, fontSize: '1rem' }}>🛡️ Admin Tamper-Proof Activity & Edit/Delete Audit Log</h3>
           <p style={{ margin: 0, marginTop: 2, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
             Kisi bhi bill, payment, party ya closed day mein ki gayi edit, void, reopen ya delete ka complete record.
           </p>
         </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={loadLogs} disabled={loading}>🔄 Refresh</button>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <select className="form-input" value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">📦 All Entities</option>
+            <option value="bill">🧾 Bill</option>
+            <option value="party">👥 Party</option>
+            <option value="daybook">📒 Day Book</option>
+            <option value="cheque">🏦 Cheque</option>
+            <option value="settings">⚙️ Settings</option>
+          </select>
+          <select className="form-input" value={actionFilter} onChange={(e) => setActionFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">⚡ All Actions</option>
+            <option value="UPDATE">✏️ UPDATE</option>
+            <option value="DELETE">🗑️ DELETE</option>
+            <option value="VOID">🚫 VOID</option>
+            <option value="REOPEN">🔓 REOPEN</option>
+          </select>
+          <input
+            className="form-input"
+            placeholder="🔍 Search User, Details..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ width: 190 }}
+          />
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadLogs} disabled={loading}>🔄 Refresh</button>
+        </div>
       </div>
 
       <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
@@ -775,10 +845,10 @@ export function WholesaleAuditTab({ token, addToast }) {
             <tbody>
               {loading ? (
                 <tr><td colSpan={4} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>Loading audit logs...</td></tr>
-              ) : logs.length === 0 ? (
+              ) : filteredLogs.length === 0 ? (
                 <tr><td colSpan={4} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>Abhi tak koi edit/delete activity record nahi hui.</td></tr>
               ) : (
-                logs.map((l) => (
+                filteredLogs.map((l) => (
                   <tr key={l.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
                     <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{fmtDateTime(l.created_at)}</td>
                     <td style={{ padding: '10px 14px', fontWeight: 700 }}>{l.actor || 'System'}</td>
