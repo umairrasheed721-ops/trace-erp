@@ -169,6 +169,36 @@ router.post('/drive/migrate-old', async (req, res) => {
   }
 });
 
+// ── Editable Balance Tally WhatsApp Template (Super Admin) ──────────────────
+router.get('/tally-template', (req, res) => {
+  try {
+    const row = db.prepare("SELECT setting_value FROM wholesale_settings WHERE setting_key = 'tally_wa_template'").get();
+    res.json({ success: true, data: { template: row ? String(row.setting_value || '') : '' } });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/tally-template', (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Sirf Super Admin Tally message template edit kar sakta hai' });
+    }
+    const tpl = String(req.body?.template || '').trim();
+    db.prepare(`
+      INSERT INTO wholesale_settings (setting_key, setting_value, updated_by, updated_at)
+      VALUES ('tally_wa_template', ?, ?, datetime('now', '+5 hours'))
+      ON CONFLICT(setting_key) DO UPDATE SET
+        setting_value = excluded.setting_value,
+        updated_by = excluded.updated_by,
+        updated_at = datetime('now', '+5 hours')
+    `).run(tpl, resolveActor(req));
+    res.json({ success: true, data: { template: tpl }, message: '✅ Balance Tally message template save ho gaya!' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/ai-settings', (req, res) => {
   try {
     const isAdmin = req.user?.role === 'admin';

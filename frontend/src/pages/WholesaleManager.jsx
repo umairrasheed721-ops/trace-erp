@@ -51,6 +51,7 @@ export default function WholesaleManager() {
   const [aiSettings, setAiSettings] = useState(null)
   const [showDriveSettingsModal, setShowDriveSettingsModal] = useState(false)
   const [driveSettings, setDriveSettings] = useState(null)
+  const [tallyTemplate, setTallyTemplate] = useState('')
   const [waMode, setWaModeState] = useState(() => getWaMode())
   const [lightbox, setLightbox] = useState(null) // { url, title }
 
@@ -67,13 +68,14 @@ export default function WholesaleManager() {
     if (!token) return
     setLoading(true)
     try {
-      const [sumRes, billsRes, dbkRes, partiesRes, aiRes, driveRes] = await Promise.all([
+      const [sumRes, billsRes, dbkRes, partiesRes, aiRes, driveRes, tallyRes] = await Promise.all([
         wsFetch(`/summary?date=${selectedDate}`, { token }),
         wsFetch(`/bills?date=${selectedDate}`, { token }),
         wsFetch(`/daybook?date=${selectedDate}`, { token }),
         wsFetch('/parties', { token }),
         wsFetch('/ai-settings', { token }).catch(() => ({ data: { has_key: false, ai_enabled: false } })),
-        wsFetch('/drive-settings', { token }).catch(() => ({ data: { connected: false, active: false } }))
+        wsFetch('/drive-settings', { token }).catch(() => ({ data: { connected: false, active: false } })),
+        wsFetch('/tally-template', { token }).catch(() => ({ data: { template: '' } }))
       ])
       setSummary(sumRes.data)
       setBills(billsRes.data || [])
@@ -81,6 +83,7 @@ export default function WholesaleManager() {
       setParties(partiesRes.data || [])
       setAiSettings(aiRes.data || null)
       setDriveSettings(driveRes.data || null)
+      setTallyTemplate(tallyRes.data?.template || '')
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
@@ -535,6 +538,8 @@ export default function WholesaleManager() {
           parties={parties}
           isAdmin={isAdmin}
           isSuperAdmin={isSuperAdmin}
+          tallyTemplate={tallyTemplate}
+          onTallyTemplateSaved={(tpl) => setTallyTemplate(tpl)}
           token={token}
           addToast={addToast}
           onRefresh={refreshAll}

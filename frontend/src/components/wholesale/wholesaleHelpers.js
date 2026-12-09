@@ -120,19 +120,25 @@ export async function openWhatsAppDirect(rawPhone, messageText, addToast) {
   }
 }
 
-export function buildBalanceTallyText(party) {
+export const DEFAULT_TALLY_TEMPLATE = [
+  `Assalam-o-Alaikum *{{party_name}}{{city}}*,`,
+  ``,
+  `🏪 *TRACE WHOLESALE — Balance Tally*`,
+  `• Aap ka current Khata Balance: *{{balance}}*`,
+  ``,
+  `Baraye meharbani apna khata check kar ke *"OK"* reply kar dein taake hamara record tally ho jaye. Shukriya! 🙏`
+].join('\n')
+
+export function buildBalanceTallyText(party, customTemplate = '') {
   const n = Number(party?.net_balance) || 0
   const bal = fmtRs(Math.abs(n))
   const statusLabel = n > 0.01 ? `${bal} (Wajib-ul-Ada / Lene)` : n < -0.01 ? `${bal} (Jama / Dene)` : 'Rs. 0 (NIL)'
   const city = party?.city ? ` (${party.city})` : ''
-  return [
-    `Assalam-o-Alaikum *${party?.name || ''}${city}*,`,
-    ``,
-    `🏪 *TRACE WHOLESALE — Balance Tally*`,
-    `• Aap ka current Khata Balance: *${statusLabel}*`,
-    ``,
-    `Baraye meharbani apna khata check kar ke *"OK"* reply kar dein taake hamara record tally ho jaye. Shukriya! 🙏`
-  ].join('\n')
+  const tpl = String(customTemplate || '').trim() || DEFAULT_TALLY_TEMPLATE
+  return tpl
+    .replace(/\{\{\s*party_name\s*\}\}/gi, party?.name || '')
+    .replace(/\{\{\s*city\s*\}\}/gi, city)
+    .replace(/\{\{\s*balance\s*\}\}/gi, statusLabel)
 }
 
 export async function shareBillOnWhatsApp(bill, addToast) {

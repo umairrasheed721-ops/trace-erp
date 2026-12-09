@@ -7,6 +7,7 @@ import {
   wsFetch,
   openWhatsAppDirect,
   buildBalanceTallyText,
+  DEFAULT_TALLY_TEMPLATE,
   printHtmlDocument
 } from './wholesaleHelpers'
 
@@ -519,6 +520,8 @@ export default function WholesalePartiesTab({
   parties = [],
   isAdmin,
   isSuperAdmin = false,
+  tallyTemplate = '',
+  onTallyTemplateSaved,
   token,
   addToast,
   onRefresh,
@@ -529,6 +532,9 @@ export default function WholesalePartiesTab({
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [ledgerPartyId, setLedgerPartyId] = useState(null)
+  const [showTallyModal, setShowTallyModal] = useState(false)
+  const [tplDraft, setTplDraft] = useState('')
+  const [savingTpl, setSavingTpl] = useState(false)
 
   const summary = useMemo(() => {
     let totalLene = 0
@@ -630,6 +636,19 @@ export default function WholesalePartiesTab({
           <button type="button" className="btn btn-primary" onClick={() => onOpenNewParty('customer')}>
             ➕ Add Party
           </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setTplDraft(tallyTemplate || DEFAULT_TALLY_TEMPLATE)
+                setShowTallyModal(true)
+              }}
+              title="Balance Tally WhatsApp message template edit karein (Super Admin Only)"
+            >
+              ✏️ Tally Msg
+            </button>
+          )}
         </div>
       </div>
 
@@ -781,7 +800,7 @@ export default function WholesalePartiesTab({
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            onClick={() => openWhatsAppDirect(p.phone, buildBalanceTallyText(p), addToast)}
+                            onClick={() => openWhatsAppDirect(p.phone, buildBalanceTallyText(p, tallyTemplate), addToast)}
                             title="Customer ko Balance Tally (OK?) WhatsApp par bhejein"
                             style={{ padding: '4px 7px', fontSize: '0.72rem', color: '#22c55e', borderColor: 'rgba(34,197,94,0.4)' }}
                           >
@@ -824,6 +843,79 @@ export default function WholesalePartiesTab({
           onClose={() => setLedgerPartyId(null)}
           onPreviewPhoto={onPreviewPhoto}
         />
+      )}
+
+      {showTallyModal && isSuperAdmin && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 22, width: '100%', maxWidth: 520 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h3 style={{ margin: 0, fontSize: '1rem' }}>✏️ Edit Balance Tally WhatsApp Message</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowTallyModal(false)}>✕</button>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8, fontSize: '0.72rem' }}>
+              <span style={{ color: 'var(--text-muted)' }}>Variables:</span>
+              {['{{party_name}}', '{{city}}', '{{balance}}'].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '1px 7px', fontSize: '0.7rem' }}
+                  onClick={() => setTplDraft((prev) => `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${v}`)}
+                >
+                  + {v}
+                </button>
+              ))}
+            </div>
+            <textarea
+              className="form-input"
+              rows={7}
+              value={tplDraft}
+              onChange={(e) => setTplDraft(e.target.value)}
+              style={{ width: '100%', fontFamily: 'inherit', fontSize: '0.82rem', lineHeight: 1.5 }}
+            />
+            <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setTplDraft(DEFAULT_TALLY_TEMPLATE)}
+              >
+                ↺ Reset Default
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ marginLeft: 'auto' }}
+                onClick={() => setShowTallyModal(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={savingTpl}
+                onClick={async () => {
+                  setSavingTpl(true)
+                  try {
+                    const res = await wsFetch('/tally-template', {
+                      method: 'POST',
+                      token,
+                      body: { template: tplDraft }
+                    })
+                    if (onTallyTemplateSaved) onTallyTemplateSaved(res.data?.template || tplDraft)
+                    addToast(res.message || '✅ Template saved!', 'success')
+                    setShowTallyModal(false)
+                  } catch (err) {
+                    addToast(err.message, 'error')
+                  } finally {
+                    setSavingTpl(false)
+                  }
+                }}
+              >
+                {savingTpl ? 'Saving...' : '💾 Save'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
