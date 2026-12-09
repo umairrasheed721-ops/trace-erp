@@ -51,8 +51,9 @@ export default function WholesaleDayBookAiModal({
       if (d.detected_date) setEntryDate(d.detected_date)
       setWrittenIn(Number(d.written_total_in) || 0)
       setWrittenOut(Number(d.written_total_out) || 0)
+      const batchBase = ((existingSheets?.length || 0) + 1) * 1000
       setEntries(
-        (d.entries || []).map((e) => {
+        (d.entries || []).map((e, idx) => {
           const ref = String(e.reference_no || '').trim()
           const desc = String(e.description || '').trim()
           const mergedDesc = ref && !desc.toLowerCase().includes(ref.toLowerCase())
@@ -60,6 +61,7 @@ export default function WholesaleDayBookAiModal({
             : desc
           return {
             ...e,
+            seq_no: batchBase + idx + 1,
             initial_party_id: e.party_id || '',
             learn_alias: !e.party_id && !String(e.party_name_raw || '').includes('—'),
             description: mergedDesc,
@@ -209,6 +211,7 @@ export default function WholesaleDayBookAiModal({
           amount: amt,
           party_id: row.party_id ? Number(row.party_id) : null,
           ai_raw_name: row.learn_alias ? (row.party_name_raw || '').trim() : '',
+          seq_no: row.seq_no || 0,
           reference_no: (row.reference_no || '').trim(),
           description: desc
         }

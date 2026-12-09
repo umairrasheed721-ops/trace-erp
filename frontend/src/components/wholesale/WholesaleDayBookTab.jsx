@@ -48,6 +48,7 @@ export default function WholesaleDayBookTab({
   const [modeFilter, setModeFilter] = useState('all')
   const [partyTypeFilter, setPartyTypeFilter] = useState('all')
   const [verifyFilter, setVerifyFilter] = useState('all')
+  const [sortOrder, setSortOrder] = useState('asc') // 'asc' = Register Top -> Bottom, 'desc' = Bottom -> Top
   const [search, setSearch] = useState('')
 
   const sheets = daybookData?.sheets || []
@@ -79,7 +80,7 @@ export default function WholesaleDayBookTab({
   }, [selectedPartyObj, amount, direction])
 
   const filteredEntries = useMemo(() => {
-    return entries.filter((e) => {
+    const list = entries.filter((e) => {
       if (dirFilter !== 'all' && e.direction !== dirFilter) return false
       if (modeFilter !== 'all' && e.payment_mode !== modeFilter) return false
       if (partyTypeFilter === 'party' && !e.party_id) return false
@@ -96,7 +97,8 @@ export default function WholesaleDayBookTab({
       }
       return true
     })
-  }, [entries, dirFilter, modeFilter, partyTypeFilter, verifyFilter, search])
+    return sortOrder === 'desc' ? [...list].reverse() : list
+  }, [entries, dirFilter, modeFilter, partyTypeFilter, verifyFilter, sortOrder, search])
 
   const handleUploadRegisterSheet = async (file) => {
     if (!file) return
@@ -700,6 +702,15 @@ export default function WholesaleDayBookTab({
                 <option value="verified">✅ Verified</option>
                 <option value="pending">⏳ Pending</option>
               </select>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                title="Physical Register Line Order: Top-to-Bottom ya Bottom-to-Top switch karein"
+                onClick={() => setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
+                style={{ fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }}
+              >
+                {sortOrder === 'asc' ? '⬇️ Top → Bottom' : '⬆️ Bottom → Top'}
+              </button>
               <input
                 className="form-input"
                 placeholder="🔍 Search Party, Note, Ref..."

@@ -1116,7 +1116,7 @@ function getDayBook(dateStr) {
     FROM wholesale_daybook w
     LEFT JOIN wholesale_parties p ON p.id = w.party_id
     WHERE w.entry_date = ?
-    ORDER BY w.id DESC
+    ORDER BY CASE WHEN COALESCE(w.seq_no, 0) > 0 THEN w.seq_no ELSE w.id END ASC, w.id ASC
   `).all(d);
 
   const sheets = db.prepare(`
@@ -1235,6 +1235,9 @@ function createDayBookEntry(payload, actor = '') {
   const roundedAmt = Math.round(amount * 100) / 100;
   const refNo = String(payload.reference_no || '').trim();
   const photoUrl = String(payload.photo_url || '').trim();
+  const seqNo = Number(payload.seq_no) > 0
+    ? Math.floor(Number(payload.seq_no))
+    : ((db.prepare('SELECT COALESCE(MAX(CASE WHEN COALESCE(seq_no, 0) > 0 THEN seq_no ELSE id END), 0) AS mx FROM wholesale_daybook WHERE entry_date = ?').get(entryDate)?.mx || 0) + 1);
   if (partyId && payload.ai_raw_name) {
     learnAiPartyAlias(payload.ai_raw_name, partyId);
   }
@@ -1245,17 +1248,17 @@ function createDayBookEntry(payload, actor = '') {
     const insertStmt = db.prepare(`
       INSERT INTO wholesale_daybook (
         entry_date, direction, payment_mode, amount, party_id,
-        entry_type, reference_no, description, photo_url, created_by
+        entry_type, reference_no, description, photo_url, seq_no, created_by
       )
-      VALUES (?, ?, 'cross', ?, ?, 'party_payment', ?, ?, ?, ?)
+      VALUES (?, ?, 'cross', ?, ?, 'party_payment', ?, ?, ?, ?, ?)
     `);
     const resIn = insertStmt.run(
       entryDate, 'in', roundedAmt, partyId, refNo,
-      `${description} → To: ${toParty?.name || toPartyId}`, photoUrl, actor
+      `${description} → To: ${toParty?.name || toPartyId}`, photoUrl, seqNo, actor
     );
     insertStmt.run(
       entryDate, 'out', roundedAmt, toPartyId, refNo,
-      `${description} ← From: ${fromParty?.name || partyId}`, photoUrl, actor
+      `${description} ← From: ${fromParty?.name || partyId}`, photoUrl, seqNo + 1, actor
     );
     return db.prepare(`
       SELECT w.*, COALESCE(p.name, '') AS party_name
@@ -1268,9 +1271,9 @@ function createDayBookEntry(payload, actor = '') {
   const res = db.prepare(`
     INSERT INTO wholesale_daybook (
       entry_date, direction, payment_mode, amount, party_id,
-      entry_type, reference_no, description, photo_url, created_by
+      entry_type, reference_no, description, photo_url, seq_no, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     entryDate,
     direction,
@@ -1281,6 +1284,7 @@ function createDayBookEntry(payload, actor = '') {
     refNo,
     description,
     photoUrl,
+    seqNo,
     actor
   );
 
@@ -1327,10 +1331,14 @@ function updateDayBookEntry(id, payload, actor = '') {
     throw new Error('General/Expense entry ke liye tafseel (description) likhna zaroori hai');
   }
 
+  const seqNo = payload.seq_no !== undefined
+    ? Math.max(0, Math.floor(Number(payload.seq_no) || 0))
+    : (Number(existing.seq_no) || 0);
+
   db.prepare(`
     UPDATE wholesale_daybook
     SET entry_date = ?, direction = ?, payment_mode = ?, amount = ?, party_id = ?,
-        entry_type = ?, reference_no = ?, description = ?, photo_url = ?,
+        entry_type = ?, reference_no = ?, description = ?, photo_url = ?, seq_no = ?,
         updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -1343,6 +1351,7 @@ function updateDayBookEntry(id, payload, actor = '') {
     String(payload.reference_no ?? existing.reference_no).trim(),
     description,
     String(payload.photo_url ?? existing.photo_url).trim(),
+    seqNo,
     entryId
   );
 
@@ -2543,7 +2552,11 @@ PHYSICAL REGISTER LAYOUT & STRICT HORIZONTAL ROW-ALIGNMENT RULES (CRITICAL — Z
    - Only use "discount" if Kassar/Rebate/Chhoot/Discount is explicitly written.
    - If "تفصیل" has a 4-digit Cash Bill # (like "4682", "4702", "4705"), set matched_party_id: null and put "Bill #4702" in "description".
    - For Shop Expenses (Chai, Mazdoori, Bilty, Kiraya, دکان خرچ), set matched_party_id: null and put clear label in "description".
-5. Convert visible date like "08-12-26" or "08/12/2026" to "YYYY-MM-DD", or "" if unreadable. Extract bottom page totals into written_total_in and written_total_out (0 if not written).
+5. STRICT PHYSICAL REGISTER SEQUENCE:
+   - First output ALL RIGHT PAGE ("in" / تفصیل آمدن) entries strictly from TOP Line #1 down to BOTTOM Line #N (row_no: 1, 2, 3...).
+   - Then output ALL LEFT PAGE ("out" / تفصیل خرچ) entries strictly from TOP Line #1 down to BOTTOM Line #M (row_no: 1, 2, 3...).
+   - NEVER sort or reorder entries by amount or mode; preserve exact top-to-bottom physical line order!
+6. Convert visible date like "08-12-26" or "08/12/2026" to "YYYY-MM-DD", or "" if unreadable. Extract bottom page totals into written_total_in and written_total_out (0 if not written).
 
 Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> reference_no -> party_name_raw on the same horizontal line):
 {
@@ -2590,7 +2603,18 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
   }
 
   const partyMap = new Map(activeParties.map((p) => [Number(p.id), p]));
-  const rawEntries = Array.isArray(parsed.entries) ? parsed.entries : [];
+  const rawEntries = (Array.isArray(parsed.entries) ? parsed.entries : [])
+    .map((e, origIdx) => ({ e, origIdx }))
+    .sort((a, b) => {
+      const dirA = a.e?.direction === 'out' ? 1 : 0;
+      const dirB = b.e?.direction === 'out' ? 1 : 0;
+      if (dirA !== dirB) return dirA - dirB;
+      const rA = Number(a.e?.row_no) || 0;
+      const rB = Number(b.e?.row_no) || 0;
+      if (rA > 0 && rB > 0 && rA !== rB) return rA - rB;
+      return a.origIdx - b.origIdx;
+    })
+    .map((x) => x.e);
   let calcIn = 0;
   let calcOut = 0;
 

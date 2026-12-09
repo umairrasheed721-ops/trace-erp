@@ -336,5 +336,19 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #15 (wholesale_ai_aliases) failed:', e.message);
     }
+  },
+
+  // 16. Physical Register Line Sequence Order (seq_no) on wholesale_daybook
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_daybook)').all();
+      if (!cols.some((c) => c.name === 'seq_no')) {
+        db.exec('ALTER TABLE wholesale_daybook ADD COLUMN seq_no INTEGER DEFAULT 0');
+      }
+      db.exec('UPDATE wholesale_daybook SET seq_no = id WHERE COALESCE(seq_no, 0) = 0');
+      console.log('✅ [Wholesale Migration #16] Verified seq_no register order column on wholesale_daybook.');
+    } catch (e) {
+      console.error('Wholesale Migration #16 (seq_no) failed:', e.message);
+    }
   }
 ];
