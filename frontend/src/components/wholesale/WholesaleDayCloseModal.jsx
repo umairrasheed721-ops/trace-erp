@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { wsFetch } from './wholesaleHelpers'
+import { wsFetch, fmtDate } from './wholesaleHelpers'
 
 export default function WholesaleDayCloseModal({
   selectedDate,
@@ -65,7 +65,7 @@ export default function WholesaleDayCloseModal({
   }
 
   const handleReopenDay = async () => {
-    if (!window.confirm(`Kya aap ${selectedDate} ko dubara Reopen karna chahte hain taake edits ho sakein?`)) return
+    if (!window.confirm(`Kya aap ${fmtDate(selectedDate)} ko dubara Reopen karna chahte hain taake edits ho sakein?`)) return
     setBusy(true)
     try {
       const res = await wsFetch('/day-close/reopen', {
@@ -133,7 +133,7 @@ export default function WholesaleDayCloseModal({
               )}
             </h3>
             <p style={{ margin: 0, marginTop: 3, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-              Date: <strong>{selectedDate}</strong> — Physical shop wala banda WhatsApp mein kisi bhi Party ka naam search karke fauran digital balance dekh sakta hai.
+              Date: <strong>{fmtDate(selectedDate)}</strong> — Physical shop wala banda WhatsApp mein kisi bhi Party ka naam search karke fauran digital balance dekh sakta hai.
             </p>
           </div>
           <button className="btn btn-secondary btn-sm" onClick={onClose}>✕</button>

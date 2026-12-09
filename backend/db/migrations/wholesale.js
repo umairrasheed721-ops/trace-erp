@@ -273,5 +273,32 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #12 (wholesale_settings) failed:', e.message);
     }
+  },
+
+  // 13. Approved Bill Line-Items Table & Customer Phone Column
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_bills)').all();
+      if (!cols.some((c) => c.name === 'customer_phone')) {
+        db.exec("ALTER TABLE wholesale_bills ADD COLUMN customer_phone TEXT DEFAULT ''");
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_bill_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          bill_id INTEGER NOT NULL REFERENCES wholesale_bills(id) ON DELETE CASCADE,
+          line_no INTEGER NOT NULL DEFAULT 1,
+          label TEXT DEFAULT '',
+          qty REAL DEFAULT NULL,
+          rate REAL DEFAULT NULL,
+          expected_amount REAL DEFAULT 0,
+          written_amount REAL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_bill_items_bill ON wholesale_bill_items(bill_id, line_no);
+        CREATE INDEX IF NOT EXISTS idx_ws_bill_items_label ON wholesale_bill_items(label);
+      `);
+      console.log('✅ [Wholesale Migration #13] Verified customer_phone & wholesale_bill_items table.');
+    } catch (e) {
+      console.error('Wholesale Migration #13 (wholesale_bill_items) failed:', e.message);
+    }
   }
 ];

@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react'
 import {
   WEEKDAY_OPTIONS,
   fmtRs,
+  fmtDate,
   formatBalanceBadge,
   wsFetch,
   openWhatsAppDirect,
@@ -80,7 +81,7 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1350, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
       <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 24, width: '100%', maxWidth: 480 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h3 style={{ margin: 0, fontSize: '1rem' }}>{isEdit ? `✏️ Edit Party — ${initialParty.name}` : '➕ Add Wholesale Party (Khata)'}</h3>
@@ -284,7 +285,7 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
           : r.credit > 0 && r.debit === 0
           ? `-${fmtRs(r.credit)} Cr`
           : `${fmtRs(r.debit)} Cash`
-        return `• ${r.tx_date} | ${r.type_label}${r.ref_no ? ` #${r.ref_no}` : ''}: ${amtStr} → Bal: ${formatBalanceBadge(r.running_balance).text}`
+        return `• ${fmtDate(r.tx_date)} | ${r.type_label}${r.ref_no ? ` #${r.ref_no}` : ''}: ${amtStr} → Bal: ${formatBalanceBadge(r.running_balance).text}`
       })
     ]
     return lines.join('\n')
@@ -311,7 +312,7 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
 
     const rowsHtml = ledger.entries.map((r) => `
       <tr>
-        <td>${r.tx_date}</td>
+        <td>${fmtDate(r.tx_date)}</td>
         <td>${r.type_label}</td>
         <td>${r.ref_no ? `#${r.ref_no}` : '—'}</td>
         <td>${(r.description || '—').replace(/</g, '&lt;')}</td>
@@ -476,7 +477,7 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                     const rb = formatBalanceBadge(r.running_balance)
                     return (
                       <tr key={r.uid} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
-                        <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>{r.tx_date}</td>
+                        <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>{fmtDate(r.tx_date)}</td>
                         <td style={{ padding: '10px 14px', fontWeight: 600 }}>{r.type_label}</td>
                         <td style={{ padding: '10px 14px', fontWeight: 700 }}>{r.ref_no ? `#${r.ref_no}` : '—'}</td>
                         <td style={{ padding: '10px 14px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>{r.description || '—'}</td>
@@ -675,7 +676,7 @@ export default function WholesalePartiesTab({
                           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 2 }}>
                             {p.last_activity_date && (
                               <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 400 }}>
-                                Last: {p.last_activity_date}
+                                Last: {fmtDate(p.last_activity_date)}
                               </span>
                             )}
                             {p.vasooli_day && (

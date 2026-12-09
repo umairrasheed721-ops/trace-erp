@@ -1,16 +1,19 @@
 import React, { useState, useRef, useMemo } from 'react'
 import {
   fmtRs,
+  fmtDate,
   formatBalanceBadge,
   wsFetch,
   uploadCompressedPhoto
 } from './wholesaleHelpers'
+import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
 
 export default function WholesaleDayBookTab({
   selectedDate,
   isDayClosed,
   isAdmin,
   isSuperAdmin = false,
+  aiReady = false,
   token,
   addToast,
   daybookData,
@@ -38,6 +41,7 @@ export default function WholesaleDayBookTab({
   const [saving, setSaving] = useState(false)
 
   const [editingEntry, setEditingEntry] = useState(null)
+  const [aiModalSheet, setAiModalSheet] = useState(null) // { sheet?: obj } | null
   const [dirFilter, setDirFilter] = useState('all')
   const [modeFilter, setModeFilter] = useState('all')
 
@@ -293,7 +297,7 @@ export default function WholesaleDayBookTab({
               className={`btn btn-sm ${activeSheet?.id === s.id ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => {
                 setActiveSheetIdx(idx)
-                if (!splitView) onPreviewPhoto(s.photo_url, `Day Book Register — ${selectedDate} (${s.caption || `Page ${idx + 1}`})`)
+                if (!splitView) onPreviewPhoto(s.photo_url, `Day Book Register — ${fmtDate(selectedDate)} (${s.caption || `Page ${idx + 1}`})`)
               }}
             >
               📄 {s.caption || `Page ${idx + 1}`}
@@ -314,14 +318,31 @@ export default function WholesaleDayBookTab({
             }}
           />
           {!isDayClosed && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => sheetInputRef.current?.click()}
-              disabled={uploadingSheet}
-            >
-              {uploadingSheet ? '⏳ Uploading...' : '📸 Upload Register Photo'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  if (!aiReady) return addToast('Pehle Super Admin top bar se Gemini AI Key setup karein', 'error')
+                  setAiModalSheet({ sheet: null })
+                }}
+                style={{
+                  background: aiReady ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : 'var(--bg-elevated)',
+                  borderColor: aiReady ? '#6366f1' : 'var(--border)',
+                  color: aiReady ? '#fff' : 'var(--text-muted)'
+                }}
+              >
+                🤖 AI Scan Register Page
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => sheetInputRef.current?.click()}
+                disabled={uploadingSheet}
+              >
+                {uploadingSheet ? '⏳ Uploading...' : '📸 Upload Register Photo'}
+              </button>
+            </>
           )}
           {sheets.length > 0 && (
             <button
@@ -357,13 +378,26 @@ export default function WholesaleDayBookTab({
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <span style={{ fontSize: '0.8rem', fontWeight: 700 }}>
-                📖 {activeSheet.caption || 'Register Page'} ({selectedDate})
+                📖 {activeSheet.caption || 'Register Page'} ({fmtDate(selectedDate)})
               </span>
               <div style={{ display: 'flex', gap: 6 }}>
+                {!isDayClosed && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ background: aiReady ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : 'var(--bg-elevated)', borderColor: aiReady ? '#6366f1' : 'var(--border)', color: aiReady ? '#fff' : 'var(--text-muted)' }}
+                    onClick={() => {
+                      if (!aiReady) return addToast('Pehle Super Admin top bar se Gemini AI Key setup karein', 'error')
+                      setAiModalSheet({ sheet: activeSheet })
+                    }}
+                  >
+                    🤖 AI Scan Sheet
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => onPreviewPhoto(activeSheet.photo_url, `Register ${selectedDate}`)}
+                  onClick={() => onPreviewPhoto(activeSheet.photo_url, `Register ${fmtDate(selectedDate)}`)}
                 >
                   🔍 Full Zoom
                 </button>
@@ -383,7 +417,7 @@ export default function WholesaleDayBookTab({
                 src={activeSheet.photo_url}
                 alt="Physical Day Book Register"
                 style={{ width: '100%', display: 'block', cursor: 'zoom-in' }}
-                onClick={() => onPreviewPhoto(activeSheet.photo_url, `Register ${selectedDate}`)}
+                onClick={() => onPreviewPhoto(activeSheet.photo_url, `Register ${fmtDate(selectedDate)}`)}
               />
             </div>
           </div>
@@ -881,6 +915,19 @@ export default function WholesaleDayBookTab({
             </form>
           </div>
         </div>
+      )}
+      {aiModalSheet && (
+        <WholesaleDayBookAiModal
+          selectedDate={selectedDate}
+          initialSheet={aiModalSheet.sheet}
+          parties={parties}
+          existingSheets={sheets}
+          token={token}
+          addToast={addToast}
+          onClose={() => setAiModalSheet(null)}
+          onSavedAny={onRefresh}
+          onPreviewPhoto={onPreviewPhoto}
+        />
       )}
     </div>
   )

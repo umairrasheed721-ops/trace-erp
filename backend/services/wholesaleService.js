@@ -669,6 +669,79 @@ function analyzeBillSequence(dateStr) {
 }
 
 // ── Sales & Vendor Purchase Bills ────────────────────────────────────────────
+function saveBillLineItems(billId, rawItems) {
+  if (!Array.isArray(rawItems)) return [];
+  db.prepare('DELETE FROM wholesale_bill_items WHERE bill_id = ?').run(Number(billId));
+  const insert = db.prepare(`
+    INSERT INTO wholesale_bill_items (bill_id, line_no, label, qty, rate, expected_amount, written_amount)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  const saved = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    const it = rawItems[i] || {};
+    const label = String(it.label || `Line ${i + 1}`).trim();
+    const qtyVal = Number(it.qty);
+    const rateVal = Number(it.rate);
+    const qty = Number.isFinite(qtyVal) && qtyVal > 0 ? Math.round(qtyVal * 100) / 100 : null;
+    const rate = Number.isFinite(rateVal) && rateVal > 0 ? Math.round(rateVal * 100) / 100 : null;
+    const written = Math.round((Number(it.written_amount) || 0) * 100) / 100;
+    const expected = qty && rate ? Math.round(qty * rate * 100) / 100 : (Math.round((Number(it.expected_amount) || written) * 100) / 100);
+    if (!label && !qty && !rate && written <= 0 && expected <= 0) continue;
+    insert.run(Number(billId), saved.length + 1, label || `Line ${saved.length + 1}`, qty, rate, expected, written);
+    saved.push({ line_no: saved.length + 1, label: label || `Line ${saved.length + 1}`, qty, rate, expected_amount: expected, written_amount: written });
+  }
+  return saved;
+}
+
+function attachLineItemsToBills(bills) {
+  if (!Array.isArray(bills) || bills.length === 0) return bills || [];
+  const ids = bills.map((b) => Number(b.id)).filter((id) => id > 0);
+  if (ids.length === 0) return bills.map((b) => ({ ...b, line_items: [] }));
+
+  const placeholders = ids.map(() => '?').join(',');
+  const itemRows = db.prepare(`
+    SELECT id, bill_id, line_no, label, qty, rate, expected_amount, written_amount
+    FROM wholesale_bill_items
+    WHERE bill_id IN (${placeholders})
+    ORDER BY bill_id ASC, line_no ASC, id ASC
+  `).all(...ids);
+
+  const byBill = new Map();
+  for (const r of itemRows) {
+    if (!byBill.has(r.bill_id)) byBill.set(r.bill_id, []);
+    byBill.get(r.bill_id).push(r);
+  }
+
+  return bills.map((b) => ({
+    ...b,
+    line_items: byBill.get(b.id) || []
+  }));
+}
+
+function syncPartyPhoneIfProvided(party, customerPhone, allowOverwrite = false, actor = '') {
+  const clean = String(customerPhone || '').trim();
+  if (!party || !clean) return;
+  const current = String(party.phone || '').trim();
+  if (!current || (allowOverwrite && current !== clean)) {
+    db.prepare(`
+      UPDATE wholesale_parties
+      SET phone = ?, updated_at = datetime('now', '+5 hours')
+      WHERE id = ?
+    `).run(clean, party.id);
+    if (current && current !== clean) {
+      writeAuditLog({
+        entity_type: 'party',
+        entity_id: party.id,
+        action: 'UPDATE',
+        summary: `Party "${party.name}" phone updated from bill (${current} → ${clean})`,
+        old_snapshot: { phone: current },
+        new_snapshot: { phone: clean },
+        actor
+      });
+    }
+  }
+}
+
 function listBills({ date = '', from = '', to = '', category = 'all', payment_terms = 'all', party_id = '', search = '' } = {}) {
   const clauses = ['1=1'];
   const params = [];
@@ -714,22 +787,30 @@ function listBills({ date = '', from = '', to = '', category = 'all', payment_te
 
   if (search && String(search).trim()) {
     const q = `%${String(search).trim()}%`;
-    clauses.push('(b.bill_number LIKE ? OR COALESCE(p.name, b.party_snapshot_name) LIKE ? OR b.notes LIKE ?)');
-    params.push(q, q, q);
+    clauses.push(`(
+      b.bill_number LIKE ?
+      OR COALESCE(p.name, b.party_snapshot_name) LIKE ?
+      OR b.notes LIKE ?
+      OR COALESCE(b.customer_phone, p.phone, '') LIKE ?
+      OR EXISTS (SELECT 1 FROM wholesale_bill_items bi WHERE bi.bill_id = b.id AND bi.label LIKE ?)
+    )`);
+    params.push(q, q, q, q, q);
   }
 
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT
       b.*,
       COALESCE(p.name, b.party_snapshot_name, CASE WHEN COALESCE(b.is_void, 0) = 1 THEN 'Cancelled / Void Bill' ELSE 'Walk-in Cash' END) AS party_name,
       COALESCE(p.city, '') AS party_city,
-      COALESCE(p.phone, '') AS party_phone
+      COALESCE(NULLIF(b.customer_phone, ''), p.phone, '') AS party_phone
     FROM wholesale_bills b
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
     WHERE ${clauses.join(' AND ')}
     ORDER BY b.bill_date DESC, b.id DESC
     LIMIT 1000
   `).all(...params);
+
+  return attachLineItemsToBills(rows);
 }
 
 function createBill(payload, actor = '') {
@@ -755,14 +836,17 @@ function createBill(payload, actor = '') {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
 
+  const customerPhone = String(payload.customer_phone ?? payload.phone ?? '').trim();
+  let matchedParty = null;
   let partySnapshot = String(payload.party_snapshot_name || '').trim();
   if (partyId) {
-    const party = db.prepare('SELECT id, name, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
-    if (!party) throw new Error('Selected Party nahi mili');
-    if (!isVoid && paymentTerms === 'credit' && !Number(party.initial_balance_confirmed)) {
-      throw new Error(`Credit bill save karne se pehle "${party.name}" ka Initial Balance confirm karna zaroori hai`);
+    matchedParty = db.prepare('SELECT id, name, phone, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
+    if (!matchedParty) throw new Error('Selected Party nahi mili');
+    if (!isVoid && paymentTerms === 'credit' && !Number(matchedParty.initial_balance_confirmed)) {
+      throw new Error(`Credit bill save karne se pehle "${matchedParty.name}" ka Initial Balance confirm karna zaroori hai`);
     }
-    partySnapshot = party.name;
+    partySnapshot = matchedParty.name;
+    syncPartyPhoneIfProvided(matchedParty, customerPhone, Boolean(payload.update_party_phone), actor);
   } else if (isVoid && !partySnapshot) {
     partySnapshot = 'Cancelled / Void Bill';
   }
@@ -770,9 +854,9 @@ function createBill(payload, actor = '') {
   const res = db.prepare(`
     INSERT INTO wholesale_bills (
       bill_date, bill_number, bill_category, payment_terms, party_id,
-      party_snapshot_name, total_amount, is_void, photo_url, notes, created_by
+      party_snapshot_name, customer_phone, total_amount, is_void, photo_url, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     billDate,
     billNumber,
@@ -780,6 +864,7 @@ function createBill(payload, actor = '') {
     paymentTerms,
     partyId,
     partySnapshot,
+    customerPhone,
     Math.round(amount * 100) / 100,
     isVoid,
     String(payload.photo_url || '').trim(),
@@ -788,6 +873,9 @@ function createBill(payload, actor = '') {
   );
 
   const newId = Number(res.lastInsertRowid);
+  if (Array.isArray(payload.line_items) && payload.line_items.length > 0) {
+    saveBillLineItems(newId, payload.line_items);
+  }
   if (isVoid) {
     writeAuditLog({
       entity_type: 'bill',
@@ -799,12 +887,16 @@ function createBill(payload, actor = '') {
     });
   }
 
-  return db.prepare(`
-    SELECT b.*, COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name
+  const created = db.prepare(`
+    SELECT b.*,
+      COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name,
+      COALESCE(p.city, '') AS party_city,
+      COALESCE(NULLIF(b.customer_phone, ''), p.phone, '') AS party_phone
     FROM wholesale_bills b
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
     WHERE b.id = ?
   `).get(newId);
+  return attachLineItemsToBills([created])[0];
 }
 
 function updateBill(id, payload, actor = '') {
@@ -842,17 +934,22 @@ function updateBill(id, payload, actor = '') {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
 
+  const customerPhone = (payload.customer_phone !== undefined || payload.phone !== undefined)
+    ? String(payload.customer_phone ?? payload.phone ?? '').trim()
+    : String(existing.customer_phone || '').trim();
+
   let partySnapshot = String(payload.party_snapshot_name ?? existing.party_snapshot_name).trim();
   if (partyId) {
-    const party = db.prepare('SELECT id, name FROM wholesale_parties WHERE id = ?').get(partyId);
+    const party = db.prepare('SELECT id, name, phone FROM wholesale_parties WHERE id = ?').get(partyId);
     if (!party) throw new Error('Selected Party nahi mili');
     partySnapshot = party.name;
+    syncPartyPhoneIfProvided(party, customerPhone, Boolean(payload.update_party_phone), actor);
   }
 
   db.prepare(`
     UPDATE wholesale_bills
     SET bill_date = ?, bill_number = ?, bill_category = ?, payment_terms = ?,
-        party_id = ?, party_snapshot_name = ?, total_amount = ?, is_void = ?, photo_url = ?,
+        party_id = ?, party_snapshot_name = ?, customer_phone = ?, total_amount = ?, is_void = ?, photo_url = ?,
         notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -862,6 +959,7 @@ function updateBill(id, payload, actor = '') {
     paymentTerms,
     partyId,
     partySnapshot,
+    customerPhone,
     Math.round(amount * 100) / 100,
     isVoid,
     String(payload.photo_url ?? existing.photo_url).trim(),
@@ -869,8 +967,15 @@ function updateBill(id, payload, actor = '') {
     billId
   );
 
+  if (Array.isArray(payload.line_items)) {
+    saveBillLineItems(billId, payload.line_items);
+  }
+
   const updated = db.prepare(`
-    SELECT b.*, COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name
+    SELECT b.*,
+      COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name,
+      COALESCE(p.city, '') AS party_city,
+      COALESCE(NULLIF(b.customer_phone, ''), p.phone, '') AS party_phone
     FROM wholesale_bills b
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
     WHERE b.id = ?
@@ -886,7 +991,7 @@ function updateBill(id, payload, actor = '') {
     actor
   });
 
-  return updated;
+  return attachLineItemsToBills([updated])[0];
 }
 
 function toggleBillVoid(id, actor = '') {
@@ -2228,6 +2333,159 @@ Return ONLY valid JSON with this exact schema:
   };
 }
 
+async function scanDayBookRegister({ image_base64, image_url } = {}) {
+  const settings = getWholesaleAiSettings(false);
+  if (!settings.has_key) {
+    throw new Error('Gemini API Key configured nahi hai. Super Admin "⚙️ AI Key" button se key add karein.');
+  }
+  if (!settings.ai_enabled) {
+    throw new Error('AI Scanner abhi disabled hai.');
+  }
+
+  let mimeType = 'image/jpeg';
+  let base64Body = '';
+  let photoUrl = '';
+
+  if (image_base64 && typeof image_base64 === 'string') {
+    const match = image_base64.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i);
+    if (!match) throw new Error('Valid JPEG, PNG, ya WebP image upload karein');
+    mimeType = match[1].toLowerCase();
+    base64Body = match[2];
+    photoUrl = saveBase64Photo(image_base64, 'ai_daybook');
+  } else if (image_url && typeof image_url === 'string') {
+    const safeName = path.basename(String(image_url).trim());
+    const fullPath = path.join(DB_DIR, 'uploads', 'wholesale', safeName);
+    if (!safeName || !fs.existsSync(fullPath)) {
+      throw new Error('Selected register photo disk par nahi mili');
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    base64Body = fs.readFileSync(fullPath).toString('base64');
+    photoUrl = `/uploads/wholesale/${safeName}`;
+  } else {
+    throw new Error('Day Book register image upload ya select karein');
+  }
+
+  const activeParties = listParties().map((p) => ({
+    id: p.id,
+    name: p.name,
+    city: p.city || '',
+    type: p.party_type
+  }));
+
+  const prompt = `You are a Pakistani wholesale shop accountant reading a handwritten Day Book (Roznamcha / Cash Book / Vasooli & Kharch Register) page.
+Extract EVERY financial IN (Vasooli/Jama) and OUT (Paid/Banam/Expense/Kharch) line visible on this register page into strict JSON.
+
+Existing Parties in Database (match if handwritten name clearly matches a customer/vendor):
+${JSON.stringify(activeParties.slice(0, 250))}
+
+Conventions:
+- "direction": "in" for money received (Jama, Vasooli, Wasooli, Cash IN, Online Received, Party Payment IN) OR "out" for money paid/spent (Banam, Paid, Diya, Vendor Payment, Shop Kharch, Tea, Mazdoori, Kiraya, Petrol, Freight).
+- "payment_mode": "online" if Bank/JazzCash/Easypaisa/IBFT/Meezan/HBL/Transfer/Online is noted; "discount" if Kassar/Rebate/Chhoot/Discount; otherwise "cash".
+- For Shop Expenses (Chai, Mazdoori, Bilty, Kiraya, Utility, General Cash), set matched_party_id: null and put clear label in "description".
+- Convert visible date like "09-12-26" or "09/12/2026" to "YYYY-MM-DD", or "" if unreadable.
+- Extract any bottom page totals written on register into written_total_in and written_total_out (0 if not written).
+
+Return ONLY valid JSON with this exact schema:
+{
+  "sheet_date": "YYYY-MM-DD or ''",
+  "entries": [
+    {
+      "direction": "in" or "out",
+      "payment_mode": "cash" or "online" or "discount",
+      "party_name_raw": "handwritten party/source name or ''",
+      "matched_party_id": number or null,
+      "amount": number,
+      "reference_no": "bank/slip/cheque ref or ''",
+      "description": "short Urdu/English note or expense detail"
+    }
+  ],
+  "written_total_in": number,
+  "written_total_out": number
+}`;
+
+  const apiKey = getSettingValue('gemini_api_key', '').trim();
+  const rawJsonText = await callGeminiGenerateContent({
+    apiKey,
+    model: settings.ai_model,
+    contents: [
+      {
+        parts: [
+          { text: prompt },
+          { inlineData: { mimeType, data: base64Body } }
+        ]
+      }
+    ],
+    responseMimeType: 'application/json',
+    timeoutMs: 28000
+  });
+
+  let parsed = {};
+  try {
+    parsed = JSON.parse(rawJsonText);
+  } catch (_) {
+    const cleaned = rawJsonText.replace(/```json|```/g, '').trim();
+    parsed = JSON.parse(cleaned);
+  }
+
+  const partyMap = new Map(activeParties.map((p) => [Number(p.id), p]));
+  const rawEntries = Array.isArray(parsed.entries) ? parsed.entries : [];
+  let calcIn = 0;
+  let calcOut = 0;
+
+  const entries = rawEntries
+    .map((e, idx) => {
+      const amount = Math.round((Number(e?.amount) || 0) * 100) / 100;
+      if (amount <= 0) return null;
+      const direction = e?.direction === 'out' ? 'out' : 'in';
+      const paymentMode = ['cash', 'online', 'discount'].includes(e?.payment_mode) ? e.payment_mode : 'cash';
+      const mp = e?.matched_party_id ? partyMap.get(Number(e.matched_party_id)) || null : null;
+      if (direction === 'in') calcIn += amount;
+      else calcOut += amount;
+      return {
+        uid: `dbk_${Date.now()}_${idx}`,
+        direction,
+        payment_mode: paymentMode,
+        party_id: mp ? String(mp.id) : '',
+        party_name_raw: String(e?.party_name_raw || '').trim(),
+        matched_party_name: mp ? mp.name : '',
+        amount: String(amount),
+        reference_no: String(e?.reference_no || '').trim(),
+        description: String(e?.description || '').trim()
+      };
+    })
+    .filter(Boolean);
+
+  calcIn = Math.round(calcIn * 100) / 100;
+  calcOut = Math.round(calcOut * 100) / 100;
+  const writtenIn = Math.round((Number(parsed.written_total_in) || 0) * 100) / 100;
+  const writtenOut = Math.round((Number(parsed.written_total_out) || 0) * 100) / 100;
+
+  const mismatches = [];
+  if (writtenIn > 0 && Math.abs(calcIn - writtenIn) > 1) {
+    mismatches.push(`IN Total: Entries ${fmtNum(calcIn)} vs Page Likha ${fmtNum(writtenIn)}`);
+  }
+  if (writtenOut > 0 && Math.abs(calcOut - writtenOut) > 1) {
+    mismatches.push(`OUT Total: Entries ${fmtNum(calcOut)} vs Page Likha ${fmtNum(writtenOut)}`);
+  }
+
+  const sheetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.sheet_date || '')) ? parsed.sheet_date : '';
+
+  return {
+    photo_url: photoUrl,
+    detected_date: sheetDate,
+    written_total_in: writtenIn,
+    written_total_out: writtenOut,
+    calculated_total_in: calcIn,
+    calculated_total_out: calcOut,
+    math_ok: mismatches.length === 0 && entries.length > 0,
+    math_summary: mismatches.length > 0
+      ? mismatches.join(' | ')
+      : `✅ ${entries.length} Entries Detected (IN: Rs. ${fmtNum(calcIn)} | OUT: Rs. ${fmtNum(calcOut)})`,
+    entries
+  };
+}
+
 module.exports = {
   todayPkt,
   todayWeekdayPkt,
@@ -2268,5 +2526,6 @@ module.exports = {
   saveWholesaleAiSettings,
   testGeminiApiKey,
   verifyExtractedBillMath,
-  scanHandwrittenBill
+  scanHandwrittenBill,
+  scanDayBookRegister
 };

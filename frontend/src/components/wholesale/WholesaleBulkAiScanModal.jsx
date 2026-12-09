@@ -18,7 +18,7 @@ function countSameLenDigitDiff(a, b) {
   return diffs
 }
 
-export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, onClose, onApplyCorrection }) {
+export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, onClose, onApplyCorrection, onOpenNewParty }) {
   const mc = data?.math_check || {}
   const photo = data?.photo_url || data?.previewUrl || ''
 
@@ -387,6 +387,30 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                     />
                   )}
                 </div>
+                {isSale && !partyId && onOpenNewParty && (partyNameRaw.trim() || phone.trim()) && (
+                  <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: '2px 8px', fontSize: '0.68rem', color: 'var(--green)', borderColor: 'rgba(34,197,94,0.4)' }}
+                      onClick={() =>
+                        onOpenNewParty(
+                          'cash_customer',
+                          { name: partyNameRaw.trim(), phone: phone.trim(), city: data?.city || '' },
+                          (created) => {
+                            if (created?.id) {
+                              setPartyId(String(created.id))
+                              setPaymentTerms(created.party_type === 'cash_customer' ? 'cash' : 'credit')
+                              if (created.phone) setPhone(created.phone)
+                            }
+                          }
+                        )
+                      }
+                    >
+                      ➕ Save as Cash Customer
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -738,6 +762,7 @@ export default function WholesaleBulkAiScanModal({
             party_name_raw: suggested_bill?.party_name_raw || '',
             matched_party_name: suggested_bill?.matched_party_name || '',
             phone: suggested_bill?.phone || matchedPartyObj?.phone || '',
+            city: suggested_bill?.city || '',
             total_amount: suggested_bill?.total_amount > 0 ? String(suggested_bill.total_amount) : '',
             notes: suggested_bill?.notes || '',
             math_ok: Boolean(math_check?.math_ok),
@@ -812,6 +837,9 @@ export default function WholesaleBulkAiScanModal({
           payment_terms: row.payment_terms,
           party_id: row.party_id ? Number(row.party_id) : null,
           party_snapshot_name: !row.party_id ? (row.party_name_raw || '') : '',
+          customer_phone: row.phone || '',
+          update_party_phone: true,
+          line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
           total_amount: Number(row.total_amount),
           photo_url: row.photo_url,
           notes: row.notes || ''
@@ -1085,6 +1113,47 @@ export default function WholesaleBulkAiScanModal({
                         </select>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                           {renderQuickViewBtn(r, 'Party View')}
+                          {isSale && !r.party_id && (r.party_name_raw || r.phone) && !isBusy && !isSaved && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenNewParty(
+                                  'cash_customer',
+                                  { name: r.party_name_raw || '', phone: r.phone || '', city: r.city || '' },
+                                  (created) => {
+                                    if (created?.id) {
+                                      updateRow(r.uid, {
+                                        party_id: String(created.id),
+                                        matched_party_name: created.name,
+                                        phone: created.phone || r.phone || '',
+                                        payment_terms: created.party_type === 'cash_customer' ? 'cash' : 'credit'
+                                      })
+                                    }
+                                  }
+                                )
+                              }
+                              style={{
+                                marginTop: 3,
+                                padding: '1px 6px',
+                                fontSize: '0.64rem',
+                                fontWeight: 700,
+                                borderRadius: 4,
+                                border: '1px solid rgba(34,197,94,0.4)',
+                                background: 'rgba(34,197,94,0.1)',
+                                color: 'var(--green)',
+                                cursor: 'pointer',
+                                lineHeight: 1.35
+                              }}
+                              title="Prefilled Cash Customer banayein aur is row par auto-select karein"
+                            >
+                              ➕ Save Cash Customer
+                            </button>
+                          )}
+                          {r.phone && (
+                            <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: 3 }}>
+                              📞 {r.phone}
+                            </span>
+                          )}
                           {r.party_name_raw && (
                             <span style={{ fontSize: '0.68rem', color: r.party_id ? 'var(--green)' : '#f59e0b' }}>
                               Read: "{r.party_name_raw}" {!r.party_id && r.payment_terms === 'credit' ? '⚠️ Select party' : ''}
@@ -1127,6 +1196,7 @@ export default function WholesaleBulkAiScanModal({
                                   party_id: r.party_id,
                                   party_name_raw: r.party_name_raw,
                                   phone: r.phone || '',
+                                  city: r.city || '',
                                   notes: r.notes,
                                   party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
                                   photo_url: r.photo_url,
@@ -1208,6 +1278,7 @@ export default function WholesaleBulkAiScanModal({
           parties={parties}
           isSale={isSale}
           onClose={() => setBreakdownData(null)}
+          onOpenNewParty={onOpenNewParty}
           onApplyCorrection={(updatedMc, newTotal, headerFields) => {
             if (breakdownData.row_uid) {
               updateRow(breakdownData.row_uid, {

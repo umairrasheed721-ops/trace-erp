@@ -3,6 +3,8 @@ import {
   todayPktDate,
   shiftPktDate,
   fmtRs,
+  fmtDate,
+  fmtDateTime,
   wsFetch,
   openWhatsAppDirect,
   buildPartyReminderText,
@@ -67,7 +69,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
     const total = targetList.reduce((acc, p) => acc + (Number(p.net_balance) || 0), 0)
     const lines = [
       `📅 *TRACE WHOLESALE — WEEKLY VASOOLI LIST*`,
-      `🗓️ ${data?.today_weekday || ''} (${data?.today_date || todayPktDate()})${isSuperAdmin ? ` | Total Due: *${fmtRs(total)}*` : ` | ${targetList.length} Parties`}`,
+      `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())})${isSuperAdmin ? ` | Total Due: *${fmtRs(total)}*` : ` | ${targetList.length} Parties`}`,
       `━━━━━━━━━━━━━━━━━━━━`,
       ...targetList.map((p, i) => {
         const dayTag = p.vasooli_day ? `[${p.vasooli_day}]` : `[${p.days_since_payment}d]`
@@ -185,7 +187,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                           {p.days_since_payment} days ago
                         </span>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                          {p.last_payment_date ? `Last paid: ${p.last_payment_date}` : 'No payment yet'}
+                          {p.last_payment_date ? `Last paid: ${fmtDate(p.last_payment_date)}` : 'No payment yet'}
                         </div>
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 800, color: 'var(--green)', fontSize: '0.9rem' }}>
@@ -443,7 +445,7 @@ export function WholesaleChequesTab({ token, addToast, isSuperAdmin = false, par
                 filtered.map((c) => (
                   <tr key={c.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
                     <td style={{ padding: '10px 14px', fontWeight: 700 }}>
-                      {c.due_date}
+                      {fmtDate(c.due_date)}
                       {c.is_overdue && <span style={{ marginLeft: 6, fontSize: '0.67rem', background: 'rgba(239,68,68,0.16)', color: 'var(--red)', padding: '2px 6px', borderRadius: 6 }}>OVERDUE</span>}
                       {c.is_due_today && <span style={{ marginLeft: 6, fontSize: '0.67rem', background: 'rgba(245,158,11,0.18)', color: '#f59e0b', padding: '2px 6px', borderRadius: 6 }}>DUE TODAY</span>}
                     </td>
@@ -526,7 +528,7 @@ export function WholesaleAnalyticsTab({ token, addToast }) {
     if (!data) return
     const rowsHtml = (data.daily_rows || []).map((r) => `
       <tr>
-        <td>${r.date}</td>
+        <td>${fmtDate(r.date)}</td>
         <td class="right">${fmtRs(r.cash_sales)}</td>
         <td class="right">${fmtRs(r.credit_sales)}</td>
         <td class="right">${fmtRs(r.purchases)}</td>
@@ -535,11 +537,11 @@ export function WholesaleAnalyticsTab({ token, addToast }) {
         <td class="right">${fmtRs(r.expenses)}</td>
       </tr>
     `).join('')
-    printHtmlDocument(`Wholesale Report (${fromDate} to ${toDate})`, `
+    printHtmlDocument(`Wholesale Report (${fmtDate(fromDate)} to ${fmtDate(toDate)})`, `
       <div class="header">
         <div>
           <div class="brand">🏪 TRACE WHOLESALE — PERIOD SUMMARY REPORT</div>
-          <div class="sub">Period: <strong>${fromDate}</strong> to <strong>${toDate}</strong></div>
+          <div class="sub">Period: <strong>${fmtDate(fromDate)}</strong> to <strong>${fmtDate(toDate)}</strong></div>
         </div>
       </div>
       <div class="cards">
@@ -637,7 +639,7 @@ export function WholesaleAnalyticsTab({ token, addToast }) {
               ) : (
                 data.daily_rows.map((r) => (
                   <tr key={r.date} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
-                    <td style={{ padding: '10px 14px', fontWeight: 700 }}>{r.date}</td>
+                    <td style={{ padding: '10px 14px', fontWeight: 700 }}>{fmtDate(r.date)}</td>
                     <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--green)' }}>{fmtRs(r.cash_sales)}</td>
                     <td style={{ padding: '10px 14px', textAlign: 'right', color: '#f59e0b' }}>{fmtRs(r.credit_sales)}</td>
                     <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--red)' }}>{fmtRs(r.purchases)}</td>
@@ -707,7 +709,7 @@ export function WholesaleAuditTab({ token, addToast }) {
               ) : (
                 logs.map((l) => (
                   <tr key={l.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
-                    <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{l.created_at}</td>
+                    <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{fmtDateTime(l.created_at)}</td>
                     <td style={{ padding: '10px 14px', fontWeight: 700 }}>{l.actor || 'System'}</td>
                     <td style={{ padding: '10px 14px' }}>
                       <span

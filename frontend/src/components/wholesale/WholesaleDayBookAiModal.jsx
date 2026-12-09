@@ -1,0 +1,505 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react'
+import {
+  fmtRs,
+  fmtDate,
+  formatBalanceBadge,
+  wsFetch,
+  compressImageToBase64
+} from './wholesaleHelpers'
+
+export default function WholesaleDayBookAiModal({
+  selectedDate,
+  initialSheet = null,
+  parties = [],
+  existingSheets = [],
+  token,
+  addToast,
+  onClose,
+  onSavedAny,
+  onPreviewPhoto
+}) {
+  const fileInputRef = useRef(null)
+  const [scanning, setScanning] = useState(false)
+  const [savingAll, setSavingAll] = useState(false)
+  const [photoUrl, setPhotoUrl] = useState(initialSheet?.photo_url || '')
+  const [detectedDate, setDetectedDate] = useState('')
+  const [entryDate, setEntryDate] = useState(selectedDate)
+  const [writtenIn, setWrittenIn] = useState(0)
+  const [writtenOut, setWrittenOut] = useState(0)
+  const [attachAsSheet, setAttachAsSheet] = useState(!initialSheet)
+  const [entries, setEntries] = useState([])
+  const [errorMsg, setErrorMsg] = useState('')
+
+  const runScan = async ({ imageBase64 = '', imageUrl = '' }) => {
+    setScanning(true)
+    setErrorMsg('')
+    try {
+      const res = await wsFetch('/daybook/ai-scan', {
+        method: 'POST',
+        token,
+        body: imageBase64 ? { image_base64: imageBase64 } : { image_url: imageUrl }
+      })
+      const d = res.data || {}
+      setPhotoUrl(d.photo_url || imageUrl || '')
+      setDetectedDate(d.detected_date || '')
+      if (d.detected_date) setEntryDate(d.detected_date)
+      setWrittenIn(Number(d.written_total_in) || 0)
+      setWrittenOut(Number(d.written_total_out) || 0)
+      setEntries(
+        (d.entries || []).map((e) => ({
+          ...e,
+          status: 'ready', // 'ready' | 'saving' | 'saved' | 'error'
+          error: ''
+        }))
+      )
+      if (!imageUrl && d.photo_url) {
+        const already = existingSheets.some((s) => s.photo_url === d.photo_url)
+        setAttachAsSheet(!already)
+      }
+      addToast(d.math_summary || '🤖 Day Book page scan complete!', d.math_ok ? 'success' : 'info')
+    } catch (err) {
+      setErrorMsg(err.message || 'Day Book AI scan fail ho gaya')
+      addToast(err.message || 'Day Book AI scan fail ho gaya', 'error')
+    } finally {
+      setScanning(false)
+    }
+  }
+
+  useEffect(() => {
+    if (initialSheet?.photo_url) {
+      runScan({ imageUrl: initialSheet.photo_url })
+    }
+  }, [initialSheet?.photo_url])
+
+  const handleFilePick = async (file) => {
+    if (!file) return
+    try {
+      const b64 = await compressImageToBase64(file, 1500, 0.82)
+      await runScan({ imageBase64: b64 })
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const updateEntry = (uid, patch) => {
+    setEntries((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)))
+  }
+
+  const removeEntry = (uid) => {
+    setEntries((prev) => prev.filter((r) => r.uid !== uid))
+  }
+
+  const addBlankRow = () => {
+    setEntries((prev) => [
+      ...prev,
+      {
+        uid: `dbk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        direction: 'in',
+        payment_mode: 'cash',
+        party_id: '',
+        party_name_raw: '',
+        matched_party_name: '',
+        amount: '',
+        reference_no: '',
+        description: '',
+        status: 'ready',
+        error: ''
+      }
+    ])
+  }
+
+  const totals = useMemo(() => {
+    let calcIn = 0
+    let calcOut = 0
+    let readyCount = 0
+    let savedCount = 0
+    for (const r of entries) {
+      const amt = Number(r.amount) || 0
+      if (r.direction === 'out') calcOut += amt
+      else calcIn += amt
+      if (r.status === 'saved') savedCount += 1
+      else readyCount += 1
+    }
+    const inMismatch = writtenIn > 0 && Math.abs(calcIn - writtenIn) > 1
+    const outMismatch = writtenOut > 0 && Math.abs(calcOut - writtenOut) > 1
+    return { calcIn, calcOut, readyCount, savedCount, inMismatch, outMismatch }
+  }, [entries, writtenIn, writtenOut])
+
+  const ensureSheetAttached = async () => {
+    if (!attachAsSheet || !photoUrl) return
+    const targetDate = entryDate || selectedDate
+    const already = existingSheets.some((s) => s.photo_url === photoUrl && s.sheet_date === targetDate)
+    if (already) return
+    try {
+      await wsFetch('/daybook/sheets', {
+        method: 'POST',
+        token,
+        body: {
+          sheet_date: targetDate,
+          photo_url: photoUrl,
+          caption: `AI Scanned Page (${fmtDate(targetDate)})`
+        }
+      })
+      setAttachAsSheet(false)
+    } catch (_) {}
+  }
+
+  const handleSaveOne = async (row, silent = false) => {
+    const amt = Number(row.amount)
+    if (!Number.isFinite(amt) || amt <= 0) {
+      if (!silent) addToast('Valid amount enter karein', 'error')
+      return false
+    }
+    if (row.payment_mode === 'discount' && !row.party_id) {
+      if (!silent) addToast('Kassar / Discount ke liye Party select karein', 'error')
+      return false
+    }
+    const desc = (row.description || '').trim() || row.party_name_raw || ''
+    if (!row.party_id && !desc) {
+      if (!silent) addToast('Party ya Description zaroori hai', 'error')
+      return false
+    }
+
+    updateEntry(row.uid, { status: 'saving', error: '' })
+    try {
+      await wsFetch('/daybook', {
+        method: 'POST',
+        token,
+        body: {
+          entry_date: entryDate || selectedDate,
+          direction: row.direction,
+          payment_mode: row.payment_mode,
+          amount: amt,
+          party_id: row.party_id ? Number(row.party_id) : null,
+          reference_no: (row.reference_no || '').trim(),
+          description: desc
+        }
+      })
+      updateEntry(row.uid, { status: 'saved', error: '' })
+      if (!silent) {
+        addToast(`✅ ${fmtRs(amt)} Day Book entry save ho gayi!`, 'success')
+        if (onSavedAny) onSavedAny()
+      }
+      return true
+    } catch (err) {
+      updateEntry(row.uid, { status: 'error', error: err.message })
+      if (!silent) addToast(err.message, 'error')
+      return false
+    }
+  }
+
+  const handleSaveAll = async () => {
+    const pending = entries.filter((r) => r.status !== 'saved')
+    if (pending.length === 0) return
+    setSavingAll(true)
+    await ensureSheetAttached()
+    let savedOk = 0
+    for (const r of pending) {
+      const ok = await handleSaveOne(r, true)
+      if (ok) savedOk += 1
+    }
+    setSavingAll(false)
+    if (savedOk > 0) {
+      addToast(`✅ ${savedOk} Day Book entries aur register photo save ho gayin!`, 'success')
+      if (onSavedAny) onSavedAny()
+    } else {
+      addToast('⚠️ Koi entry save nahi ho saki — rows mein red error check karein', 'error')
+    }
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1220, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14 }}>
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: 1280, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* Header */}
+        <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
+              🤖 AI Day Book Register Scanner (Roznamcha IN / OUT)
+            </h3>
+            <p style={{ margin: 0, marginTop: 2, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              Register page ki photo upload karein — AI har Cash/Online IN/OUT, Kharch, aur Party automatically read kar lega.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) handleFilePick(f)
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={scanning || savingAll}
+              style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
+            >
+              {scanning ? '🤖 Scanning Page...' : '📸 Upload / Scan Another Page'}
+            </button>
+            {totals.readyCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleSaveAll}
+                disabled={scanning || savingAll}
+                style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+              >
+                {savingAll ? 'Saving...' : `✅ Save All Entries (${totals.readyCount})`}
+              </button>
+            )}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
+          </div>
+        </div>
+
+        {/* Totals & Date Control Bar */}
+        <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: '0.79rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>Entry Date:</span>
+            <input
+              type="date"
+              className="form-input"
+              style={{ padding: '4px 8px', width: 140 }}
+              value={entryDate}
+              onChange={(e) => setEntryDate(e.target.value)}
+            />
+            {detectedDate && detectedDate !== entryDate && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.7rem', padding: '2px 7px', color: '#f59e0b' }}
+                onClick={() => setEntryDate(detectedDate)}
+              >
+                Use Page Date: {fmtDate(detectedDate)}
+              </button>
+            )}
+          </div>
+
+          <span style={{ fontWeight: 700, color: totals.inMismatch ? 'var(--red)' : 'var(--green)' }}>
+            🟢 IN Total: {fmtRs(totals.calcIn)} {writtenIn > 0 ? `(Page Likha: ${fmtRs(writtenIn)})` : ''}
+          </span>
+          <span style={{ fontWeight: 700, color: totals.outMismatch ? 'var(--red)' : '#f97316' }}>
+            🔴 OUT Total: {fmtRs(totals.calcOut)} {writtenOut > 0 ? `(Page Likha: ${fmtRs(writtenOut)})` : ''}
+          </span>
+
+          {photoUrl && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: 'var(--text-secondary)', marginLeft: 'auto' }}>
+              <input
+                type="checkbox"
+                checked={attachAsSheet}
+                onChange={(e) => setAttachAsSheet(e.target.checked)}
+              />
+              <span>Register photo attach karein</span>
+            </label>
+          )}
+        </div>
+
+        {/* Main Content */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+          {!photoUrl && !scanning && entries.length === 0 ? (
+            <div style={{ padding: 54, textAlign: 'center', color: 'var(--text-muted)' }}>
+              <div style={{ fontSize: '2.5rem', marginBottom: 10 }}>📖</div>
+              <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)' }}>
+                Day Book Register Page ki Photo Upload Karein
+              </div>
+              <p style={{ fontSize: '0.82rem', maxWidth: 460, margin: '8px auto 18px' }}>
+                Handwritten Day Book page par likhi saari Cash IN, Online IN, Party Payments aur Shop Expenses AI automatically list bana kar verify kar dega.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => fileInputRef.current?.click()}
+                style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
+              >
+                📸 Choose Register Page Photo
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: photoUrl ? 'minmax(260px, 34%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
+              {photoUrl && (
+                <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', position: 'sticky', top: 0 }}>
+                  <div style={{ padding: '6px 10px', background: 'var(--bg-elevated)', fontSize: '0.73rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontWeight: 700 }}>📖 Register Page</span>
+                    {onPreviewPhoto && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '2px 7px', fontSize: '0.68rem' }}
+                        onClick={() => onPreviewPhoto(photoUrl, `Day Book Page — ${fmtDate(entryDate)}`)}
+                      >
+                        🔍 Zoom
+                      </button>
+                    )}
+                  </div>
+                  <img src={photoUrl} alt="Register Page" style={{ width: '100%', display: 'block', maxHeight: '68vh', objectFit: 'contain' }} />
+                </div>
+              )}
+
+              <div>
+                {scanning && (
+                  <div style={{ padding: 30, textAlign: 'center', color: '#818cf8', fontWeight: 700 }}>
+                    🤖 Gemini AI register ki entries parh raha hai...
+                  </div>
+                )}
+                {errorMsg && (
+                  <div style={{ padding: 12, marginBottom: 10, borderRadius: 8, background: 'rgba(239,68,68,0.12)', color: 'var(--red)', fontSize: '0.82rem', fontWeight: 700 }}>
+                    ❌ {errorMsg}
+                  </div>
+                )}
+
+                {!scanning && (
+                  <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                      <thead>
+                        <tr style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'left' }}>
+                          <th style={{ padding: '8px 8px', width: 92 }}>IN / OUT</th>
+                          <th style={{ padding: '8px 8px', width: 105 }}>Mode</th>
+                          <th style={{ padding: '8px 8px', minWidth: 185 }}>Party / Walk-in</th>
+                          <th style={{ padding: '8px 8px', width: 105, textAlign: 'right' }}>Amount (Rs)</th>
+                          <th style={{ padding: '8px 8px', minWidth: 150 }}>Description / Ref</th>
+                          <th style={{ padding: '8px 8px', textAlign: 'right', width: 110 }}>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {entries.map((r) => {
+                          const isSaved = r.status === 'saved'
+                          const isSaving = r.status === 'saving'
+                          return (
+                            <tr
+                              key={r.uid}
+                              style={{
+                                borderTop: '1px solid var(--border)',
+                                background: isSaved ? 'rgba(34,197,94,0.06)' : r.status === 'error' ? 'rgba(239,68,68,0.06)' : 'transparent',
+                                opacity: isSaved ? 0.72 : 1
+                              }}
+                            >
+                              <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                                <select
+                                  className="form-select"
+                                  style={{
+                                    padding: '4px 6px', fontSize: '0.74rem', fontWeight: 700,
+                                    color: r.direction === 'in' ? 'var(--green)' : 'var(--red)'
+                                  }}
+                                  value={r.direction}
+                                  disabled={isSaved || isSaving}
+                                  onChange={(e) => updateEntry(r.uid, { direction: e.target.value })}
+                                >
+                                  <option value="in">🟢 IN</option>
+                                  <option value="out">🔴 OUT</option>
+                                </select>
+                              </td>
+                              <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                                <select
+                                  className="form-select"
+                                  style={{ padding: '4px 6px', fontSize: '0.74rem' }}
+                                  value={r.payment_mode}
+                                  disabled={isSaved || isSaving}
+                                  onChange={(e) => updateEntry(r.uid, { payment_mode: e.target.value })}
+                                >
+                                  <option value="cash">💵 Cash</option>
+                                  <option value="online">🏦 Online</option>
+                                  <option value="discount">🏷️ Kassar</option>
+                                </select>
+                              </td>
+                              <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                                <select
+                                  className="form-select"
+                                  style={{ padding: '4px 6px', fontSize: '0.75rem' }}
+                                  value={r.party_id}
+                                  disabled={isSaved || isSaving}
+                                  onChange={(e) => updateEntry(r.uid, { party_id: e.target.value })}
+                                >
+                                  <option value="">— Walk-in / Shop Kharch —</option>
+                                  {parties.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name}{p.city ? ` (${p.city})` : ''} — {formatBalanceBadge(p.net_balance).text}
+                                    </option>
+                                  ))}
+                                </select>
+                                {r.party_name_raw && (
+                                  <div style={{ fontSize: '0.67rem', color: r.party_id ? 'var(--green)' : '#f59e0b', marginTop: 2 }}>
+                                    Read: "{r.party_name_raw}"
+                                  </div>
+                                )}
+                              </td>
+                              <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="any"
+                                  className="form-input"
+                                  style={{ padding: '4px 6px', fontSize: '0.8rem', fontWeight: 800, textAlign: 'right' }}
+                                  value={r.amount}
+                                  disabled={isSaved || isSaving}
+                                  onChange={(e) => updateEntry(r.uid, { amount: e.target.value })}
+                                />
+                              </td>
+                              <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                                <input
+                                  className="form-input"
+                                  style={{ padding: '4px 6px', fontSize: '0.75rem' }}
+                                  placeholder="Note / Expense / Ref"
+                                  value={r.description}
+                                  disabled={isSaved || isSaving}
+                                  onChange={(e) => updateEntry(r.uid, { description: e.target.value })}
+                                />
+                                {r.error && (
+                                  <div style={{ color: 'var(--red)', fontSize: '0.68rem', fontWeight: 700, marginTop: 2 }}>{r.error}</div>
+                                )}
+                              </td>
+                              <td style={{ padding: '6px 8px', textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+                                {isSaved ? (
+                                  <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: '0.74rem' }}>✅ Saved</span>
+                                ) : (
+                                  <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      style={{ padding: '3px 7px', fontSize: '0.7rem', background: '#16a34a', borderColor: '#16a34a' }}
+                                      disabled={isSaving}
+                                      onClick={async () => {
+                                        await ensureSheetAttached()
+                                        await handleSaveOne(r)
+                                      }}
+                                    >
+                                      {isSaving ? '...' : '✅'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ padding: '3px 7px', fontSize: '0.7rem' }}
+                                      disabled={isSaving}
+                                      onClick={() => removeEntry(r.uid)}
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                    <div style={{ padding: '8px 10px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={addBlankRow}>
+                        ➕ Add Entry Row
+                      </button>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        Saved: <strong style={{ color: 'var(--green)' }}>{totals.savedCount}</strong> / {entries.length}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -4,6 +4,7 @@ import {
   todayPktDate,
   shiftPktDate,
   fmtRs,
+  fmtDate,
   wsFetch
 } from '../components/wholesale/wholesaleHelpers'
 import WholesaleBillsSection from '../components/wholesale/WholesaleBillsSection'
@@ -233,7 +234,7 @@ export default function WholesaleManager() {
           }}
         >
           <span>
-            ✅ <strong>{selectedDate}</strong> ki reporting close ho chuki hai
+            ✅ <strong>{fmtDate(selectedDate)}</strong> ki reporting close ho chuki hai
             {summary?.closing?.closed_by ? ` (Closed by ${summary.closing.closed_by})` : ''}. Entries locked hain.
           </span>
           <button
@@ -328,7 +329,7 @@ export default function WholesaleManager() {
             {/* Day Book Card */}
             <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 18 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <h3 style={{ margin: 0, fontSize: '0.95rem' }}>📒 Day Book Breakdown ({selectedDate})</h3>
+                <h3 style={{ margin: 0, fontSize: '0.95rem' }}>📒 Day Book Breakdown ({fmtDate(selectedDate)})</h3>
                 <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                   📖 {summary?.register_sheets_count || 0} Register Photos
                 </span>
@@ -414,9 +415,10 @@ export default function WholesaleManager() {
           sequenceCheck={summary?.sequence_check}
           aiReady={Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)}
           onRefresh={refreshAll}
-          onOpenNewParty={(type, prefill = null) => setPartyModal({
+          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
             party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
-            defaultType: type
+            defaultType: type,
+            onCreated
           })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />
@@ -436,9 +438,10 @@ export default function WholesaleManager() {
           parties={parties}
           aiReady={Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)}
           onRefresh={refreshAll}
-          onOpenNewParty={(type, prefill = null) => setPartyModal({
+          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
             party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
-            defaultType: type
+            defaultType: type,
+            onCreated
           })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />
@@ -451,14 +454,16 @@ export default function WholesaleManager() {
           isDayClosed={isDayClosed}
           isAdmin={isAdmin}
           isSuperAdmin={isSuperAdmin}
+          aiReady={Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)}
           token={token}
           addToast={addToast}
           daybookData={daybookData}
           parties={parties}
           onRefresh={refreshAll}
-          onOpenNewParty={(type, prefill = null) => setPartyModal({
+          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
             party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
-            defaultType: type
+            defaultType: type,
+            onCreated
           })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />
@@ -473,9 +478,10 @@ export default function WholesaleManager() {
           token={token}
           addToast={addToast}
           onRefresh={refreshAll}
-          onOpenNewParty={(type, prefill = null) => setPartyModal({
+          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
             party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
-            defaultType: type
+            defaultType: type,
+            onCreated
           })}
           onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
@@ -528,7 +534,10 @@ export default function WholesaleManager() {
           token={token}
           addToast={addToast}
           onClose={() => setPartyModal(null)}
-          onSaved={() => refreshAll()}
+          onSaved={(savedParty) => {
+            refreshAll()
+            if (partyModal.onCreated && savedParty) partyModal.onCreated(savedParty)
+          }}
         />
       )}
 

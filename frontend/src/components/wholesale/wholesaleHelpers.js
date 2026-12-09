@@ -28,6 +28,13 @@ export const fmtDate = (ymd) => {
   return `${m[3]}/${m[2]}/${m[1]}`
 }
 
+export const fmtDateTime = (dtStr) => {
+  const s = String(dtStr || '').trim()
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s]+(\d{2}:\d{2}))?/)
+  if (!m) return s
+  return m[4] ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : `${m[3]}/${m[2]}/${m[1]}`
+}
+
 export const fmtRs = (val) => `Rs. ${Math.round(Number(val) || 0).toLocaleString('en-US')}`
 
 export const formatBalanceBadge = (netBalance) => {
@@ -92,7 +99,7 @@ export function buildPartyReminderText(party) {
   const bal = fmtRs(Math.abs(Number(party.net_balance) || 0))
   const city = party.city ? ` (${party.city})` : ''
   const lastPay = party.last_payment_date
-    ? `Last Payment: ${party.last_payment_date} (${party.days_since_payment || 0} days ago)`
+    ? `Last Payment: ${fmtDate(party.last_payment_date)} (${party.days_since_payment || 0} days ago)`
     : 'No recent payment recorded'
 
   return [

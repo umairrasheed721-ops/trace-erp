@@ -51,6 +51,7 @@ export default function WholesaleBillsSection({
   const [termsFilter, setTermsFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [editingBill, setEditingBill] = useState(null)
+  const [viewingItemsBill, setViewingItemsBill] = useState(null)
 
   const eligibleParties = useMemo(() => {
     return parties.filter((p) =>
@@ -232,6 +233,9 @@ export default function WholesaleBillsSection({
           payment_terms: paymentTerms,
           party_id: partyId ? Number(partyId) : null,
           party_snapshot_name: !partyId ? walkinName.trim() : '',
+          customer_phone: customerPhone.trim(),
+          update_party_phone: true,
+          line_items: Array.isArray(aiScanResult?.math_check?.line_checks) ? aiScanResult.math_check.line_checks : [],
           total_amount: Number(amount),
           photo_url: photoUrl,
           notes: notes.trim()
@@ -445,7 +449,7 @@ export default function WholesaleBillsSection({
               {sequenceCheck.cross_date_duplicates?.length > 0 && (
                 <div style={{ fontSize: '0.78rem', color: '#f97316', fontWeight: 600 }}>
                   ⚠️ Purani Date Par Pehle Se Maujood Bill #:{' '}
-                  {sequenceCheck.cross_date_duplicates.map((c) => `#${c.bill_number} (${c.other_date})`).join(', ')}
+                  {sequenceCheck.cross_date_duplicates.map((c) => `#${c.bill_number} (${fmtDate(c.other_date)})`).join(', ')}
                 </div>
               )}
             </div>
@@ -940,16 +944,38 @@ export default function WholesaleBillsSection({
                       }}
                     >
                       <td style={{ padding: '10px 14px', fontWeight: 700, textDecoration: isVoid ? 'line-through' : 'none' }}>
-                        #{b.bill_number}
-                        {isDup && (
-                          <span style={{ marginLeft: 6, fontSize: '0.65rem', background: 'rgba(239,68,68,0.18)', color: 'var(--red)', padding: '2px 5px', borderRadius: 4 }}>
-                            DUP
-                          </span>
-                        )}
-                        {isReturn && !isVoid && (
-                          <span style={{ marginLeft: 6, fontSize: '0.66rem', background: 'rgba(239,68,68,0.14)', color: 'var(--red)', padding: '2px 6px', borderRadius: 4 }}>
-                            RETURN
-                          </span>
+                        <div>
+                          #{b.bill_number}
+                          {isDup && (
+                            <span style={{ marginLeft: 6, fontSize: '0.65rem', background: 'rgba(239,68,68,0.18)', color: 'var(--red)', padding: '2px 5px', borderRadius: 4 }}>
+                              DUP
+                            </span>
+                          )}
+                          {isReturn && !isVoid && (
+                            <span style={{ marginLeft: 6, fontSize: '0.66rem', background: 'rgba(239,68,68,0.14)', color: 'var(--red)', padding: '2px 6px', borderRadius: 4 }}>
+                              RETURN
+                            </span>
+                          )}
+                        </div>
+                        {Array.isArray(b.line_items) && b.line_items.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setViewingItemsBill(b)}
+                            style={{
+                              marginTop: 4,
+                              padding: '1px 7px',
+                              fontSize: '0.66rem',
+                              fontWeight: 700,
+                              borderRadius: 5,
+                              border: '1px solid rgba(99,102,241,0.35)',
+                              background: 'rgba(99,102,241,0.1)',
+                              color: '#6366f1',
+                              cursor: 'pointer'
+                            }}
+                            title="Click kar ke bill ke saved items aur rates dekhein"
+                          >
+                            🧾 {b.line_items.length} Items
+                          </button>
                         )}
                       </td>
                       <td style={{ padding: '10px 14px' }}>
@@ -1206,6 +1232,7 @@ export default function WholesaleBillsSection({
           parties={parties}
           isSale={isSale}
           onClose={() => setSingleBreakdown(null)}
+          onOpenNewParty={onOpenNewParty}
           onApplyCorrection={(updatedMc, newTotal, headerFields) => {
             if (headerFields.bill_number) setBillNumber(headerFields.bill_number)
             if (headerFields.bill_date) setBillDateOverride(headerFields.bill_date)
@@ -1223,6 +1250,68 @@ export default function WholesaleBillsSection({
             addToast(`✅ Bill #${headerFields.bill_number || billNumber} ki corrections apply ho gayin!`, 'success')
           }}
         />
+      )}
+
+      {/* Saved Line-Items Modal */}
+      {viewingItemsBill && (
+        <div
+          onClick={() => setViewingItemsBill(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 1250, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: 680, maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+          >
+            <div style={{ padding: '14px 18px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '0.98rem' }}>
+                  🧾 Bill #{viewingItemsBill.bill_number} — {viewingItemsBill.party_name}
+                </h3>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                  Date: {fmtDate(viewingItemsBill.bill_date)} • Total: <strong>{fmtRs(viewingItemsBill.total_amount)}</strong>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {viewingItemsBill.photo_url && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onPreviewPhoto(viewingItemsBill.photo_url, `Bill #${viewingItemsBill.bill_number}`)}
+                  >
+                    🖼️ Photo
+                  </button>
+                )}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setViewingItemsBill(null)}>✕ Close</button>
+              </div>
+            </div>
+            <div style={{ overflowY: 'auto', padding: 16 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                <thead>
+                  <tr style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: '0.71rem', textAlign: 'left' }}>
+                    <th style={{ padding: '8px 10px' }}>#</th>
+                    <th style={{ padding: '8px 10px' }}>Item / Description</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Qty</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Rate</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Formula Total</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Bill Likha</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(viewingItemsBill.line_items || []).map((it, idx) => (
+                    <tr key={it.id || idx} style={{ borderTop: '1px solid var(--border)' }}>
+                      <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>{idx + 1}</td>
+                      <td style={{ padding: '8px 10px', fontWeight: 600 }}>{it.label || '—'}</td>
+                      <td style={{ padding: '8px 10px', textAlign: 'right' }}>{it.qty ?? '—'}</td>
+                      <td style={{ padding: '8px 10px', textAlign: 'right' }}>{it.rate ? fmtRs(it.rate) : '—'}</td>
+                      <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>{fmtRs(it.expected_amount)}</td>
+                      <td style={{ padding: '8px 10px', textAlign: 'right' }}>{fmtRs(it.written_amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

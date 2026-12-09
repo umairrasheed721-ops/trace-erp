@@ -91,6 +91,15 @@ router.post('/bills/ai-scan', async (req, res) => {
   }
 });
 
+router.post('/daybook/ai-scan', async (req, res) => {
+  try {
+    const data = await svc.scanDayBookRegister(req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 function isAdminUser(req) {
   return req.user?.role === 'admin';
 }
