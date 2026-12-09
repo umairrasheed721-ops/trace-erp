@@ -1,10 +1,22 @@
 import React, { useState, useRef, useMemo } from 'react'
 import {
   fmtRs,
+  fmtDate,
   formatBalanceBadge,
   wsFetch,
   compressImageToBase64
 } from './wholesaleHelpers'
+
+function countSameLenDigitDiff(a, b) {
+  const sa = String(Math.round(Number(a) || 0))
+  const sb = String(Math.round(Number(b) || 0))
+  if (!sa || !sb || sa === sb || sa.length !== sb.length) return 99
+  let diffs = 0
+  for (let i = 0; i < sa.length; i++) {
+    if (sa[i] !== sb[i]) diffs += 1
+  }
+  return diffs
+}
 
 export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, onClose, onApplyCorrection }) {
   const mc = data?.math_check || {}
@@ -76,10 +88,48 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     const newBillTotal = Math.round((baseSum + extra) * 100) / 100
     const grandTotal = Math.round((newBillTotal + prev) * 100) / 100
 
-    const totalMismatch = evaluatedLines.length > 0 && parchiTotal > 0 && Math.abs(newBillTotal - parchiTotal) > 1
+    const totalDiff = Math.round((newBillTotal - parchiTotal) * 100) / 100
+    const totalMismatch = evaluatedLines.length > 0 && parchiTotal > 0 && Math.abs(totalDiff) > 1
+    let suspectCount = 0
+    const linesWithSuspects = evaluatedLines.map((ev) => {
+      const suspectClues = []
+      if (totalMismatch && ev.line_ok) {
+        const targetAmount = Math.round((ev.expected_amount - totalDiff) * 100) / 100
+        if (ev.expected_amount > 0 && Math.abs(ev.expected_amount - totalDiff) <= 1) {
+          suspectClues.push({
+            type: 'remove',
+            label: `Line Skip/Duplicate (${fmtNumLocal(ev.expected_amount)})`,
+            expected: 0
+          })
+        }
+        if (ev.qty > 0 && ev.rate > 0 && targetAmount > 0) {
+          const candRate = Math.round((targetAmount / ev.qty) * 100) / 100
+          if (Number.isInteger(candRate) && candRate > 0 && countSameLenDigitDiff(ev.rate, candRate) === 1) {
+            suspectClues.push({
+              type: 'rate',
+              label: `Rate ${fmtNumLocal(candRate)}`,
+              value: candRate,
+              expected: targetAmount
+            })
+          }
+          const candQty = Math.round((targetAmount / ev.rate) * 100) / 100
+          if (Number.isInteger(candQty) && candQty > 0 && countSameLenDigitDiff(ev.qty, candQty) === 1) {
+            suspectClues.push({
+              type: 'qty',
+              label: `Qty ${candQty}`,
+              value: candQty,
+              expected: targetAmount
+            })
+          }
+        }
+      }
+      if (suspectClues.length > 0) suspectCount += 1
+      return { ...ev, suspectClues }
+    })
+
     if (totalMismatch) {
       mismatches.push(
-        `Parchi Total Farq: Lines ka sahi total Rs. ${fmtNumLocal(newBillTotal)} banta hai, parchi par Rs. ${fmtNumLocal(parchiTotal)} likha hai (Farq: Rs. ${fmtNumLocal(Math.abs(newBillTotal - parchiTotal))})`
+        `Parchi Total Farq: Lines ka sahi total Rs. ${fmtNumLocal(newBillTotal)} banta hai, parchi par Rs. ${fmtNumLocal(parchiTotal)} likha hai (Farq: Rs. ${fmtNumLocal(Math.abs(totalDiff))})`
       )
     }
 
@@ -99,9 +149,11 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     }
 
     return {
-      evaluatedLines,
+      evaluatedLines: linesWithSuspects,
       mismatches,
       totalMismatch,
+      totalDiff,
+      suspectCount,
       parchiTotal,
       sumCalculated: Math.round(sumCalculated * 100) / 100,
       sumWritten: Math.round(sumWritten * 100) / 100,
@@ -247,7 +299,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                     style={{ fontSize: '0.67rem', color: '#f59e0b', marginTop: 2, cursor: 'pointer', textDecoration: 'underline' }}
                     title="Click to apply date read from bill"
                   >
-                    Parchi Date: {data.detected_date} (Use)
+                    Parchi Date: {fmtDate(data.detected_date)} (Use)
                   </div>
                 )}
               </div>
@@ -355,7 +407,14 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 border: `1px solid ${computed.mathOk ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)'}`
               }}
             >
-              {computed.mathSummary}
+              <div>{computed.mathSummary}</div>
+              {computed.totalMismatch && (
+                <div style={{ marginTop: 4, fontSize: '0.73rem', fontWeight: 600, color: computed.suspectCount > 0 ? '#d97706' : 'var(--text-secondary)' }}>
+                  {computed.suspectCount > 0
+                    ? `🟠 Neeche ${computed.suspectCount} suspect line(s) Amber highlight ki gayi hain jahan 1-digit farq se Rs. ${fmtNumLocal(Math.abs(computed.totalDiff))} ka difference aa sakta hai.`
+                    : `ℹ️ Koi single-line 1-digit match nahi mila — har line parchi se milayein ya agar parchi ka total khud ghalat jama hua hai to "Use Formula" dabayein.`}
+                </div>
+              )}
             </div>
 
             {/* Editable Lines Table */}
@@ -382,8 +441,20 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                     ) : (
                       computed.evaluatedLines.map((ev, idx) => {
                         const rawLine = lines[idx]
+                        const isSuspect = ev.line_ok && ev.suspectClues?.length > 0
+                        const rowBg = !ev.line_ok
+                          ? 'rgba(239,68,68,0.08)'
+                          : isSuspect
+                            ? 'rgba(245,158,11,0.11)'
+                            : 'transparent'
+                        const leftBorder = !ev.line_ok
+                          ? '3px solid var(--red)'
+                          : isSuspect
+                            ? '3px solid #f59e0b'
+                            : '3px solid transparent'
                         return (
-                          <tr key={ev.id} style={{ borderTop: '1px solid var(--border)', background: ev.line_ok ? 'transparent' : 'rgba(239,68,68,0.06)' }}>
+                          <React.Fragment key={ev.id}>
+                          <tr style={{ borderTop: '1px solid var(--border)', borderLeft: leftBorder, background: rowBg }}>
                             <td style={{ padding: '6px 8px' }}>
                               <input
                                 className="form-input"
@@ -416,7 +487,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                                 placeholder="Price"
                               />
                             </td>
-                            <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                            <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', color: !ev.line_ok ? 'var(--red)' : isSuspect ? '#d97706' : undefined }}>
                               {fmtRs(ev.expected_amount)}
                             </td>
                             <td style={{ padding: '6px 6px' }}>
@@ -427,14 +498,16 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                                 className="form-input"
                                 style={{
                                   padding: '4px 6px', fontSize: '0.77rem', textAlign: 'right', fontWeight: 700,
-                                  color: ev.line_ok ? 'var(--text-primary)' : 'var(--red)'
+                                  color: !ev.line_ok ? 'var(--red)' : isSuspect ? '#d97706' : 'var(--text-primary)'
                                 }}
                                 value={rawLine.written_amount}
                                 onChange={(e) => updateLine(ev.id, 'written_amount', e.target.value)}
                               />
                             </td>
                             <td style={{ padding: '6px 6px', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                              <span style={{ marginRight: 4 }}>{ev.line_ok ? '✅' : '🔴'}</span>
+                              <span style={{ marginRight: 4 }} title={!ev.line_ok ? 'Formula mismatch' : isSuspect ? 'Possible total difference source' : 'Verified'}>
+                                {!ev.line_ok ? '🔴' : isSuspect ? '🟠' : '✅'}
+                              </span>
                               <button
                                 type="button"
                                 onClick={() => removeLine(ev.id)}
@@ -445,6 +518,42 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                               </button>
                             </td>
                           </tr>
+                          {isSuspect && (
+                            <tr style={{ background: 'rgba(245,158,11,0.08)', borderLeft: '3px solid #f59e0b' }}>
+                              <td colSpan={6} style={{ padding: '4px 10px 7px', fontSize: '0.72rem', color: '#b45309' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <span style={{ fontWeight: 700 }}>
+                                    🟠 Suspect Difference ({fmtRs(Math.abs(computed.totalDiff))}):
+                                  </span>
+                                  {ev.suspectClues.map((clue, cIdx) => (
+                                    <button
+                                      key={cIdx}
+                                      type="button"
+                                      onClick={() => {
+                                        if (clue.type === 'remove') removeLine(ev.id)
+                                        else if (clue.type === 'rate') updateLine(ev.id, 'rate', clue.value)
+                                        else if (clue.type === 'qty') updateLine(ev.id, 'qty', clue.value)
+                                      }}
+                                      style={{
+                                        border: '1px solid rgba(245,158,11,0.45)',
+                                        background: 'rgba(245,158,11,0.18)',
+                                        color: '#b45309',
+                                        borderRadius: 6,
+                                        padding: '2px 8px',
+                                        fontSize: '0.7rem',
+                                        fontWeight: 700,
+                                        cursor: 'pointer'
+                                      }}
+                                      title="Parchi par check kar ke 1-click apply karein"
+                                    >
+                                      Apply {clue.label} {clue.type !== 'remove' ? `(= ${fmtRs(clue.expected)})` : ''}
+                                    </button>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                          </React.Fragment>
                         )
                       })
                     )}
@@ -877,7 +986,7 @@ export default function WholesaleBulkAiScanModal({
                         />
                         {r.detected_date && r.detected_date !== r.bill_date && (
                           <div style={{ fontSize: '0.65rem', color: '#f59e0b', marginTop: 2 }}>
-                            Parchi: {r.detected_date}
+                            Parchi: {fmtDate(r.detected_date)}
                           </div>
                         )}
                       </td>

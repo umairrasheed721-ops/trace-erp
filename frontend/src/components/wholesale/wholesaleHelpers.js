@@ -21,6 +21,13 @@ export const shiftPktDate = (ymd, deltaDays) => {
   return dt.toISOString().slice(0, 10)
 }
 
+export const fmtDate = (ymd) => {
+  const s = String(ymd || '').trim()
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!m) return s
+  return `${m[3]}/${m[2]}/${m[1]}`
+}
+
 export const fmtRs = (val) => `Rs. ${Math.round(Number(val) || 0).toLocaleString('en-US')}`
 
 export const formatBalanceBadge = (netBalance) => {

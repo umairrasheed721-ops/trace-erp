@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef } from 'react'
 import {
   fmtRs,
+  fmtDate,
   formatBalanceBadge,
   wsFetch,
   compressImageToBase64,
@@ -847,7 +848,7 @@ export default function WholesaleBillsSection({
                   {aiScanResult.suggested_bill?.matched_party_name
                     ? ` → Matched: ✅ ${aiScanResult.suggested_bill.matched_party_name}`
                     : ' (⚠️ DB mein exact match nahi mili — dropdown se select karein ya "+ New" banayein)'}
-                  {aiScanResult.suggested_bill?.bill_date ? ` • Parchi Date: ${aiScanResult.suggested_bill.bill_date}` : ''}
+                  {aiScanResult.suggested_bill?.bill_date ? ` • Parchi Date: ${fmtDate(aiScanResult.suggested_bill.bill_date)}` : ''}
                 </div>
               </div>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAiScanResult(null)}>✕ Dismiss</button>
