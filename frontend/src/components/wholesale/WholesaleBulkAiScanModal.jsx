@@ -15,12 +15,13 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
   const [paymentTerms, setPaymentTerms] = useState(() => (data?.payment_terms === 'cash' ? 'cash' : 'credit'))
   const [partyId, setPartyId] = useState(() => (data?.party_id ? String(data.party_id) : ''))
   const [partyNameRaw, setPartyNameRaw] = useState(() => data?.party_name_raw || '')
+  const [phone, setPhone] = useState(() => data?.phone || '')
   const [notes, setNotes] = useState(() => data?.notes || '')
 
   const eligibleParties = useMemo(() => {
     return (parties || []).filter((p) =>
       isSale
-        ? p.party_type === 'customer' || p.party_type === 'both'
+        ? p.party_type === 'customer' || p.party_type === 'cash_customer' || p.party_type === 'both'
         : p.party_type === 'vendor' || p.party_type === 'both'
     )
   }, [parties, isSale])
@@ -37,6 +38,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
   })
   const [extraCharges, setExtraCharges] = useState(() => Number(mc.extra_charges_detected) || 0)
   const [prevBalance, setPrevBalance] = useState(() => Number(mc.previous_balance_detected) || 0)
+  const [writtenOnBill, setWrittenOnBill] = useState(() => Number(mc.written_new_bill_total) || 0)
 
   const computed = useMemo(() => {
     const mismatches = []
@@ -69,9 +71,18 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
 
     const extra = Math.max(0, Number(extraCharges) || 0)
     const prev = Math.max(0, Number(prevBalance) || 0)
+    const parchiTotal = Math.max(0, Number(writtenOnBill) || 0)
     const baseSum = evaluatedLines.length > 0 ? sumCalculated : (Number(mc.written_new_bill_total || mc.calculated_new_bill_total) || 0)
     const newBillTotal = Math.round((baseSum + extra) * 100) / 100
     const grandTotal = Math.round((newBillTotal + prev) * 100) / 100
+
+    const totalMismatch = evaluatedLines.length > 0 && parchiTotal > 0 && Math.abs(newBillTotal - parchiTotal) > 1
+    if (totalMismatch) {
+      mismatches.push(
+        `Parchi Total Farq: Lines ka sahi total Rs. ${fmtNumLocal(newBillTotal)} banta hai, parchi par Rs. ${fmtNumLocal(parchiTotal)} likha hai (Farq: Rs. ${fmtNumLocal(Math.abs(newBillTotal - parchiTotal))})`
+      )
+    }
+
     const mathOk = mismatches.length === 0 && newBillTotal > 0
 
     let mathSummary = ''
@@ -90,6 +101,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     return {
       evaluatedLines,
       mismatches,
+      totalMismatch,
+      parchiTotal,
       sumCalculated: Math.round(sumCalculated * 100) / 100,
       sumWritten: Math.round(sumWritten * 100) / 100,
       extra,
@@ -99,7 +112,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       mathOk,
       mathSummary
     }
-  }, [lines, extraCharges, prevBalance, mc.written_new_bill_total, mc.calculated_new_bill_total])
+  }, [lines, extraCharges, prevBalance, writtenOnBill, mc.written_new_bill_total, mc.calculated_new_bill_total])
 
   if (!data) return null
 
@@ -150,7 +163,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       sum_line_totals: computed.sumCalculated,
       written_subtotal: computed.sumWritten,
       calculated_new_bill_total: computed.newBillTotal,
-      written_new_bill_total: computed.newBillTotal,
+      written_new_bill_total: computed.parchiTotal > 0 ? computed.parchiTotal : computed.newBillTotal,
       extra_charges_detected: computed.extra,
       previous_balance_detected: computed.prev,
       written_grand_total: computed.grandTotal,
@@ -165,6 +178,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         party_id: partyId,
         matched_party_name: selectedPartyObj ? selectedPartyObj.name : '',
         party_name_raw: partyNameRaw.trim(),
+        phone: phone.trim(),
         notes: notes.trim()
       })
     }
@@ -283,13 +297,16 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                     onChange={(e) => {
                       const val = e.target.value
                       setPartyId(val)
-                      if (val && paymentTerms === 'cash') setPaymentTerms('credit')
+                      if (val) {
+                        const p = eligibleParties.find((x) => String(x.id) === String(val))
+                        setPaymentTerms(p?.party_type === 'cash_customer' ? 'cash' : 'credit')
+                      }
                     }}
                   >
-                    <option value="">{paymentTerms === 'cash' ? '— Walk-in Cash —' : '— Select Party —'}</option>
+                    <option value="">{paymentTerms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}</option>
                     {eligibleParties.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}{p.city ? ` (${p.city})` : ''} — {formatBalanceBadge(p.net_balance).text}
+                        {p.name}{p.city ? ` (${p.city})` : ''} {p.party_type === 'cash_customer' ? '[CASH]' : `— ${formatBalanceBadge(p.net_balance).text}`}
                       </option>
                     ))}
                   </select>
@@ -297,12 +314,23 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                     <input
                       className="form-input"
                       style={{ padding: '5px 8px', fontSize: '0.8rem', width: 135 }}
-                      placeholder="Walk-in name"
+                      placeholder="Customer name"
                       value={partyNameRaw}
                       onChange={(e) => setPartyNameRaw(e.target.value)}
                     />
                   )}
                 </div>
+              </div>
+
+              <div>
+                <label className="form-label" style={{ fontSize: '0.7rem' }}>Phone # (Optional)</label>
+                <input
+                  className="form-input"
+                  style={{ padding: '5px 8px', fontSize: '0.8rem' }}
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="03001234567"
+                />
               </div>
 
               <div>
@@ -459,6 +487,37 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                   onChange={(e) => setPrevBalance(e.target.value)}
                 />
               </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: computed.totalMismatch ? 'var(--red)' : 'var(--text-secondary)', fontWeight: computed.totalMismatch ? 700 : 400 }}>
+                  {computed.totalMismatch ? '🔴 Parchi Par Likha Total (Mismatch!):' : 'Parchi Par Likha Total:'}
+                </span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {computed.totalMismatch && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setWrittenOnBill(computed.newBillTotal)}
+                      style={{ fontSize: '0.7rem', padding: '3px 8px', color: 'var(--green)', borderColor: 'rgba(34,197,94,0.4)' }}
+                      title="Sahi Formula Total ko Parchi Total par sync karein"
+                    >
+                      Use Formula ({fmtRs(computed.newBillTotal)})
+                    </button>
+                  )}
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="form-input"
+                    style={{
+                      width: 130, padding: '4px 8px', textAlign: 'right', fontWeight: 700,
+                      color: computed.totalMismatch ? 'var(--red)' : 'var(--text-primary)',
+                      borderColor: computed.totalMismatch ? 'var(--red)' : undefined
+                    }}
+                    value={writtenOnBill}
+                    onChange={(e) => setWrittenOnBill(e.target.value)}
+                  />
+                </div>
+              </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 2, fontSize: '0.94rem' }}>
                 <span style={{ fontWeight: 800 }}>✅ Aaj Ka Corrected Bill Total:</span>
                 <strong style={{ color: 'var(--green)', fontSize: '1.02rem' }}>{fmtRs(computed.newBillTotal)}</strong>
@@ -514,7 +573,7 @@ export default function WholesaleBulkAiScanModal({
   const eligibleParties = useMemo(() => {
     return parties.filter((p) =>
       isSale
-        ? p.party_type === 'customer' || p.party_type === 'both'
+        ? p.party_type === 'customer' || p.party_type === 'cash_customer' || p.party_type === 'both'
         : p.party_type === 'vendor' || p.party_type === 'both'
     )
   }, [parties, isSale])
@@ -550,6 +609,7 @@ export default function WholesaleBulkAiScanModal({
             party_id: suggested_bill?.party_id ? String(suggested_bill.party_id) : '',
             party_name_raw: suggested_bill?.party_name_raw || '',
             matched_party_name: suggested_bill?.matched_party_name || '',
+            phone: suggested_bill?.phone || '',
             total_amount: suggested_bill?.total_amount > 0 ? String(suggested_bill.total_amount) : '',
             notes: suggested_bill?.notes || '',
             math_ok: Boolean(math_check?.math_ok),
@@ -843,14 +903,21 @@ export default function WholesaleBulkAiScanModal({
                           style={{ padding: '5px 7px', fontSize: '0.78rem' }}
                           value={r.party_id}
                           disabled={isBusy || isSaved}
-                          onChange={(e) => updateRow(r.uid, { party_id: e.target.value })}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            const p = eligibleParties.find((x) => String(x.id) === String(val))
+                            updateRow(r.uid, {
+                              party_id: val,
+                              ...(p ? { payment_terms: p.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
+                            })
+                          }}
                         >
                           <option value="">
-                            {r.payment_terms === 'cash' ? '— Walk-in Cash —' : '— Select Party —'}
+                            {r.payment_terms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}
                           </option>
                           {eligibleParties.map((p) => (
                             <option key={p.id} value={p.id}>
-                              {p.name}{p.city ? ` (${p.city})` : ''} — {formatBalanceBadge(p.net_balance).text}
+                              {p.name}{p.city ? ` (${p.city})` : ''} {p.party_type === 'cash_customer' ? '[CASH]' : `— ${formatBalanceBadge(p.net_balance).text}`}
                             </option>
                           ))}
                         </select>
@@ -892,6 +959,7 @@ export default function WholesaleBulkAiScanModal({
                                 payment_terms: r.payment_terms,
                                 party_id: r.party_id,
                                 party_name_raw: r.party_name_raw,
+                                phone: r.phone || '',
                                 notes: r.notes,
                                 party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
                                 photo_url: r.photo_url,
@@ -980,6 +1048,7 @@ export default function WholesaleBulkAiScanModal({
                 party_id: headerFields.party_id,
                 matched_party_name: headerFields.matched_party_name,
                 party_name_raw: headerFields.party_name_raw,
+                phone: headerFields.phone || '',
                 notes: headerFields.notes,
                 total_amount: String(newTotal),
                 math_ok: updatedMc.math_ok,

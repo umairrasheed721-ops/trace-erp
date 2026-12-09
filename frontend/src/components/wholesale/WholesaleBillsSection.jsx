@@ -35,6 +35,7 @@ export default function WholesaleBillsSection({
   const [paymentTerms, setPaymentTerms] = useState(isSale ? 'cash' : 'credit')
   const [partyId, setPartyId] = useState('')
   const [walkinName, setWalkinName] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
   const [amount, setAmount] = useState('')
   const [notes, setNotes] = useState('')
   const [photoUrl, setPhotoUrl] = useState('')
@@ -52,7 +53,7 @@ export default function WholesaleBillsSection({
   const eligibleParties = useMemo(() => {
     return parties.filter((p) =>
       isSale
-        ? p.party_type === 'customer' || p.party_type === 'both'
+        ? p.party_type === 'customer' || p.party_type === 'cash_customer' || p.party_type === 'both'
         : p.party_type === 'vendor' || p.party_type === 'both'
     )
   }, [parties, isSale])
@@ -166,10 +167,11 @@ export default function WholesaleBillsSection({
           setPartyId(String(suggested_bill.party_id))
         } else {
           setPartyId('')
-          if (suggested_bill.party_name_raw && suggested_bill.payment_terms === 'cash') {
+          if (suggested_bill.party_name_raw) {
             setWalkinName(suggested_bill.party_name_raw)
           }
         }
+        if (suggested_bill.phone) setCustomerPhone(suggested_bill.phone)
         if (suggested_bill.total_amount > 0) setAmount(String(suggested_bill.total_amount))
         if (suggested_bill.notes) setNotes(suggested_bill.notes)
       }
@@ -237,7 +239,10 @@ export default function WholesaleBillsSection({
       setNotes('')
       setPhotoUrl('')
       setAiScanResult(null)
-      if (paymentTerms === 'cash' && !partyId) setWalkinName('')
+      if (paymentTerms === 'cash' && !partyId) {
+        setWalkinName('')
+        setCustomerPhone('')
+      }
       await onRefresh()
       if (billNoRef.current) billNoRef.current.focus()
     } catch (err) {
@@ -562,9 +567,12 @@ export default function WholesaleBillsSection({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => onOpenNewParty(isSale ? 'customer' : 'vendor')}
+                onClick={() => onOpenNewParty(
+                  isSale ? (paymentTerms === 'cash' ? 'cash_customer' : 'customer') : 'vendor',
+                  { name: walkinName.trim(), phone: customerPhone.trim() }
+                )}
               >
-                ➕ New {isSale ? 'Customer' : 'Vendor'}
+                ➕ New {isSale ? (paymentTerms === 'cash' ? 'Cash Customer' : 'Customer') : 'Vendor'}
               </button>
             </div>
           </div>
@@ -664,33 +672,56 @@ export default function WholesaleBillsSection({
                   onChange={(e) => {
                     const val = e.target.value
                     setPartyId(val)
-                    if (val && paymentTerms === 'cash') {
-                      setPaymentTerms('credit')
+                    if (val) {
+                      const chosen = eligibleParties.find((x) => String(x.id) === String(val))
+                      setPaymentTerms(chosen?.party_type === 'cash_customer' ? 'cash' : 'credit')
                     }
                   }}
                   required={paymentTerms === 'credit'}
                   style={{ flex: 1 }}
                 >
                   <option value="">
-                    {paymentTerms === 'cash' ? '— Walk-in Cash —' : `— Select ${isSale ? 'Customer' : 'Vendor'} —`}
+                    {paymentTerms === 'cash' ? '— Select Cash Customer (or New) —' : `— Select ${isSale ? 'Customer' : 'Vendor'} —`}
                   </option>
                   {eligibleParties.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}{p.city ? ` (${p.city})` : ''} — Running Bal: {formatBalanceBadge(p.net_balance).text}
+                      {p.name}{p.city ? ` (${p.city})` : ''} {p.party_type === 'cash_customer' ? '[CASH]' : `— Running Bal: ${formatBalanceBadge(p.net_balance).text}`}
                     </option>
                   ))}
                 </select>
                 {paymentTerms === 'cash' && !partyId && (
-                  <input
-                    className="form-input"
-                    placeholder="Customer name (optional)"
-                    value={walkinName}
-                    onChange={(e) => setWalkinName(e.target.value)}
-                    style={{ width: 165 }}
-                  />
+                  <>
+                    <input
+                      className="form-input"
+                      placeholder="Cash Customer name"
+                      value={walkinName}
+                      onChange={(e) => setWalkinName(e.target.value)}
+                      style={{ width: 150 }}
+                    />
+                    <input
+                      className="form-input"
+                      placeholder="📞 Phone (opt)"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      style={{ width: 120 }}
+                    />
+                  </>
                 )}
               </div>
-              {paymentTerms === 'cash' && partyId && (
+              {paymentTerms === 'cash' && !partyId && walkinName.trim() && (
+                <div style={{ marginTop: 6, fontSize: '0.73rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: '#f59e0b' }}>💡 "{walkinName.trim()}" ka Cash Profile banayein taake iski Worth track ho:</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '2px 8px', fontSize: '0.7rem', color: 'var(--green)', borderColor: 'rgba(34,197,94,0.4)' }}
+                    onClick={() => onOpenNewParty('cash_customer', { name: walkinName.trim(), phone: customerPhone.trim() })}
+                  >
+                    ➕ Save as Cash Customer
+                  </button>
+                </div>
+              )}
+              {paymentTerms === 'cash' && partyId && selectedPartyObj?.party_type !== 'cash_customer' && (
                 <div style={{ marginTop: 6, fontSize: '0.73rem', color: '#f59e0b', fontWeight: 600 }}>
                   ⚠️ Note: "💵 Cash" bill naqad paid hota hai is liye Party ke Running Balance mein add nahi hoga. Khate mein add karne ke liye "📒 Credit" select karein.
                 </div>
@@ -801,6 +832,7 @@ export default function WholesaleBillsSection({
                       payment_terms: paymentTerms,
                       party_id: partyId,
                       party_name_raw: aiScanResult.suggested_bill?.party_name_raw || walkinName,
+                      phone: customerPhone || aiScanResult.suggested_bill?.phone || '',
                       notes: notes,
                       party_label: aiScanResult.suggested_bill?.matched_party_name || aiScanResult.suggested_bill?.party_name_raw || 'Walk-in Cash',
                       photo_url: photoUrl,
@@ -1169,6 +1201,7 @@ export default function WholesaleBillsSection({
               setPartyId('')
               if (headerFields.party_name_raw) setWalkinName(headerFields.party_name_raw)
             }
+            if (headerFields.phone !== undefined) setCustomerPhone(headerFields.phone)
             setNotes(headerFields.notes || '')
             setAmount(String(newTotal))
             setAiScanResult((prev) => (prev ? { ...prev, math_check: updatedMc } : prev))

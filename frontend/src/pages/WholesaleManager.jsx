@@ -403,7 +403,10 @@ export default function WholesaleManager() {
           sequenceCheck={summary?.sequence_check}
           aiReady={Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)}
           onRefresh={refreshAll}
-          onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
+          onOpenNewParty={(type, prefill = null) => setPartyModal({
+            party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
+            defaultType: type
+          })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />
       )}
@@ -422,7 +425,10 @@ export default function WholesaleManager() {
           parties={parties}
           aiReady={Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)}
           onRefresh={refreshAll}
-          onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
+          onOpenNewParty={(type, prefill = null) => setPartyModal({
+            party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
+            defaultType: type
+          })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />
       )}
@@ -439,7 +445,10 @@ export default function WholesaleManager() {
           daybookData={daybookData}
           parties={parties}
           onRefresh={refreshAll}
-          onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
+          onOpenNewParty={(type, prefill = null) => setPartyModal({
+            party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
+            defaultType: type
+          })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />
       )}
@@ -453,7 +462,10 @@ export default function WholesaleManager() {
           token={token}
           addToast={addToast}
           onRefresh={refreshAll}
-          onOpenNewParty={(type) => setPartyModal({ party: null, defaultType: type })}
+          onOpenNewParty={(type, prefill = null) => setPartyModal({
+            party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
+            defaultType: type
+          })}
           onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />

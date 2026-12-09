@@ -16,48 +16,60 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
     city: initialParty?.city || '',
     party_type: initialParty?.party_type || defaultType,
     // Start EMPTY on create so operator MUST explicitly enter the party's Initial Balance
-    opening_balance: isEdit ? (initialParty?.opening_balance ?? '') : '',
-    opening_balance_type: isEdit ? (initialParty?.opening_balance_type || 'receivable') : '',
-    confirm_zero_balance: isEdit && Number(initialParty?.opening_balance) === 0,
+    opening_balance: isEdit ? (initialParty?.opening_balance ?? '') : (defaultType === 'cash_customer' ? 0 : ''),
+    opening_balance_type: isEdit ? (initialParty?.opening_balance_type || 'receivable') : (defaultType === 'cash_customer' ? 'receivable' : ''),
+    confirm_zero_balance: (isEdit && Number(initialParty?.opening_balance) === 0) || defaultType === 'cash_customer',
     vasooli_day: initialParty?.vasooli_day || '',
     credit_limit: initialParty?.credit_limit ?? '',
     notes: initialParty?.notes || ''
   }))
   const [saving, setSaving] = useState(false)
 
+  const isCashCustomer = form.party_type === 'cash_customer'
   const rawBalStr = String(form.opening_balance ?? '').trim()
-  const parsedBal = rawBalStr === '' ? NaN : Number(rawBalStr)
+  const parsedBal = isCashCustomer ? 0 : (rawBalStr === '' ? NaN : Number(rawBalStr))
   const isZeroBal = !Number.isNaN(parsedBal) && parsedBal === 0
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!form.name.trim()) return addToast('Party name zaroori hai', 'error')
-    if (rawBalStr === '' || Number.isNaN(parsedBal) || parsedBal < 0) {
-      return addToast('Credit Party ka Initial Balance (Purana Khata Rs) likhna zaroori hai', 'error')
-    }
-    if (parsedBal > 0 && !['receivable', 'payable'].includes(form.opening_balance_type)) {
-      return addToast('Initial Balance ke sath "Lene Hain" ya "Dene Hain" select karna zaroori hai', 'error')
-    }
-    if (parsedBal === 0 && !form.confirm_zero_balance) {
-      return addToast('Agar purana khata Rs. 0 hai to Naya Khata confirmation tick karein', 'error')
+    if (!isCashCustomer) {
+      if (rawBalStr === '' || Number.isNaN(parsedBal) || parsedBal < 0) {
+        return addToast('Credit Party ka Initial Balance (Purana Khata Rs) likhna zaroori hai', 'error')
+      }
+      if (parsedBal > 0 && !['receivable', 'payable'].includes(form.opening_balance_type)) {
+        return addToast('Initial Balance ke sath "Lene Hain" ya "Dene Hain" select karna zaroori hai', 'error')
+      }
+      if (parsedBal === 0 && !form.confirm_zero_balance) {
+        return addToast('Agar purana khata Rs. 0 hai to Naya Khata confirmation tick karein', 'error')
+      }
     }
 
     setSaving(true)
     try {
-      const resolvedType = ['receivable', 'payable'].includes(form.opening_balance_type)
-        ? form.opening_balance_type
-        : (form.party_type === 'vendor' ? 'payable' : 'receivable')
+      const resolvedType = isCashCustomer
+        ? 'receivable'
+        : (['receivable', 'payable'].includes(form.opening_balance_type)
+            ? form.opening_balance_type
+            : (form.party_type === 'vendor' ? 'payable' : 'receivable'))
       const res = await wsFetch(isEdit ? `/parties/${initialParty.id}` : '/parties', {
         method: isEdit ? 'PUT' : 'POST',
         token,
         body: {
           ...form,
-          opening_balance: parsedBal,
+          opening_balance: isCashCustomer ? 0 : parsedBal,
           opening_balance_type: resolvedType,
-          confirm_zero_balance: Boolean(form.confirm_zero_balance)
+          confirm_zero_balance: isCashCustomer ? true : Boolean(form.confirm_zero_balance)
         }
       })
-      addToast(isEdit ? '✅ Party aur Initial Balance update ho gaya' : '✅ Nayi Credit Party Initial Balance ke sath add ho gayi', 'success')
+      addToast(
+        isEdit
+          ? '✅ Party update ho gayi'
+          : isCashCustomer
+            ? '✅ Naya Cash Customer profile ban gaya!'
+            : '✅ Nayi Credit Party Initial Balance ke sath add ho gayi',
+        'success'
+      )
       onSaved(res.data)
       onClose()
     } catch (err) {
@@ -96,7 +108,8 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
                 value={form.party_type}
                 onChange={(e) => setForm({ ...form, party_type: e.target.value })}
               >
-                <option value="customer">📗 Customer (Kharidar)</option>
+                <option value="customer">📗 Credit Customer (Khata)</option>
+                <option value="cash_customer">💵 Cash Customer (Worth Tracking)</option>
                 <option value="vendor">📕 Vendor / Supplier</option>
                 <option value="both">🔄 Both (Customer + Vendor)</option>
               </select>
@@ -149,59 +162,65 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
             />
           </div>
 
-          {/* Mandatory Initial Balance Box */}
-          <div
-            style={{
-              background: 'rgba(245, 158, 11, 0.07)',
-              border: '1px solid rgba(245, 158, 11, 0.32)',
-              borderRadius: 'var(--radius-sm)',
-              padding: 12
-            }}
-          >
-            <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#f59e0b', marginBottom: 8 }}>
-              ⚠️ Initial Balance / Purana Khata (Mandatory *)
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <div>
-                <label className="form-label">Initial Balance (Rs) *</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  className="form-input"
-                  placeholder="e.g. 145000 (ya 0)"
-                  value={form.opening_balance}
-                  onChange={(e) => setForm({ ...form, opening_balance: e.target.value, confirm_zero_balance: false })}
-                  required
-                />
+          {/* Mandatory Initial Balance Box (Skipped for Cash Customer) */}
+          {!isCashCustomer ? (
+            <div
+              style={{
+                background: 'rgba(245, 158, 11, 0.07)',
+                border: '1px solid rgba(245, 158, 11, 0.32)',
+                borderRadius: 'var(--radius-sm)',
+                padding: 12
+              }}
+            >
+              <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#f59e0b', marginBottom: 8 }}>
+                ⚠️ Initial Balance / Purana Khata (Mandatory *)
               </div>
-              <div>
-                <label className="form-label">Balance Type {parsedBal > 0 ? '*' : ''}</label>
-                <select
-                  className="form-select"
-                  value={form.opening_balance_type}
-                  onChange={(e) => setForm({ ...form, opening_balance_type: e.target.value })}
-                  required={parsedBal > 0}
-                >
-                  <option value="">— Select Lene / Dene —</option>
-                  <option value="receivable">📗 Lene Hain (Receivable / Dr)</option>
-                  <option value="payable">📕 Dene Hain (Payable / Cr)</option>
-                </select>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label">Initial Balance (Rs) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="form-input"
+                    placeholder="e.g. 145000 (ya 0)"
+                    value={form.opening_balance}
+                    onChange={(e) => setForm({ ...form, opening_balance: e.target.value, confirm_zero_balance: false })}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Balance Type {parsedBal > 0 ? '*' : ''}</label>
+                  <select
+                    className="form-select"
+                    value={form.opening_balance_type}
+                    onChange={(e) => setForm({ ...form, opening_balance_type: e.target.value })}
+                    required={parsedBal > 0}
+                  >
+                    <option value="">— Select Lene / Dene —</option>
+                    <option value="receivable">📗 Lene Hain (Receivable / Dr)</option>
+                    <option value="payable">📕 Dene Hain (Payable / Cr)</option>
+                  </select>
+                </div>
               </div>
-            </div>
 
-            {isZeroBal && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: '0.78rem', cursor: 'pointer', color: 'var(--text-primary)' }}>
-                <input
-                  type="checkbox"
-                  checked={form.confirm_zero_balance}
-                  onChange={(e) => setForm({ ...form, confirm_zero_balance: e.target.checked })}
-                  required
-                />
-                <span>Confirm: Is credit party ka koi purana balance nahi hai (Naya Khata Rs. 0)</span>
-              </label>
-            )}
-          </div>
+              {isZeroBal && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: '0.78rem', cursor: 'pointer', color: 'var(--text-primary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={form.confirm_zero_balance}
+                    onChange={(e) => setForm({ ...form, confirm_zero_balance: e.target.checked })}
+                    required
+                  />
+                  <span>Confirm: Is credit party ka koi purana balance nahi hai (Naya Khata Rs. 0)</span>
+                </label>
+              )}
+            </div>
+          ) : (
+            <div style={{ background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', fontSize: '0.77rem', color: 'var(--green)' }}>
+              💵 <strong>Cash Customer Profile:</strong> Har cash bill is customer ki <strong>Worth</strong> mein track hoga (Initial Balance Rs. 0). Jab chahein Edit se Credit par upgrade kar sakte hain.
+            </div>
+          )}
 
           <div>
             <label className="form-label">Notes</label>
@@ -529,6 +548,7 @@ export default function WholesalePartiesTab({
   const filtered = useMemo(() => {
     return parties.filter((p) => {
       if (filter === 'customer' && p.party_type !== 'customer' && p.party_type !== 'both') return false
+      if (filter === 'cash_customer' && p.party_type !== 'cash_customer') return false
       if (filter === 'vendor' && p.party_type !== 'vendor' && p.party_type !== 'both') return false
       if (filter === 'receivable' && !(p.net_balance > 0.01)) return false
       if (filter === 'payable' && !(p.net_balance < -0.01)) return false
@@ -582,7 +602,8 @@ export default function WholesalePartiesTab({
             { id: 'all', label: `All (${parties.length})` },
             { id: 'receivable', label: `📗 Lene Hain (${summary.leneCount})` },
             { id: 'payable', label: `📕 Dene Hain (${summary.deneCount})` },
-            { id: 'customer', label: 'Customers' },
+            { id: 'customer', label: 'Credit Customers' },
+            { id: 'cash_customer', label: `💵 Cash Customers (${parties.filter((p) => p.party_type === 'cash_customer').length})` },
             { id: 'vendor', label: 'Vendors / Suppliers' }
           ].map((f) => (
             <button
@@ -620,6 +641,7 @@ export default function WholesalePartiesTab({
                 <th style={{ padding: '10px 14px' }}>Type</th>
                 <th style={{ padding: '10px 14px' }}>City / Phone</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Initial Balance</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Cash Business (Worth)</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Credit Bills (Udhaar)</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Payments (In / Out)</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Running Balance (Baqaya)</th>
@@ -629,7 +651,7 @@ export default function WholesalePartiesTab({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={9} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
                     Koi party match nahi hui. "➕ Add Party" se nayi party shamil karein.
                   </td>
                 </tr>
@@ -670,8 +692,17 @@ export default function WholesalePartiesTab({
                         </div>
                       </td>
                       <td style={{ padding: '12px 14px' }}>
-                        <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 10, background: 'var(--bg-elevated)' }}>
-                          {p.party_type.toUpperCase()}
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: 10,
+                            background: p.party_type === 'cash_customer' ? 'rgba(34,197,94,0.14)' : 'var(--bg-elevated)',
+                            color: p.party_type === 'cash_customer' ? 'var(--green)' : 'var(--text-primary)'
+                          }}
+                        >
+                          {p.party_type === 'cash_customer' ? '💵 CASH CUSTOMER' : p.party_type.toUpperCase()}
                         </span>
                       </td>
                       <td style={{ padding: '12px 14px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
@@ -683,14 +714,19 @@ export default function WholesalePartiesTab({
                           : 'Rs. 0 (New)'}
                       </td>
                       <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                        {totalCashBills > 0 ? (
+                          <div>
+                            <div style={{ fontWeight: 800, color: 'var(--green)' }}>{fmtRs(totalCashBills)}</div>
+                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{p.cash_bills_count} Cash Bill(s)</div>
+                          </div>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>Rs. 0</span>
+                        )}
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
                         <div style={{ fontWeight: 700, color: totalCreditBills > 0 ? '#f59e0b' : 'var(--text-muted)' }}>
                           {fmtRs(totalCreditBills)}
                         </div>
-                        {totalCashBills > 0 && (
-                          <div style={{ fontSize: '0.68rem', color: 'var(--green)', marginTop: 2 }} title="Cash bills naqad paid hote hain is liye udhaar running balance mein shamil nahi hote">
-                            💵 +{fmtRs(totalCashBills)} Cash Paid ({p.cash_bills_count})
-                          </div>
-                        )}
                       </td>
                       <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: '0.78rem' }}>
                         {totalRec === 0 && totalPaid === 0 ? (

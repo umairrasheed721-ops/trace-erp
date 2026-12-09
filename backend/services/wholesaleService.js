@@ -217,6 +217,8 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
   if (type && type !== 'all') {
     if (type === 'customer') {
       rows = rows.filter((r) => r.party_type === 'customer' || r.party_type === 'both');
+    } else if (type === 'cash_customer') {
+      rows = rows.filter((r) => r.party_type === 'cash_customer');
     } else if (type === 'vendor') {
       rows = rows.filter((r) => r.party_type === 'vendor' || r.party_type === 'both');
     } else if (type === 'receivable') {
@@ -240,6 +242,10 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
 }
 
 function validatePartyInitialBalance(payload) {
+  if (payload.party_type === 'cash_customer') {
+    const bal = Math.max(0, Number(payload.opening_balance) || 0);
+    return { openingBalance: Math.round(bal * 100) / 100, openingType: 'receivable' };
+  }
   const rawBal = payload.opening_balance;
   if (rawBal === undefined || rawBal === null || String(rawBal).trim() === '') {
     throw new Error('Credit party ka Initial Balance (Purana Khata) درج karna zaroori hai');
@@ -262,8 +268,10 @@ function createParty(payload, actor = '') {
   const name = String(payload.name || '').trim();
   if (!name) throw new Error('Party name zaroori hai');
 
-  const partyType = ['customer', 'vendor', 'both'].includes(payload.party_type) ? payload.party_type : 'customer';
-  const { openingBalance, openingType } = validatePartyInitialBalance(payload);
+  const partyType = ['customer', 'cash_customer', 'vendor', 'both'].includes(payload.party_type)
+    ? payload.party_type
+    : 'customer';
+  const { openingBalance, openingType } = validatePartyInitialBalance({ ...payload, party_type: partyType });
   const vasooliDay = String(payload.vasooli_day || '').trim();
   const creditLimit = Math.max(0, Number(payload.credit_limit) || 0);
 
@@ -298,7 +306,7 @@ function updateParty(id, payload, actor = '') {
   const name = String(payload.name ?? existing.name).trim();
   if (!name) throw new Error('Party name zaroori hai');
 
-  const partyType = ['customer', 'vendor', 'both'].includes(payload.party_type)
+  const partyType = ['customer', 'cash_customer', 'vendor', 'both'].includes(payload.party_type)
     ? payload.party_type
     : existing.party_type;
 
@@ -306,6 +314,7 @@ function updateParty(id, payload, actor = '') {
   let openingType = existing.opening_balance_type;
   if (payload.opening_balance !== undefined || payload.opening_balance_type !== undefined) {
     const validated = validatePartyInitialBalance({
+      party_type: partyType,
       opening_balance: payload.opening_balance !== undefined ? payload.opening_balance : existing.opening_balance,
       opening_balance_type: payload.opening_balance_type || existing.opening_balance_type,
       confirm_zero_balance: payload.confirm_zero_balance ?? true
@@ -2135,6 +2144,8 @@ Important Pakistani wholesale bill conventions:
 - "CR" or "Credit" or "باقی" / "بقایا" means payment_terms = "credit". "Cash" / "نقد" means "cash".
 - "P-B" / "PB" / "Previous Balance" / "سابقہ بقایا" is a PREVIOUS balance brought forward from an older bill. Do NOT include previous_balance inside written_new_bill_total; put it in previous_balance!
 - "ADD" or extra charges (e.g. "ADD: 15x400 = 6000") added to today's bill subtotal belong to extra_charges and written_new_bill_total.
+- CRITICAL FOR MATH CHECKING: For every line's "written_amount", transcribe the EXACT handwritten number written on the paper for that line — DO NOT calculate qty * rate yourself! If the shopkeeper wrote "18 x 1800 = 31600", output written_amount: 31600 (NOT 32400) so our math checker can highlight that mistake in RED.
+- Extract any phone/mobile number written on the bill into "phone" (e.g. "03001234567"), or "" if none is visible.
 - Convert dates like "19-11-26" or "19/11/2026" to "YYYY-MM-DD" (e.g. "2026-11-19"). If unreadable, return "".
 
 Return ONLY valid JSON with this exact schema:
@@ -2143,6 +2154,7 @@ Return ONLY valid JSON with this exact schema:
   "bill_date": "YYYY-MM-DD or ''",
   "party_name_raw": "handwritten party name as read (Urdu/English)",
   "matched_party_id": number or null,
+  "phone": "string or ''",
   "city": "string or ''",
   "payment_terms": "credit" or "cash",
   "items": [{ "label": "short item label or ''", "qty": number, "rate": number, "written_amount": number }],
@@ -2194,6 +2206,7 @@ Return ONLY valid JSON with this exact schema:
       party_id: matchedParty ? matchedParty.id : '',
       party_name_raw: String(parsed.party_name_raw || '').trim(),
       matched_party_name: matchedParty ? matchedParty.name : '',
+      phone: String(parsed.phone || '').trim(),
       city: String(parsed.city || matchedParty?.city || '').trim(),
       payment_terms: parsed.payment_terms === 'cash' ? 'cash' : 'credit',
       total_amount: mathCheck.written_new_bill_total || mathCheck.calculated_new_bill_total || 0,
