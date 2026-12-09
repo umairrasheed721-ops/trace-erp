@@ -134,10 +134,11 @@ export default function WholesaleManager() {
             <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>🏪 TRACE WHOLESALE</h2>
             <span
               style={{
-                padding: '3px 10px',
+                padding: '4px 10px',
                 borderRadius: 14,
                 fontSize: '0.7rem',
                 fontWeight: 800,
+                whiteSpace: 'nowrap',
                 background: isDayClosed ? 'rgba(34,197,94,0.16)' : 'rgba(245,158,11,0.16)',
                 color: isDayClosed ? 'var(--green)' : '#f59e0b'
               }}
@@ -307,7 +308,7 @@ export default function WholesaleManager() {
       )}
 
       {/* Navigation Tabs */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto', paddingBottom: 4, WebkitOverflowScrolling: 'touch' }}>
         {[
           ...(isSuperAdmin ? [{ id: 'overview', label: '📊 Daily Cross-Check' }] : []),
           { id: 'sales', label: `🧾 Sales Bills (${salesCount})` },
@@ -324,7 +325,7 @@ export default function WholesaleManager() {
             type="button"
             className={`btn ${activeTab === t.id ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setActiveTab(t.id)}
-            style={{ borderRadius: 10, fontWeight: 700 }}
+            style={{ borderRadius: 10, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}
           >
             {t.label}
           </button>

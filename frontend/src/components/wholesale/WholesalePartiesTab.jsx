@@ -638,16 +638,16 @@ export default function WholesalePartiesTab({
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
-              <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
-                <th style={{ padding: '10px 14px' }}>Party / Shop Name</th>
-                <th style={{ padding: '10px 14px' }}>Type</th>
-                <th style={{ padding: '10px 14px' }}>City / Phone</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Initial Balance</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Cash Business (Worth)</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Credit Bills (Udhaar)</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Payments (In / Out)</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Running Balance (Baqaya)</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
+              <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.7rem', color: 'var(--text-muted)', textAlign: 'left', whiteSpace: 'nowrap' }}>
+                <th style={{ padding: '10px 10px' }}>Party / Shop</th>
+                <th style={{ padding: '10px 8px' }}>Type</th>
+                <th style={{ padding: '10px 8px' }}>City / Phone</th>
+                <th style={{ padding: '10px 8px', textAlign: 'right' }}>Opening</th>
+                <th style={{ padding: '10px 8px', textAlign: 'right' }}>Cash Worth</th>
+                <th style={{ padding: '10px 8px', textAlign: 'right' }}>Credit</th>
+                <th style={{ padding: '10px 8px', textAlign: 'right' }}>Payments</th>
+                <th style={{ padding: '10px 8px', textAlign: 'right' }}>Running Bal</th>
+                <th style={{ padding: '10px 10px', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -666,11 +666,21 @@ export default function WholesalePartiesTab({
                   const totalPaid = Number(p.total_paid) || 0
                   return (
                     <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.84rem' }}>
-                      <td style={{ padding: '12px 14px', fontWeight: 700 }}>
+                      <td style={{ padding: '10px 10px', fontWeight: 700, maxWidth: 210 }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <span
                             onClick={() => setLedgerPartyId(p.id)}
-                            style={{ cursor: 'pointer', color: 'var(--text-primary)', textDecoration: 'underline', textDecorationColor: 'var(--border-bright)' }}
+                            title={p.name}
+                            style={{
+                              display: 'block',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              cursor: 'pointer',
+                              color: 'var(--text-primary)',
+                              textDecoration: 'underline',
+                              textDecorationColor: 'var(--border-bright)'
+                            }}
                           >
                             {p.name}
                           </span>
@@ -693,44 +703,46 @@ export default function WholesalePartiesTab({
                           </div>
                         </div>
                       </td>
-                      <td style={{ padding: '12px 14px' }}>
+                      <td style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>
                         <span
                           style={{
-                            fontSize: '0.68rem',
+                            fontSize: '0.66rem',
                             fontWeight: 700,
-                            padding: '2px 8px',
+                            padding: '2px 7px',
                             borderRadius: 10,
                             background: p.party_type === 'cash_customer' ? 'rgba(34,197,94,0.14)' : 'var(--bg-elevated)',
                             color: p.party_type === 'cash_customer' ? 'var(--green)' : 'var(--text-primary)'
                           }}
                         >
-                          {p.party_type === 'cash_customer' ? '💵 CASH CUSTOMER' : p.party_type.toUpperCase()}
+                          {p.party_type === 'cash_customer' ? '💵 CASH' : p.party_type.toUpperCase()}
                         </span>
                       </td>
-                      <td style={{ padding: '12px 14px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
-                        {p.city || '—'} {p.phone ? `• ${p.phone}` : ''}
+                      <td style={{ padding: '10px 8px', color: 'var(--text-secondary)', fontSize: '0.75rem', maxWidth: 150 }}>
+                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${p.city || ''} ${p.phone || ''}`}>
+                          {p.city || '—'} {p.phone ? `• ${p.phone}` : ''}
+                        </div>
                       </td>
-                      <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: '0.79rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                      <td style={{ padding: '10px 8px', textAlign: 'right', fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 600, whiteSpace: 'nowrap' }}>
                         {Number(p.opening_balance) > 0
                           ? `${fmtRs(p.opening_balance)} ${p.opening_balance_type === 'payable' ? 'DENE' : 'LENE'}`
                           : 'Rs. 0 (New)'}
                       </td>
-                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                      <td style={{ padding: '10px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         {totalCashBills > 0 ? (
                           <div>
-                            <div style={{ fontWeight: 800, color: 'var(--green)' }}>{fmtRs(totalCashBills)}</div>
-                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{p.cash_bills_count} Cash Bill(s)</div>
+                            <div style={{ fontWeight: 800, color: 'var(--green)', fontSize: '0.78rem' }}>{fmtRs(totalCashBills)}</div>
+                            <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>{p.cash_bills_count} Cash</div>
                           </div>
                         ) : (
-                          <span style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>Rs. 0</span>
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Rs. 0</span>
                         )}
                       </td>
-                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                        <div style={{ fontWeight: 700, color: totalCreditBills > 0 ? '#f59e0b' : 'var(--text-muted)' }}>
+                      <td style={{ padding: '10px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.78rem', color: totalCreditBills > 0 ? '#f59e0b' : 'var(--text-muted)' }}>
                           {fmtRs(totalCreditBills)}
                         </div>
                       </td>
-                      <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: '0.78rem' }}>
+                      <td style={{ padding: '10px 8px', textAlign: 'right', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
                         {totalRec === 0 && totalPaid === 0 ? (
                           <span style={{ color: 'var(--text-muted)' }}>Rs. 0</span>
                         ) : (
@@ -740,14 +752,14 @@ export default function WholesalePartiesTab({
                           </div>
                         )}
                       </td>
-                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                      <td style={{ padding: '10px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <span
                           style={{
                             display: 'inline-block',
-                            padding: '5px 12px',
+                            padding: '4px 9px',
                             borderRadius: 10,
                             fontWeight: 800,
-                            fontSize: '0.84rem',
+                            fontSize: '0.78rem',
                             background: badge.bg,
                             color: badge.color,
                             border: `1px solid ${badge.border}`
@@ -756,23 +768,24 @@ export default function WholesalePartiesTab({
                           {badge.text}
                         </span>
                       </td>
-                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <td style={{ padding: '10px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
+                            style={{ padding: '4px 8px', fontSize: '0.72rem' }}
                             onClick={() => setLedgerPartyId(p.id)}
                           >
-                            📒 Khata Statement
+                            📒 Khata
                           </button>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
                             onClick={() => openWhatsAppDirect(p.phone, buildBalanceTallyText(p), addToast)}
                             title="Customer ko Balance Tally (OK?) WhatsApp par bhejein"
-                            style={{ color: '#22c55e', borderColor: 'rgba(34,197,94,0.4)' }}
+                            style={{ padding: '4px 7px', fontSize: '0.72rem', color: '#22c55e', borderColor: 'rgba(34,197,94,0.4)' }}
                           >
-                            📲 Tally (OK?)
+                            📲 Tally
                           </button>
                           <button
                             type="button"

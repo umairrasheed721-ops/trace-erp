@@ -172,7 +172,10 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                   return (
                     <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
                       <td style={{ padding: '10px 14px', fontWeight: 700 }}>
-                        {p.name} {p.city ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({p.city})</span> : null}
+                        {p.name}
+                        {p.city && !String(p.name || '').toLowerCase().includes(String(p.city || '').toLowerCase()) ? (
+                          <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({p.city})</span>
+                        ) : null}
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400 }}>
                           {p.phone ? `📞 ${p.phone}` : '⚠️ Phone number missing'}
                         </div>
@@ -184,7 +187,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                       </td>
                       <td style={{ padding: '10px 14px' }}>
                         <span style={{ color: agingColor, fontWeight: 700 }}>
-                          {p.days_since_payment} days ago
+                          {p.days_since_payment} {Number(p.days_since_payment) === 1 ? 'day' : 'days'} ago
                         </span>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                           {p.last_payment_date ? `Last paid: ${fmtDate(p.last_payment_date)}` : 'No payment yet'}
@@ -364,7 +367,7 @@ export function WholesaleChequesTab({ token, addToast, isSuperAdmin = false, par
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, alignItems: 'end' }}>
-          <div>
+          <div style={{ minWidth: 195 }}>
             <label className="form-label" style={{ fontSize: '0.72rem' }}>Type</label>
             <select className="form-select" value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value })}>
               <option value="in">🟢 Received (Customer)</option>
@@ -695,9 +698,9 @@ export function WholesaleAuditTab({ token, addToast }) {
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
-                <th style={{ padding: '10px 14px' }}>Time (PKT)</th>
-                <th style={{ padding: '10px 14px' }}>User</th>
-                <th style={{ padding: '10px 14px' }}>Action</th>
+                <th style={{ padding: '10px 12px', width: 130, whiteSpace: 'nowrap' }}>Time (PKT)</th>
+                <th style={{ padding: '10px 10px', width: 110, whiteSpace: 'nowrap' }}>User</th>
+                <th style={{ padding: '10px 10px', width: 145, whiteSpace: 'nowrap' }}>Action</th>
                 <th style={{ padding: '10px 14px' }}>Details</th>
               </tr>
             </thead>

@@ -588,7 +588,7 @@ export default function WholesaleBillsSection({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, alignItems: 'end' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, alignItems: 'end' }}>
             {/* Bill Number */}
             <div>
               <label className="form-label" style={{ fontSize: '0.72rem' }}>

@@ -455,29 +455,31 @@ export default function WholesaleDayBookTab({
                       onClick={() => setDirection('in')}
                       style={{
                         flex: 1, border: 'none', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 800,
+                        whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                         background: direction === 'in' ? 'var(--green)' : 'transparent',
                         color: direction === 'in' ? '#fff' : 'var(--text-secondary)'
                       }}
                     >
-                      🟢 IN (Aamad)
+                      🟢 IN
                     </button>
                     <button
                       type="button"
                       onClick={() => setDirection('out')}
                       style={{
                         flex: 1, border: 'none', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 800,
+                        whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                         background: direction === 'out' ? 'var(--red)' : 'transparent',
                         color: direction === 'out' ? '#fff' : 'var(--text-secondary)'
                       }}
                     >
-                      🔴 OUT (Paid)
+                      🔴 OUT
                     </button>
                   </div>
                 </div>
 
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Mode *</label>
-                  <div style={{ display: 'flex', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', padding: 3, border: '1px solid var(--border)' }}>
+                  <div style={{ display: 'flex', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', padding: 3, border: '1px solid var(--border)', gap: 2 }}>
                     {[
                       { id: 'cash', label: '💵 Cash', bg: 'var(--brand)' },
                       { id: 'online', label: '🏦 Online', bg: '#3b82f6' },
@@ -489,7 +491,8 @@ export default function WholesaleDayBookTab({
                         onClick={() => setPaymentMode(m.id)}
                         title={m.id === 'discount' ? 'Party Kassar / Rebate — Cash mein farq dale baghair Khata kam karein' : ''}
                         style={{
-                          flex: 1, border: 'none', borderRadius: 4, padding: '6px 5px', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700,
+                          flex: 1, border: 'none', borderRadius: 4, padding: '6px 6px', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700,
+                          whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 3,
                           background: paymentMode === m.id ? m.bg : 'transparent',
                           color: paymentMode === m.id ? '#fff' : 'var(--text-secondary)'
                         }}
