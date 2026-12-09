@@ -347,14 +347,26 @@ function updateParty(id, payload, actor = '') {
     partyId
   );
 
-  if (Number(existing.opening_balance) !== Number(openingBalance) || existing.opening_balance_type !== openingType || existing.name !== name) {
+  const newPhone = String(payload.phone ?? existing.phone).trim();
+  const newCity = String(payload.city ?? existing.city).trim();
+  const profileChanged =
+    Number(existing.opening_balance) !== Number(openingBalance) ||
+    existing.opening_balance_type !== openingType ||
+    existing.name !== name ||
+    (existing.phone || '') !== newPhone ||
+    (existing.city || '') !== newCity ||
+    existing.party_type !== partyType ||
+    (existing.vasooli_day || '') !== vasooliDay ||
+    Number(existing.credit_limit || 0) !== Number(creditLimit || 0);
+
+  if (profileChanged) {
     writeAuditLog({
       entity_type: 'party',
       entity_id: partyId,
       action: 'UPDATE',
-      summary: `Party "${name}" updated (Initial Bal: Rs. ${fmtNum(existing.opening_balance)} ${existing.opening_balance_type} → Rs. ${fmtNum(openingBalance)} ${openingType})`,
+      summary: `Party "${name}" updated (${partyType}${newPhone ? `, ${newPhone}` : ''}, Initial Bal: Rs. ${fmtNum(existing.opening_balance)} ${existing.opening_balance_type} → Rs. ${fmtNum(openingBalance)} ${openingType})`,
       old_snapshot: existing,
-      new_snapshot: { name, openingBalance, openingType, vasooliDay, creditLimit },
+      new_snapshot: { name, phone: newPhone, city: newCity, party_type: partyType, openingBalance, openingType, vasooliDay, creditLimit },
       actor
     });
   }

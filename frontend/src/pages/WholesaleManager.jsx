@@ -27,10 +27,12 @@ export default function WholesaleManager() {
   const [activeTab, setActiveTab] = useState(() => (user?.role === 'admin' ? 'overview' : 'sales'))
 
   useEffect(() => {
-    if (!isSuperAdmin && (activeTab === 'overview' || activeTab === 'analytics' || activeTab === 'audit')) {
+    if (!isSuperAdmin && (activeTab === 'overview' || activeTab === 'analytics')) {
+      setActiveTab('sales')
+    } else if (!isAdmin && activeTab === 'audit') {
       setActiveTab('sales')
     }
-  }, [isSuperAdmin, activeTab])
+  }, [isSuperAdmin, isAdmin, activeTab])
 
   const [loading, setLoading] = useState(true)
   const [summary, setSummary] = useState(null)

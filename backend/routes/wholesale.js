@@ -217,8 +217,8 @@ router.post('/parties/:id/mark-reminded', (req, res) => {
 
 router.delete('/parties/:id', (req, res) => {
   try {
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({ success: false, message: 'Sirf Admin party delete/archive kar sakta hai' });
+    if (req.user.role !== 'admin' && req.user.role !== 'manager') {
+      return res.status(403).json({ success: false, message: 'Sirf Super Admin ya Manager party delete/archive kar sakta hai' });
     }
     const data = svc.deleteParty(req.params.id, resolveActor(req));
     res.json({

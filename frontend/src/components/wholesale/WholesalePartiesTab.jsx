@@ -767,6 +767,7 @@ export default function WholesalePartiesTab({
                             type="button"
                             className="btn btn-secondary btn-sm"
                             onClick={() => onEditParty(p)}
+                            title="Edit Party Profile (Name, Phone, City, Type, Initial Balance)"
                           >
                             ✏️
                           </button>
@@ -775,6 +776,7 @@ export default function WholesalePartiesTab({
                               type="button"
                               className="btn btn-danger btn-sm"
                               onClick={() => handleDeleteParty(p)}
+                              title="Delete / Archive Party (Manager & Admin)"
                             >
                               🗑️
                             </button>
