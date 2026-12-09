@@ -1122,22 +1122,39 @@ function getDayBook(dateStr) {
   let cashIn = 0;
   let onlineIn = 0;
   let discountIn = 0;
+  let crossIn = 0;
   let cashOut = 0;
   let onlineOut = 0;
   let discountOut = 0;
+  let crossOut = 0;
+  let inCount = 0;
+  let outCount = 0;
+  let crossCount = 0;
 
   for (const e of entries) {
     const amt = Number(e.amount) || 0;
     if (e.direction === 'in') {
+      inCount += 1;
       if (e.payment_mode === 'online') onlineIn += amt;
       else if (e.payment_mode === 'discount') discountIn += amt;
+      else if (e.payment_mode === 'cross') { crossIn += amt; crossCount += 1; }
       else cashIn += amt;
     } else {
+      outCount += 1;
       if (e.payment_mode === 'online') onlineOut += amt;
       else if (e.payment_mode === 'discount') discountOut += amt;
+      else if (e.payment_mode === 'cross') crossOut += amt;
       else cashOut += amt;
     }
   }
+
+  const prevCashRow = db.prepare(`
+    SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS bal
+    FROM wholesale_daybook
+    WHERE entry_date < ? AND payment_mode = 'cash'
+  `).get(d);
+  const openingCash = Math.round((Number(prevCashRow?.bal) || 0) * 100) / 100;
+  const closingCash = Math.round((openingCash + cashIn - cashOut) * 100) / 100;
 
   return {
     date: d,
@@ -1148,12 +1165,19 @@ function getDayBook(dateStr) {
       cash_in: cashIn,
       online_in: onlineIn,
       discount_in: discountIn,
+      cross_in: crossIn,
       total_in: cashIn + onlineIn,
       cash_out: cashOut,
       online_out: onlineOut,
       discount_out: discountOut,
+      cross_out: crossOut,
       total_out: cashOut + onlineOut,
-      net_daybook_cash: cashIn - cashOut
+      net_daybook_cash: cashIn - cashOut,
+      opening_cash: openingCash,
+      closing_cash: closingCash,
+      in_count: inCount,
+      out_count: outCount,
+      cross_count: crossCount
     }
   };
 }
@@ -1163,30 +1187,73 @@ function createDayBookEntry(payload, actor = '') {
   assertDateOpen(entryDate);
 
   const direction = payload.direction === 'out' ? 'out' : 'in';
-  const paymentMode = ['cash', 'online', 'discount'].includes(payload.payment_mode) ? payload.payment_mode : 'cash';
+  const paymentMode = ['cash', 'online', 'discount', 'cross'].includes(payload.payment_mode) ? payload.payment_mode : 'cash';
   const amount = Number(payload.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
     throw new Error('Amount 0 se bari honi chahiye');
   }
 
   const partyId = payload.party_id ? Number(payload.party_id) : null;
+  const toPartyId = payload.to_party_id ? Number(payload.to_party_id) : null;
   if (paymentMode === 'discount' && !partyId) {
     throw new Error('Discount / Kassar entry ke liye Party select karna zaroori hai');
+  }
+  if (paymentMode === 'cross') {
+    if (!partyId || !toPartyId) {
+      throw new Error('Cross Payment ke liye From Party aur To Party dono select karna zaroori hai');
+    }
+    if (partyId === toPartyId) {
+      throw new Error('From Party aur To Party alag alag honi chahiye');
+    }
   }
   if (partyId) {
     const party = db.prepare('SELECT id FROM wholesale_parties WHERE id = ?').get(partyId);
     if (!party) throw new Error('Selected Party nahi mili');
   }
+  if (toPartyId) {
+    const toParty = db.prepare('SELECT id, name FROM wholesale_parties WHERE id = ?').get(toPartyId);
+    if (!toParty) throw new Error('Selected To Party nahi mili');
+  }
 
   const entryType = paymentMode === 'discount'
     ? 'discount'
-    : partyId
+    : (partyId || paymentMode === 'cross')
       ? 'party_payment'
       : (['expense', 'cash_adjustment', 'other'].includes(payload.entry_type) ? payload.entry_type : (direction === 'out' ? 'expense' : 'other'));
 
-  const description = String(payload.description || (paymentMode === 'discount' ? 'Kassar / Settlement Discount' : '')).trim();
+  const description = String(payload.description || (paymentMode === 'discount' ? 'Kassar / Settlement Discount' : paymentMode === 'cross' ? 'Cross Payment (Direct Party-to-Vendor)' : '')).trim();
   if (!partyId && !description) {
     throw new Error('General/Expense entry ke liye tafseel (description) likhna zaroori hai');
+  }
+
+  const roundedAmt = Math.round(amount * 100) / 100;
+  const refNo = String(payload.reference_no || '').trim();
+  const photoUrl = String(payload.photo_url || '').trim();
+
+  if (paymentMode === 'cross') {
+    const fromParty = db.prepare('SELECT name FROM wholesale_parties WHERE id = ?').get(partyId);
+    const toParty = db.prepare('SELECT name FROM wholesale_parties WHERE id = ?').get(toPartyId);
+    const insertStmt = db.prepare(`
+      INSERT INTO wholesale_daybook (
+        entry_date, direction, payment_mode, amount, party_id,
+        entry_type, reference_no, description, photo_url, created_by
+      )
+      VALUES (?, ?, 'cross', ?, ?, 'party_payment', ?, ?, ?, ?)
+    `);
+    const resIn = insertStmt.run(
+      entryDate, 'in', roundedAmt, partyId, refNo,
+      `${description} → To: ${toParty?.name || toPartyId}`, photoUrl, actor
+    );
+    insertStmt.run(
+      entryDate, 'out', roundedAmt, toPartyId, refNo,
+      `${description} ← From: ${fromParty?.name || partyId}`, photoUrl, actor
+    );
+    return db.prepare(`
+      SELECT w.*, COALESCE(p.name, '') AS party_name
+      FROM wholesale_daybook w
+      LEFT JOIN wholesale_parties p ON p.id = w.party_id
+      WHERE w.id = ?
+    `).get(Number(resIn.lastInsertRowid));
   }
 
   const res = db.prepare(`
@@ -1199,12 +1266,12 @@ function createDayBookEntry(payload, actor = '') {
     entryDate,
     direction,
     paymentMode,
-    Math.round(amount * 100) / 100,
+    roundedAmt,
     partyId,
     entryType,
-    String(payload.reference_no || '').trim(),
+    refNo,
     description,
-    String(payload.photo_url || '').trim(),
+    photoUrl,
     actor
   );
 
@@ -2433,6 +2500,7 @@ ${JSON.stringify(activeParties.slice(0, 250))}
 Conventions:
 - "direction": "in" for money received (Jama, Vasooli, Wasooli, Cash IN, Online Received, Party Payment IN) OR "out" for money paid/spent (Banam, Paid, Diya, Vendor Payment, Shop Kharch, Tea, Mazdoori, Kiraya, Petrol, Freight).
 - "payment_mode": "online" if Bank/JazzCash/Easypaisa/IBFT/Meezan/HBL/Transfer/Online is noted; "discount" if Kassar/Rebate/Chhoot/Discount; otherwise "cash".
+- "صفحہ" (Page/Ref) column: Many rows have a short code in the middle "صفحہ" column (e.g. "MA", "MR", "H", "RDF", "MH", "AR", "CYAN", "TSH", "K-Tex", "SW"). Extract this code into "reference_no" (and if it's a Cash Bill # like "4682", "4702", put "Bill #4702" in "description").
 - For Shop Expenses (Chai, Mazdoori, Bilty, Kiraya, Utility, General Cash), set matched_party_id: null and put clear label in "description".
 - Convert visible date like "09-12-26" or "09/12/2026" to "YYYY-MM-DD", or "" if unreadable.
 - Extract any bottom page totals written on register into written_total_in and written_total_out (0 if not written).

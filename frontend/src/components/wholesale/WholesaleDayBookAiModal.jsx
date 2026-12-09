@@ -280,10 +280,13 @@ export default function WholesaleDayBookAiModal({
           </div>
 
           <span style={{ fontWeight: 700, color: totals.inMismatch ? 'var(--red)' : 'var(--green)' }}>
-            🟢 IN Total: {fmtRs(totals.calcIn)} {writtenIn > 0 ? `(Page Likha: ${fmtRs(writtenIn)})` : ''}
+            🟢 IN ({entries.filter((e) => e.direction === 'in').length}): {fmtRs(totals.calcIn)} {writtenIn > 0 ? `(Page Likha: ${fmtRs(writtenIn)})` : ''}
           </span>
           <span style={{ fontWeight: 700, color: totals.outMismatch ? 'var(--red)' : '#f97316' }}>
-            🔴 OUT Total: {fmtRs(totals.calcOut)} {writtenOut > 0 ? `(Page Likha: ${fmtRs(writtenOut)})` : ''}
+            🔴 OUT ({entries.filter((e) => e.direction === 'out').length}): {fmtRs(totals.calcOut)} {writtenOut > 0 ? `(Page Likha: ${fmtRs(writtenOut)})` : ''}
+          </span>
+          <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            📋 {entries.filter((e) => e.party_id).length} Matched • {entries.filter((e) => !e.party_id).length} Walk-in/General
           </span>
 
           {photoUrl && (

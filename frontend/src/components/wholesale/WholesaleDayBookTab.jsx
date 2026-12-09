@@ -31,8 +31,9 @@ export default function WholesaleDayBookTab({
 
   // Entry Form State
   const [direction, setDirection] = useState('in') // 'in' | 'out'
-  const [paymentMode, setPaymentMode] = useState('cash') // 'cash' | 'online' | 'discount'
+  const [paymentMode, setPaymentMode] = useState('cash') // 'cash' | 'online' | 'discount' | 'cross'
   const [partyId, setPartyId] = useState('')
+  const [toPartyId, setToPartyId] = useState('')
   const [amount, setAmount] = useState('')
   const [referenceNo, setReferenceNo] = useState('')
   const [description, setDescription] = useState('')
@@ -168,6 +169,12 @@ export default function WholesaleDayBookTab({
     if (paymentMode === 'discount' && !partyId) {
       return addToast('Kassar / Discount entry ke liye Party select karna zaroori hai', 'error')
     }
+    if (paymentMode === 'cross' && (!partyId || !toPartyId)) {
+      return addToast('Cross Payment ke liye From Party aur To Party dono select karein', 'error')
+    }
+    if (paymentMode === 'cross' && partyId === toPartyId) {
+      return addToast('From Party aur To Party alag alag honi chahiye', 'error')
+    }
     if (!partyId && !description.trim()) {
       return addToast('Agar Party select nahi ki to Description (e.g. Shop Kharch / Cash Detail) zaroori hai', 'error')
     }
@@ -183,6 +190,7 @@ export default function WholesaleDayBookTab({
           payment_mode: paymentMode,
           amount: Number(amount),
           party_id: partyId ? Number(partyId) : null,
+          to_party_id: paymentMode === 'cross' && toPartyId ? Number(toPartyId) : null,
           reference_no: referenceNo.trim(),
           description: description.trim() || (paymentMode === 'discount' ? 'Kassar / Settlement Discount' : ''),
           photo_url: photoUrl
@@ -194,6 +202,7 @@ export default function WholesaleDayBookTab({
       setReferenceNo('')
       setDescription('')
       setPhotoUrl('')
+      setToPartyId('')
       await onRefresh()
     } catch (err) {
       addToast(err.message, 'error')
@@ -280,9 +289,14 @@ export default function WholesaleDayBookTab({
             </div>
           )}
           <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>💵 NET DAYBOOK CASH</div>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+              💵 NET DAYBOOK CASH ({totals.in_count || 0} IN / {totals.out_count || 0} OUT)
+            </div>
             <div style={{ fontSize: '1.2rem', fontWeight: 800, color: totals.net_daybook_cash >= 0 ? 'var(--green)' : 'var(--red)', marginTop: 4 }}>
               {fmtRs(totals.net_daybook_cash)}
+            </div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 2 }}>
+              Opening Galla: {fmtRs(totals.opening_cash || 0)} → Closing: <strong style={{ color: 'var(--text-primary)' }}>{fmtRs(totals.closing_cash || 0)}</strong>
             </div>
           </div>
         </div>
@@ -498,7 +512,8 @@ export default function WholesaleDayBookTab({
                     {[
                       { id: 'cash', label: '💵 Cash', bg: 'var(--brand)' },
                       { id: 'online', label: '🏦 Online', bg: '#3b82f6' },
-                      { id: 'discount', label: '🏷️ Kassar', bg: '#a855f7' }
+                      { id: 'discount', label: '🏷️ Kassar', bg: '#a855f7' },
+                      { id: 'cross', label: '🔄 Cross', bg: '#0ea5e9' }
                     ].map((m) => (
                       <button
                         key={m.id}
@@ -538,10 +553,14 @@ export default function WholesaleDayBookTab({
                     className="form-select"
                     value={partyId}
                     onChange={(e) => setPartyId(e.target.value)}
-                    required={paymentMode === 'discount'}
+                    required={paymentMode === 'discount' || paymentMode === 'cross'}
                   >
                     <option value="">
-                      {paymentMode === 'discount' ? '— Select Party for Kassar / Discount —' : '— General Cash / Shop Expense (No Party Ledger) —'}
+                      {paymentMode === 'cross'
+                        ? '— From Party (Jis ne bheji) —'
+                        : paymentMode === 'discount'
+                          ? '— Select Party for Kassar / Discount —'
+                          : '— General Cash / Shop Expense (No Party Ledger) —'}
                     </option>
                     {parties.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -550,6 +569,20 @@ export default function WholesaleDayBookTab({
                     ))}
                   </select>
                 </div>
+
+                {paymentMode === 'cross' && (
+                  <div style={{ gridColumn: 'span 2' }}>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>To Party (Jis ko mili / Vendor) *</label>
+                    <select className="form-select" value={toPartyId} onChange={(e) => setToPartyId(e.target.value)} required>
+                      <option value="">— Select To Party (Vendor / Receiver) —</option>
+                      {parties.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}{p.city ? ` (${p.city})` : ''} [{p.party_type.toUpperCase()}] — Running Bal: {formatBalanceBadge(p.net_balance).text}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Amount (Rs) *</label>
@@ -653,7 +686,8 @@ export default function WholesaleDayBookTab({
                 { id: 'all', label: 'All Modes' },
                 { id: 'cash', label: '💵 Cash' },
                 { id: 'online', label: '🏦 Online' },
-                { id: 'discount', label: '🏷️ Kassar' }
+                { id: 'discount', label: '🏷️ Kassar' },
+                { id: 'cross', label: '🔄 Cross' }
               ].map((m) => (
                 <button
                   key={m.id}
