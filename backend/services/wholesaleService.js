@@ -2499,8 +2499,11 @@ ${JSON.stringify(activeParties.slice(0, 250))}
 
 Conventions:
 - "direction": "in" for money received (Jama, Vasooli, Wasooli, Cash IN, Online Received, Party Payment IN) OR "out" for money paid/spent (Banam, Paid, Diya, Vendor Payment, Shop Kharch, Tea, Mazdoori, Kiraya, Petrol, Freight).
-- "payment_mode": "online" if Bank/JazzCash/Easypaisa/IBFT/Meezan/HBL/Transfer/Online is noted; "discount" if Kassar/Rebate/Chhoot/Discount; otherwise "cash".
-- "صفحہ" (Page/Ref) column: Many rows have a short code in the middle "صفحہ" column (e.g. "MA", "MR", "H", "RDF", "MH", "AR", "CYAN", "TSH", "K-Tex", "SW"). Extract this code into "reference_no" (and if it's a Cash Bill # like "4682", "4702", put "Bill #4702" in "description").
+- "payment_mode": STRICT RULE — Look at the middle "صفحہ" (Page/Ref) column:
+  * If "صفحہ" column is EMPTY/blank (no account/vendor code written), set "payment_mode": "cash".
+  * If "صفحہ" column has ANY account/bank/vendor reference code (e.g. "MA", "H", "MR", "MH", "JH", "Mi", "RDF", "Tawakkal", "Noman", "Sahara", "K-Tex", "SW", "SWM", "AR", "CYAN", "TSH"), set "payment_mode": "online" and put that exact code in "reference_no".
+  * Only use "discount" if Kassar/Rebate/Chhoot/Discount is explicitly written.
+- "صفحہ" (Page/Ref) column: Extract the exact code into "reference_no" (and if it's a Cash Bill # like "4682", "4702", put "Bill #4702" in "description").
 - For Shop Expenses (Chai, Mazdoori, Bilty, Kiraya, Utility, General Cash), set matched_party_id: null and put clear label in "description".
 - Convert visible date like "09-12-26" or "09/12/2026" to "YYYY-MM-DD", or "" if unreadable.
 - Extract any bottom page totals written on register into written_total_in and written_total_out (0 if not written).

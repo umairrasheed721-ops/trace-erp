@@ -416,6 +416,10 @@ export default function WholesaleDayBookAiModal({
                           <label className="form-label" style={{ fontSize: '0.72rem' }}>Amount (Rs)</label>
                           <input type="number" className="form-input" value={row.amount} disabled={isSaved} onChange={(e) => updateEntry(row.uid, { amount: e.target.value })} style={{ fontWeight: 700 }} />
                         </div>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.72rem' }}>Reference / Account (صفحہ)</label>
+                          <input className="form-input" value={row.reference_no || ''} disabled={isSaved} placeholder="e.g. MA, H, MR, Tawakkal" onChange={(e) => updateEntry(row.uid, { reference_no: e.target.value })} />
+                        </div>
                         <div style={{ gridColumn: '1 / -1' }}>
                           <label className="form-label" style={{ fontSize: '0.72rem' }}>
                             Party / Walk-in {row.party_name_raw && <span style={{ color: row.party_id ? 'var(--green)' : '#f59e0b', marginLeft: 6 }}>Read: "{row.party_name_raw}"</span>}
