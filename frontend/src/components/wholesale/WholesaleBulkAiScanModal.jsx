@@ -6,6 +6,7 @@ import {
   wsFetch,
   compressImageToBase64
 } from './wholesaleHelpers'
+import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
 function countSameLenDigitDiff(a, b) {
   const sa = String(Math.round(Number(a) || 0))
@@ -349,12 +350,12 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                   )}
                 </label>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <select
-                    className="form-select"
-                    style={{ padding: '5px 8px', fontSize: '0.8rem', flex: 1 }}
+                  <WholesalePartySearchSelect
+                    parties={eligibleParties}
                     value={partyId}
-                    onChange={(e) => {
-                      const val = e.target.value
+                    compact
+                    emptyLabel={paymentTerms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}
+                    onChange={(val) => {
                       const prevParty = eligibleParties.find((x) => String(x.id) === String(partyId))
                       setPartyId(val)
                       if (val) {
@@ -369,14 +370,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                         setPhone('')
                       }
                     }}
-                  >
-                    <option value="">{paymentTerms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}</option>
-                    {eligibleParties.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}{p.city ? ` (${p.city})` : ''} {p.party_type === 'cash_customer' ? '[CASH]' : `— ${formatBalanceBadge(p.net_balance).text}`}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   {paymentTerms === 'cash' && !partyId && (
                     <input
                       className="form-input"
@@ -1112,13 +1106,13 @@ export default function WholesaleBulkAiScanModal({
 
                       {/* Party */}
                       <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
-                        <select
-                          className="form-select"
-                          style={{ padding: '5px 7px', fontSize: '0.78rem' }}
+                        <WholesalePartySearchSelect
+                          parties={eligibleParties}
                           value={r.party_id}
                           disabled={isBusy || isSaved}
-                          onChange={(e) => {
-                            const val = e.target.value
+                          compact
+                          emptyLabel={r.payment_terms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}
+                          onChange={(val) => {
                             const prevParty = eligibleParties.find((x) => String(x.id) === String(r.party_id))
                             const p = eligibleParties.find((x) => String(x.id) === String(val))
                             let nextPhone = r.phone || ''
@@ -1130,16 +1124,7 @@ export default function WholesaleBulkAiScanModal({
                               ...(p ? { payment_terms: p.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
                             })
                           }}
-                        >
-                          <option value="">
-                            {r.payment_terms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}
-                          </option>
-                          {eligibleParties.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}{p.city ? ` (${p.city})` : ''} {p.party_type === 'cash_customer' ? '[CASH]' : `— ${formatBalanceBadge(p.net_balance).text}`}
-                            </option>
-                          ))}
-                        </select>
+                        />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                           {renderQuickViewBtn(r, 'Party View')}
                           {isSale && !r.party_id && (r.party_name_raw || r.phone) && !isBusy && !isSaved && (

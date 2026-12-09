@@ -10,6 +10,7 @@ import {
   shareBillOnWhatsApp
 } from './wholesaleHelpers'
 import WholesaleBulkAiScanModal, { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
+import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
 export default function WholesaleBillsSection({
   mode = 'sale', // 'sale' | 'purchase'
@@ -686,11 +687,11 @@ export default function WholesaleBillsSection({
                 )}
               </label>
               <div style={{ display: 'flex', gap: 6 }}>
-                <select
-                  className="form-select"
+                <WholesalePartySearchSelect
+                  parties={eligibleParties}
                   value={partyId}
-                  onChange={(e) => {
-                    const val = e.target.value
+                  emptyLabel={paymentTerms === 'cash' ? '— Select Cash Customer (or New) —' : `— Select ${isSale ? 'Customer' : 'Vendor'} —`}
+                  onChange={(val) => {
                     const prevParty = eligibleParties.find((x) => String(x.id) === String(partyId))
                     setPartyId(val)
                     if (val) {
@@ -705,18 +706,7 @@ export default function WholesaleBillsSection({
                       setCustomerPhone('')
                     }
                   }}
-                  required={paymentTerms === 'credit'}
-                  style={{ flex: 1 }}
-                >
-                  <option value="">
-                    {paymentTerms === 'cash' ? '— Select Cash Customer (or New) —' : `— Select ${isSale ? 'Customer' : 'Vendor'} —`}
-                  </option>
-                  {eligibleParties.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}{p.city ? ` (${p.city})` : ''} {p.party_type === 'cash_customer' ? '[CASH]' : `— Running Bal: ${formatBalanceBadge(p.net_balance).text}`}
-                    </option>
-                  ))}
-                </select>
+                />
                 {paymentTerms === 'cash' && !partyId && (
                   <>
                     <input

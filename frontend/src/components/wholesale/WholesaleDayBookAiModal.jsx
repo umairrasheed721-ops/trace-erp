@@ -6,6 +6,7 @@ import {
   wsFetch,
   compressImageToBase64
 } from './wholesaleHelpers'
+import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
 export default function WholesaleDayBookAiModal({
   selectedDate,
@@ -450,12 +451,13 @@ export default function WholesaleDayBookAiModal({
                               </button>
                             )}
                           </label>
-                          <select className="form-select" value={row.party_id || ''} disabled={isSaved} onChange={(e) => updateEntry(row.uid, { party_id: e.target.value ? Number(e.target.value) : null })}>
-                            <option value="">— Walk-in / Shop Kharch —</option>
-                            {allParties.map((p) => (
-                              <option key={p.id} value={p.id}>{p.name}{p.city ? ` (${p.city})` : ''}</option>
-                            ))}
-                          </select>
+                          <WholesalePartySearchSelect
+                            parties={allParties}
+                            value={row.party_id || ''}
+                            disabled={isSaved}
+                            emptyLabel="— Walk-in / Shop Kharch —"
+                            onChange={(val) => updateEntry(row.uid, { party_id: val ? Number(val) : null })}
+                          />
                           {quickPartyForm && !isSaved && (
                             <div style={{ marginTop: 8, padding: 10, borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid rgba(129,140,248,0.35)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8, alignItems: 'end' }}>
                               <div>
@@ -618,20 +620,14 @@ export default function WholesaleDayBookAiModal({
                                 </select>
                               </td>
                               <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
-                                <select
-                                  className="form-select"
-                                  style={{ padding: '4px 6px', fontSize: '0.75rem' }}
-                                  value={r.party_id}
+                                <WholesalePartySearchSelect
+                                  parties={allParties}
+                                  value={r.party_id || ''}
                                   disabled={isSaved || isSaving}
-                                  onChange={(e) => updateEntry(r.uid, { party_id: e.target.value })}
-                                >
-                                  <option value="">— Walk-in / Shop Kharch —</option>
-                                  {allParties.map((p) => (
-                                    <option key={p.id} value={p.id}>
-                                      {p.name}{p.city ? ` (${p.city})` : ''} — {formatBalanceBadge(p.net_balance).text}
-                                    </option>
-                                  ))}
-                                </select>
+                                  compact
+                                  emptyLabel="— Walk-in / Shop Kharch —"
+                                  onChange={(val) => updateEntry(r.uid, { party_id: val })}
+                                />
                                 {r.party_name_raw && (
                                   <div style={{ fontSize: '0.67rem', color: r.party_id ? 'var(--green)' : '#f59e0b', marginTop: 2 }}>
                                     Read: "{r.party_name_raw}" {r.learned_match && <span style={{ color: '#818cf8', fontWeight: 800 }}>🧠 Learned</span>}

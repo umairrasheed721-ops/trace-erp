@@ -7,6 +7,7 @@ import {
   uploadCompressedPhoto
 } from './wholesaleHelpers'
 import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
+import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
 export default function WholesaleDayBookTab({
   selectedDate,
@@ -549,38 +550,29 @@ export default function WholesaleDayBookTab({
                       </span>
                     )}
                   </label>
-                  <select
-                    className="form-select"
+                  <WholesalePartySearchSelect
+                    parties={parties}
                     value={partyId}
-                    onChange={(e) => setPartyId(e.target.value)}
-                    required={paymentMode === 'discount' || paymentMode === 'cross'}
-                  >
-                    <option value="">
-                      {paymentMode === 'cross'
+                    emptyLabel={
+                      paymentMode === 'cross'
                         ? '— From Party (Jis ne bheji) —'
                         : paymentMode === 'discount'
                           ? '— Select Party for Kassar / Discount —'
-                          : '— General Cash / Shop Expense (No Party Ledger) —'}
-                    </option>
-                    {parties.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}{p.city ? ` (${p.city})` : ''} [{p.party_type.toUpperCase()}] — Running Bal: {formatBalanceBadge(p.net_balance).text}
-                      </option>
-                    ))}
-                  </select>
+                          : '— General Cash / Shop Expense (No Party Ledger) —'
+                    }
+                    onChange={(val) => setPartyId(val)}
+                  />
                 </div>
 
                 {paymentMode === 'cross' && (
                   <div style={{ gridColumn: 'span 2' }}>
                     <label className="form-label" style={{ fontSize: '0.72rem' }}>To Party (Jis ko mili / Vendor) *</label>
-                    <select className="form-select" value={toPartyId} onChange={(e) => setToPartyId(e.target.value)} required>
-                      <option value="">— Select To Party (Vendor / Receiver) —</option>
-                      {parties.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}{p.city ? ` (${p.city})` : ''} [{p.party_type.toUpperCase()}] — Running Bal: {formatBalanceBadge(p.net_balance).text}
-                        </option>
-                      ))}
-                    </select>
+                    <WholesalePartySearchSelect
+                      parties={parties}
+                      value={toPartyId}
+                      emptyLabel="— Select To Party (Vendor / Receiver) —"
+                      onChange={(val) => setToPartyId(val)}
+                    />
                   </div>
                 )}
 
@@ -942,17 +934,12 @@ export default function WholesaleDayBookTab({
 
               <div>
                 <label className="form-label">Party Ledger</label>
-                <select
-                  className="form-select"
+                <WholesalePartySearchSelect
+                  parties={parties}
                   value={editingEntry.party_id || ''}
-                  onChange={(e) => setEditingEntry({ ...editingEntry, party_id: e.target.value ? Number(e.target.value) : null })}
-                  required={editingEntry.payment_mode === 'discount'}
-                >
-                  <option value="">— General Cash / Shop Expense —</option>
-                  {parties.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name} {p.city ? `(${p.city})` : ''}</option>
-                  ))}
-                </select>
+                  emptyLabel="— General Cash / Shop Expense —"
+                  onChange={(val) => setEditingEntry({ ...editingEntry, party_id: val ? Number(val) : null })}
+                />
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>

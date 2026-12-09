@@ -11,6 +11,7 @@ import {
   uploadCompressedPhoto,
   printHtmlDocument
 } from './wholesaleHelpers'
+import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
 // ── 1. Weekly Vasooli & Payment Reminder System ──────────────────────────────
 export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onRefreshAll }) {
@@ -457,12 +458,12 @@ export function WholesaleChequesTab({ token, addToast, isSuperAdmin = false, par
           </div>
           <div style={{ gridColumn: 'span 2' }}>
             <label className="form-label" style={{ fontSize: '0.72rem' }}>Party *</label>
-            <select className="form-select" value={form.party_id} onChange={(e) => setForm({ ...form, party_id: e.target.value })} required>
-              <option value="">— Select Party —</option>
-              {parties.map((p) => (
-                <option key={p.id} value={p.id}>{p.name} {p.city ? `(${p.city})` : ''}</option>
-              ))}
-            </select>
+            <WholesalePartySearchSelect
+              parties={parties}
+              value={form.party_id}
+              emptyLabel="— Select Party —"
+              onChange={(val) => setForm({ ...form, party_id: val })}
+            />
           </div>
           <div>
             <label className="form-label" style={{ fontSize: '0.72rem' }}>Bank Name</label>
