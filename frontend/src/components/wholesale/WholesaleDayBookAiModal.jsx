@@ -28,6 +28,8 @@ export default function WholesaleDayBookAiModal({
   const [writtenOut, setWrittenOut] = useState(0)
   const [attachAsSheet, setAttachAsSheet] = useState(!initialSheet)
   const [entries, setEntries] = useState([])
+  const [reviewMode, setReviewMode] = useState('step') // 'step' | 'list'
+  const [stepIdx, setStepIdx] = useState(0)
   const [errorMsg, setErrorMsg] = useState('')
 
   const runScan = async ({ imageBase64 = '', imageUrl = '' }) => {
@@ -296,6 +298,16 @@ export default function WholesaleDayBookAiModal({
           <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>
             📋 {entries.filter((e) => e.party_id).length} Matched • {entries.filter((e) => !e.party_id).length} Walk-in/General
           </span>
+          {entries.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ fontSize: '0.72rem', padding: '3px 9px', fontWeight: 700 }}
+              onClick={() => setReviewMode((m) => (m === 'step' ? 'list' : 'step'))}
+            >
+              {reviewMode === 'step' ? '📋 Switch to List View' : '🔍 Switch to 1-by-1 Review'}
+            </button>
+          )}
 
           {photoUrl && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: 'var(--text-secondary)', marginLeft: 'auto' }}>
@@ -362,7 +374,108 @@ export default function WholesaleDayBookAiModal({
                   </div>
                 )}
 
-                {!scanning && (
+                {!scanning && reviewMode === 'step' && entries.length > 0 && (() => {
+                  const safeIdx = Math.min(stepIdx, Math.max(0, entries.length - 1))
+                  const row = entries[safeIdx]
+                  if (!row) return null
+                  const isSaved = row.status === 'saved'
+                  const isSaving = row.status === 'saving'
+                  return (
+                    <div style={{ border: '1px solid var(--border-bright)', borderRadius: 12, padding: 16, background: 'var(--bg-surface)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontWeight: 800, fontSize: '0.95rem' }}>
+                            🔍 Entry {safeIdx + 1} of {entries.length}
+                          </span>
+                          {isSaved && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--green)', background: 'rgba(34,197,94,0.12)', padding: '2px 8px', borderRadius: 6 }}>✅ Saved</span>}
+                          {row.status === 'error' && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--red)' }}>⚠️ {row.error}</span>}
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={safeIdx === 0} onClick={() => setStepIdx((i) => Math.max(0, i - 1))}>⬅️ Prev</button>
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={safeIdx >= entries.length - 1} onClick={() => setStepIdx((i) => Math.min(entries.length - 1, i + 1))}>Next ➡️</button>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.72rem' }}>IN / OUT</label>
+                          <select className="form-select" value={row.direction} disabled={isSaved} onChange={(e) => updateEntry(row.uid, { direction: e.target.value })}>
+                            <option value="in">🟢 IN</option>
+                            <option value="out">🔴 OUT</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.72rem' }}>Mode</label>
+                          <select className="form-select" value={row.payment_mode} disabled={isSaved} onChange={(e) => updateEntry(row.uid, { payment_mode: e.target.value })}>
+                            <option value="cash">💵 Cash</option>
+                            <option value="online">🏦 Online</option>
+                            <option value="discount">🏷️ Kassar</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.72rem' }}>Amount (Rs)</label>
+                          <input type="number" className="form-input" value={row.amount} disabled={isSaved} onChange={(e) => updateEntry(row.uid, { amount: e.target.value })} style={{ fontWeight: 700 }} />
+                        </div>
+                        <div style={{ gridColumn: '1 / -1' }}>
+                          <label className="form-label" style={{ fontSize: '0.72rem' }}>
+                            Party / Walk-in {row.party_name_raw && <span style={{ color: row.party_id ? 'var(--green)' : '#f59e0b', marginLeft: 6 }}>Read: "{row.party_name_raw}"</span>}
+                          </label>
+                          <select className="form-select" value={row.party_id || ''} disabled={isSaved} onChange={(e) => updateEntry(row.uid, { party_id: e.target.value ? Number(e.target.value) : null })}>
+                            <option value="">— Walk-in / Shop Kharch —</option>
+                            {parties.map((p) => (
+                              <option key={p.id} value={p.id}>{p.name}{p.city ? ` (${p.city})` : ''}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div style={{ gridColumn: '1 / -1' }}>
+                          <label className="form-label" style={{ fontSize: '0.72rem' }}>Description / Ref</label>
+                          <input className="form-input" value={row.description || ''} disabled={isSaved} placeholder="Note / Expense / Ref" onChange={(e) => updateEntry(row.uid, { description: e.target.value })} />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ color: 'var(--red)' }}
+                          disabled={isSaved || isSaving}
+                          onClick={() => {
+                            removeEntry(row.uid)
+                            setStepIdx((i) => Math.max(0, Math.min(i, entries.length - 2)))
+                          }}
+                        >
+                          🗑️ Remove
+                        </button>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={safeIdx >= entries.length - 1}
+                            onClick={() => setStepIdx((i) => Math.min(entries.length - 1, i + 1))}
+                          >
+                            ⏭️ Skip / Next
+                          </button>
+                          {!isSaved && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                              disabled={isSaving}
+                              onClick={async () => {
+                                await handleSaveOne(row)
+                                if (safeIdx < entries.length - 1) setStepIdx(safeIdx + 1)
+                              }}
+                            >
+                              {isSaving ? 'Saving...' : '✅ Approve & Next ➡️'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })()}
+
+                {!scanning && (reviewMode === 'list' || entries.length === 0) && (
                   <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                       <thead>
