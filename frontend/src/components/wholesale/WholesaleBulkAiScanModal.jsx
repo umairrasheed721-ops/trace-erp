@@ -6,9 +6,24 @@ import {
   compressImageToBase64
 } from './wholesaleHelpers'
 
-export function WholesaleMathBreakdownModal({ data, onClose, onApplyCorrection }) {
+export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, onClose, onApplyCorrection }) {
   const mc = data?.math_check || {}
   const photo = data?.photo_url || data?.previewUrl || ''
+
+  const [billNumber, setBillNumber] = useState(() => data?.bill_number || '')
+  const [billDate, setBillDate] = useState(() => data?.bill_date || '')
+  const [paymentTerms, setPaymentTerms] = useState(() => (data?.payment_terms === 'cash' ? 'cash' : 'credit'))
+  const [partyId, setPartyId] = useState(() => (data?.party_id ? String(data.party_id) : ''))
+  const [partyNameRaw, setPartyNameRaw] = useState(() => data?.party_name_raw || '')
+  const [notes, setNotes] = useState(() => data?.notes || '')
+
+  const eligibleParties = useMemo(() => {
+    return (parties || []).filter((p) =>
+      isSale
+        ? p.party_type === 'customer' || p.party_type === 'both'
+        : p.party_type === 'vendor' || p.party_type === 'both'
+    )
+  }, [parties, isSale])
 
   const [lines, setLines] = useState(() => {
     const raw = Array.isArray(mc.line_checks) ? mc.line_checks : []
@@ -141,19 +156,28 @@ export function WholesaleMathBreakdownModal({ data, onClose, onApplyCorrection }
       written_grand_total: computed.grandTotal,
       math_summary: computed.mathSummary
     }
+    const selectedPartyObj = eligibleParties.find((p) => String(p.id) === String(partyId)) || null
     if (onApplyCorrection) {
-      onApplyCorrection(updatedMathCheck, computed.newBillTotal)
+      onApplyCorrection(updatedMathCheck, computed.newBillTotal, {
+        bill_number: billNumber.trim(),
+        bill_date: billDate,
+        payment_terms: paymentTerms,
+        party_id: partyId,
+        matched_party_name: selectedPartyObj ? selectedPartyObj.name : '',
+        party_name_raw: partyNameRaw.trim(),
+        notes: notes.trim()
+      })
     }
     onClose()
   }
 
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: photo ? 1040 : 680, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: photo ? 1120 : 720, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
             <h3 style={{ margin: 0, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-              🧮 Editable AI Calculation Breakdown
+              🔍 Side-by-Side Bill Review & Calculation Editor
               <span
                 style={{
                   fontSize: '0.72rem',
@@ -167,20 +191,131 @@ export function WholesaleMathBreakdownModal({ data, onClose, onApplyCorrection }
               </span>
             </h3>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 2 }}>
-              Bill #{data.bill_number || '—'} • Party: {data.party_label || '—'} — Qty, Price ya Line edit karein, totals khud update honge.
+              Parchi dekh kar Bill #, Date, Party, Cash/Credit, aur Qty/Price sab yahin se correct karein.
             </div>
           </div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
         </div>
 
-        <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(240px, 38%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
+        <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(260px, 38%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
           {photo && (
-            <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: '65vh', position: 'sticky', top: 0 }}>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: '72vh', position: 'sticky', top: 0 }}>
               <img src={photo} alt="Bill Parchi" style={{ width: '100%', display: 'block', objectFit: 'contain' }} />
             </div>
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Editable Bill Header Details */}
+            <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 14px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: 10 }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.7rem' }}>Bill # *</label>
+                <input
+                  className="form-input"
+                  style={{ padding: '5px 8px', fontSize: '0.8rem', fontWeight: 700 }}
+                  value={billNumber}
+                  onChange={(e) => setBillNumber(e.target.value)}
+                  placeholder="Bill #"
+                />
+              </div>
+
+              <div>
+                <label className="form-label" style={{ fontSize: '0.7rem' }}>Bill Date</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  style={{ padding: '5px 8px', fontSize: '0.8rem' }}
+                  value={billDate}
+                  onChange={(e) => setBillDate(e.target.value)}
+                />
+                {data?.detected_date && data.detected_date !== billDate && (
+                  <div
+                    onClick={() => setBillDate(data.detected_date)}
+                    style={{ fontSize: '0.67rem', color: '#f59e0b', marginTop: 2, cursor: 'pointer', textDecoration: 'underline' }}
+                    title="Click to apply date read from bill"
+                  >
+                    Parchi Date: {data.detected_date} (Use)
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="form-label" style={{ fontSize: '0.7rem' }}>Cash / Credit *</label>
+                <div style={{ display: 'flex', background: 'var(--bg-surface)', borderRadius: 6, padding: 2, border: '1px solid var(--border)' }}>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentTerms('cash')}
+                    style={{
+                      flex: 1, border: 'none', borderRadius: 4, padding: '5px 6px', cursor: 'pointer', fontSize: '0.73rem', fontWeight: 700,
+                      background: paymentTerms === 'cash' ? 'var(--green)' : 'transparent',
+                      color: paymentTerms === 'cash' ? '#fff' : 'var(--text-secondary)'
+                    }}
+                  >
+                    💵 Cash
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentTerms('credit')}
+                    style={{
+                      flex: 1, border: 'none', borderRadius: 4, padding: '5px 6px', cursor: 'pointer', fontSize: '0.73rem', fontWeight: 700,
+                      background: paymentTerms === 'credit' ? '#f59e0b' : 'transparent',
+                      color: paymentTerms === 'credit' ? '#111' : 'var(--text-secondary)'
+                    }}
+                  >
+                    📒 Credit
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ gridColumn: 'span 2' }}>
+                <label className="form-label" style={{ fontSize: '0.7rem', display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Party / Customer {paymentTerms === 'credit' ? '*' : '(Optional)'}</span>
+                  {data?.party_name_raw && (
+                    <span style={{ color: partyId ? 'var(--green)' : '#f59e0b', fontWeight: 600 }}>
+                      AI Read: "{data.party_name_raw}"
+                    </span>
+                  )}
+                </label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <select
+                    className="form-select"
+                    style={{ padding: '5px 8px', fontSize: '0.8rem', flex: 1 }}
+                    value={partyId}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setPartyId(val)
+                      if (val && paymentTerms === 'cash') setPaymentTerms('credit')
+                    }}
+                  >
+                    <option value="">{paymentTerms === 'cash' ? '— Walk-in Cash —' : '— Select Party —'}</option>
+                    {eligibleParties.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{p.city ? ` (${p.city})` : ''} — {formatBalanceBadge(p.net_balance).text}
+                      </option>
+                    ))}
+                  </select>
+                  {paymentTerms === 'cash' && !partyId && (
+                    <input
+                      className="form-input"
+                      style={{ padding: '5px 8px', fontSize: '0.8rem', width: 135 }}
+                      placeholder="Walk-in name"
+                      value={partyNameRaw}
+                      onChange={(e) => setPartyNameRaw(e.target.value)}
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="form-label" style={{ fontSize: '0.7rem' }}>Note / Detail</label>
+                <input
+                  className="form-input"
+                  style={{ padding: '5px 8px', fontSize: '0.8rem' }}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Optional note"
+                />
+              </div>
+            </div>
             <div
               style={{
                 padding: '10px 12px',
@@ -349,7 +484,7 @@ export function WholesaleMathBreakdownModal({ data, onClose, onApplyCorrection }
               disabled={computed.newBillTotal <= 0}
               style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
             >
-              ✅ Apply Corrected Total ({fmtRs(computed.newBillTotal)})
+              ✅ Apply Changes ({fmtRs(computed.newBillTotal)})
             </button>
           )}
         </div>
@@ -752,12 +887,18 @@ export default function WholesaleBulkAiScanModal({
                               onClick={() => setBreakdownData({
                                 row_uid: r.uid,
                                 bill_number: r.bill_number,
+                                bill_date: r.bill_date,
+                                detected_date: r.detected_date,
+                                payment_terms: r.payment_terms,
+                                party_id: r.party_id,
+                                party_name_raw: r.party_name_raw,
+                                notes: r.notes,
                                 party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
                                 photo_url: r.photo_url,
                                 previewUrl: r.previewUrl,
                                 math_check: r.math_check
                               })}
-                              title="Click kar ke Qty/Price edit aur calculation breakdown dekhein"
+                              title="Click kar ke Bill #, Date, Party, Cash/Credit aur Qty/Price review & edit karein"
                               style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
@@ -827,16 +968,25 @@ export default function WholesaleBulkAiScanModal({
       {breakdownData && (
         <WholesaleMathBreakdownModal
           data={breakdownData}
+          parties={parties}
+          isSale={isSale}
           onClose={() => setBreakdownData(null)}
-          onApplyCorrection={(updatedMc, newTotal) => {
+          onApplyCorrection={(updatedMc, newTotal, headerFields) => {
             if (breakdownData.row_uid) {
               updateRow(breakdownData.row_uid, {
+                bill_number: headerFields.bill_number,
+                bill_date: headerFields.bill_date,
+                payment_terms: headerFields.payment_terms,
+                party_id: headerFields.party_id,
+                matched_party_name: headerFields.matched_party_name,
+                party_name_raw: headerFields.party_name_raw,
+                notes: headerFields.notes,
                 total_amount: String(newTotal),
                 math_ok: updatedMc.math_ok,
                 math_summary: updatedMc.math_summary,
                 math_check: updatedMc
               })
-              addToast(`✅ Bill #${breakdownData.bill_number} ka total ${fmtRs(newTotal)} par update ho gaya!`, 'success')
+              addToast(`✅ Bill #${headerFields.bill_number || breakdownData.bill_number} ki tamaam corrections apply ho gayin!`, 'success')
             }
           }}
         />

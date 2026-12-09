@@ -796,12 +796,18 @@ export default function WholesaleBillsSection({
                     className="btn btn-secondary btn-sm"
                     onClick={() => setSingleBreakdown({
                       bill_number: billNumber,
+                      bill_date: selectedDate,
+                      detected_date: aiScanResult.suggested_bill?.bill_date || '',
+                      payment_terms: paymentTerms,
+                      party_id: partyId,
+                      party_name_raw: aiScanResult.suggested_bill?.party_name_raw || walkinName,
+                      notes: notes,
                       party_label: aiScanResult.suggested_bill?.matched_party_name || aiScanResult.suggested_bill?.party_name_raw || 'Walk-in Cash',
                       photo_url: photoUrl,
                       math_check: aiScanResult.math_check
                     })}
                   >
-                    🔍 View Math Breakdown
+                    🔍 Review & Edit Bill
                   </button>
                 </div>
                 <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', marginTop: 3 }}>
@@ -1151,11 +1157,22 @@ export default function WholesaleBillsSection({
       {singleBreakdown && (
         <WholesaleMathBreakdownModal
           data={singleBreakdown}
+          parties={parties}
+          isSale={isSale}
           onClose={() => setSingleBreakdown(null)}
-          onApplyCorrection={(updatedMc, newTotal) => {
+          onApplyCorrection={(updatedMc, newTotal, headerFields) => {
+            if (headerFields.bill_number) setBillNumber(headerFields.bill_number)
+            if (headerFields.payment_terms) setPaymentTerms(headerFields.payment_terms)
+            if (headerFields.party_id) {
+              setPartyId(String(headerFields.party_id))
+            } else {
+              setPartyId('')
+              if (headerFields.party_name_raw) setWalkinName(headerFields.party_name_raw)
+            }
+            setNotes(headerFields.notes || '')
             setAmount(String(newTotal))
             setAiScanResult((prev) => (prev ? { ...prev, math_check: updatedMc } : prev))
-            addToast(`✅ Corrected bill total ${fmtRs(newTotal)} form mein apply ho gaya!`, 'success')
+            addToast(`✅ Bill #${headerFields.bill_number || billNumber} ki corrections apply ho gayin!`, 'success')
           }}
         />
       )}
