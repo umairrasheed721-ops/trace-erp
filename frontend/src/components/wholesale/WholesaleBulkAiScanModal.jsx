@@ -57,6 +57,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     }))
   })
   const [extraCharges, setExtraCharges] = useState(() => Number(mc.extra_charges_detected) || 0)
+  const [discountLess, setDiscountLess] = useState(() => Number(mc.discount_less_detected) || 0)
+  const [returnLess, setReturnLess] = useState(() => Number(mc.return_less_detected) || 0)
   const [prevBalance, setPrevBalance] = useState(() => Number(mc.previous_balance_detected) || 0)
   const [writtenOnBill, setWrittenOnBill] = useState(() => Number(mc.written_new_bill_total) || 0)
   const [cashPaid, setCashPaid] = useState(() => Number(mc.cash_paid_detected) || 0)
@@ -94,10 +96,12 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     })
 
     const extra = Math.max(0, Number(extraCharges) || 0)
+    const disc = Math.max(0, Number(discountLess) || 0)
+    const ret = Math.max(0, Number(returnLess) || 0)
     const prev = Math.max(0, Number(prevBalance) || 0)
     const parchiTotal = Math.max(0, Number(writtenOnBill) || 0)
     const baseSum = evaluatedLines.length > 0 ? sumCalculated : (Number(mc.written_new_bill_total || mc.calculated_new_bill_total) || 0)
-    const newBillTotal = Math.round((baseSum + extra) * 100) / 100
+    const newBillTotal = Math.max(0, Math.round((baseSum + extra - disc - ret) * 100) / 100)
     const grandTotal = Math.round((newBillTotal + prev) * 100) / 100
 
     const totalDiff = Math.round((newBillTotal - parchiTotal) * 100) / 100
@@ -164,6 +168,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       const parts = []
       if (evaluatedLines.length > 0) parts.push(`${evaluatedLines.length} lines = Rs. ${fmtNumLocal(baseSum)}`)
       if (extra > 0) parts.push(`+ Add Rs. ${fmtNumLocal(extra)}`)
+      if (disc > 0) parts.push(`− Disc Rs. ${fmtNumLocal(disc)}`)
+      if (ret > 0) parts.push(`− Wapsi Rs. ${fmtNumLocal(ret)}`)
       if (prev > 0) parts.push(`(P-B Rs. ${fmtNumLocal(prev)} alag)`)
       mathSummary = `✅ Calculation 100% Verified${parts.length ? `: ${parts.join(' ')}` : ''}`
     } else {
@@ -180,6 +186,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       sumCalculated: Math.round(sumCalculated * 100) / 100,
       sumWritten: Math.round(sumWritten * 100) / 100,
       extra,
+      disc,
+      ret,
       prev,
       cPaid,
       oPaid,
@@ -191,7 +199,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       mathOk,
       mathSummary
     }
-  }, [lines, extraCharges, prevBalance, writtenOnBill, cashPaid, onlinePaid, writtenBaqaya, mc.written_new_bill_total, mc.calculated_new_bill_total])
+  }, [lines, extraCharges, discountLess, returnLess, prevBalance, writtenOnBill, cashPaid, onlinePaid, writtenBaqaya, mc.written_new_bill_total, mc.calculated_new_bill_total])
 
   if (!data) return null
 
@@ -244,6 +252,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       calculated_new_bill_total: computed.newBillTotal,
       written_new_bill_total: computed.parchiTotal > 0 ? computed.parchiTotal : computed.newBillTotal,
       extra_charges_detected: computed.extra,
+      discount_less_detected: computed.disc,
+      return_less_detected: computed.ret,
       previous_balance_detected: computed.prev,
       written_grand_total: computed.grandTotal,
       cash_paid_detected: computed.cPaid,
@@ -642,6 +652,56 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                   value={extraCharges}
                   onChange={(e) => setExtraCharges(e.target.value)}
                 />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: '#f59e0b', fontWeight: 600 }}>🏷️ Discount / Chhoot (− Rs):</span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {computed.totalMismatch && computed.totalDiff > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setDiscountLess((prev) => Math.round(((Number(prev) || 0) + computed.totalDiff) * 100) / 100)}
+                      style={{ fontSize: '0.68rem', padding: '2px 7px', color: '#d97706', borderColor: 'rgba(245,158,11,0.45)' }}
+                      title="Lines aur Parchi Total ka farq Discount mein daalein"
+                    >
+                      + Farq ({fmtRs(computed.totalDiff)}) as Disc
+                    </button>
+                  )}
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="form-input"
+                    style={{ width: 130, padding: '4px 8px', textAlign: 'right', fontWeight: 700, color: computed.disc > 0 ? '#d97706' : undefined }}
+                    value={discountLess}
+                    onChange={(e) => setDiscountLess(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: 'var(--red)', fontWeight: 600 }}>↩️ Maal Wapsi / Return (− Rs):</span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {computed.totalMismatch && computed.totalDiff > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setReturnLess((prev) => Math.round(((Number(prev) || 0) + computed.totalDiff) * 100) / 100)}
+                      style={{ fontSize: '0.68rem', padding: '2px 7px', color: 'var(--red)', borderColor: 'rgba(239,68,68,0.4)' }}
+                      title="Lines aur Parchi Total ka farq Return Stock (Wapsi) mein daalein"
+                    >
+                      + Farq ({fmtRs(computed.totalDiff)}) as Wapsi
+                    </button>
+                  )}
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="form-input"
+                    style={{ width: 130, padding: '4px 8px', textAlign: 'right', fontWeight: 700, color: computed.ret > 0 ? 'var(--red)' : undefined }}
+                    value={returnLess}
+                    onChange={(e) => setReturnLess(e.target.value)}
+                  />
+                </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Purana Baqaya (P-B — Naye Bill se alag):</span>

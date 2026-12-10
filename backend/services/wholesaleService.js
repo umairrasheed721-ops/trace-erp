@@ -2324,6 +2324,8 @@ function verifyExtractedBillMath(parsed) {
 
   const writtenSubtotal = Number(parsed?.written_subtotal) || 0;
   const extraCharges = Number(parsed?.extra_charges) || 0;
+  const discountLess = Math.max(0, Number(parsed?.discount_less) || 0);
+  const returnLess = Math.max(0, Number(parsed?.return_less) || 0);
   const prevBalance = Number(parsed?.previous_balance) || 0;
   const writtenNewTotal = Number(parsed?.written_new_bill_total) || 0;
   const writtenGrandTotal = Number(parsed?.written_grand_total) || 0;
@@ -2333,11 +2335,15 @@ function verifyExtractedBillMath(parsed) {
   }
 
   const baseForNewBill = writtenSubtotal > 0 ? writtenSubtotal : sumLineTotals;
-  const expectedNewBillTotal = Math.round((baseForNewBill + extraCharges) * 100) / 100;
+  const expectedNewBillTotal = Math.max(0, Math.round((baseForNewBill + extraCharges - discountLess - returnLess) * 100) / 100);
   const actualNewBillTotal = writtenNewTotal > 0 ? writtenNewTotal : expectedNewBillTotal;
 
   if (writtenNewTotal > 0 && baseForNewBill > 0 && Math.abs(expectedNewBillTotal - writtenNewTotal) > 1) {
-    mismatches.push(`New Bill Total: ${fmtNum(baseForNewBill)} + ${fmtNum(extraCharges)} = ${fmtNum(expectedNewBillTotal)} banta hai (likha ${fmtNum(writtenNewTotal)} hai)`);
+    const formulaParts = [`${fmtNum(baseForNewBill)}`];
+    if (extraCharges > 0) formulaParts.push(`+ ${fmtNum(extraCharges)}`);
+    if (discountLess > 0) formulaParts.push(`− ${fmtNum(discountLess)} Disc`);
+    if (returnLess > 0) formulaParts.push(`− ${fmtNum(returnLess)} Wapsi`);
+    mismatches.push(`New Bill Total: ${formulaParts.join(' ')} = ${fmtNum(expectedNewBillTotal)} banta hai (likha ${fmtNum(writtenNewTotal)} hai)`);
   }
 
   if (writtenGrandTotal > 0 && prevBalance > 0) {
@@ -2364,6 +2370,8 @@ function verifyExtractedBillMath(parsed) {
     const parts = [];
     if (items.length > 0) parts.push(`${items.length} lines = Rs. ${fmtNum(baseForNewBill)}`);
     if (extraCharges > 0) parts.push(`+ Add Rs. ${fmtNum(extraCharges)}`);
+    if (discountLess > 0) parts.push(`− Disc Rs. ${fmtNum(discountLess)}`);
+    if (returnLess > 0) parts.push(`− Wapsi Rs. ${fmtNum(returnLess)}`);
     if (prevBalance > 0) parts.push(`(Purana Baqaya P-B Rs. ${fmtNum(prevBalance)} alag rakha gaya)`);
     mathSummary = `✅ Calculation 100% Verified${parts.length ? `: ${parts.join(' ')}` : ''}`;
   } else {
@@ -2380,6 +2388,8 @@ function verifyExtractedBillMath(parsed) {
     written_new_bill_total: actualNewBillTotal,
     previous_balance_detected: prevBalance,
     extra_charges_detected: extraCharges,
+    discount_less_detected: discountLess,
+    return_less_detected: returnLess,
     written_grand_total: writtenGrandTotal,
     cash_paid_detected: cashPaid,
     online_paid_detected: onlinePaid,
@@ -2435,6 +2445,7 @@ Important Pakistani wholesale bill conventions:
 - "CR" or "Credit" or "باقی" / "بقایا" means payment_terms = "credit". "Cash" / "نقد" means "cash".
 - "P-B" / "PB" / "Previous Balance" / "سابقہ بقایا" is a PREVIOUS balance brought forward from an older bill. Do NOT include previous_balance inside written_new_bill_total; put it in previous_balance!
 - "ADD" or extra charges (e.g. "ADD: 15x400 = 6000") added to today's bill subtotal belong to extra_charges and written_new_bill_total.
+- BOTTOM-MOST FINAL AMOUNT RULE (DISCOUNT & MAAL WAPSI / RETURN): The bottom-most settled bill amount is the FINAL amount that goes to the ledger; numbers above it are working. If the lines subtotal is e.g. 33600 ("OK 33600") and below it a slightly lower final amount is written (e.g. "33000" Cash/Online -> 0) without a minus label, put the unwritten discount difference (600) in "discount_less" and put the bottom-most final amount (33000) in "written_new_bill_total"! If stock return / Maal Wapsi / Less ("واپسی" / "Return" / "Less") is subtracted before the final bill total, put that subtracted value in "return_less" and the final net bill total in "written_new_bill_total".
 - MINUS / PAYMENT RECEIVED: If below the bill total the shopkeeper SUBTRACTS money (e.g. "73600 - 40000 Cash = 33600 بقایا"), that subtracted amount is a PAYMENT, NEVER previous_balance! Put cash subtraction ("Cash" / "نقد") into cash_paid, and online/bank subtraction (account codes like "MR", "MA", "MH", "H", "JC", "EP", "Online") into online_paid with that code in online_ref. Put the remaining amount written after the minus (بقایا) into written_balance_after_payment. If the line after baqaya says "MR 33600" followed by 0, it means the remaining was ALSO paid online: online_paid = 33600, online_ref = "MR", written_balance_after_payment = 0.
 - previous_balance is ONLY for an old balance being ADDED (+) on top of today's bill.
 - CRITICAL FOR MATH CHECKING: For every line's "written_amount", transcribe the EXACT handwritten number written on the paper for that line — DO NOT calculate qty * rate yourself! If the shopkeeper wrote "18 x 1800 = 31600", output written_amount: 31600 (NOT 32400) so our math checker can highlight that mistake in RED.
@@ -2453,6 +2464,8 @@ Return ONLY valid JSON with this exact schema:
   "items": [{ "label": "short item label or ''", "qty": number, "rate": number, "written_amount": number }],
   "written_subtotal": number,
   "extra_charges": number,
+  "discount_less": number,
+  "return_less": number,
   "written_new_bill_total": number,
   "previous_balance": number,
   "written_grand_total": number,
