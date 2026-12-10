@@ -141,6 +141,7 @@ export default function WholesaleBillBookTab({
           party_id: holdingGap.party_id ? Number(holdingGap.party_id) : null,
           is_hold: true,
           total_amount: Number(holdingGap.est_amount) || 0,
+          photo_url: holdingGap.photo_url || '',
           notes: holdingGap.notes || 'Hold / Pending Finalization'
         }
       })
@@ -331,7 +332,19 @@ export default function WholesaleBillBookTab({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: st.color }}>
                     <span>#{s.bill_no}</span>
-                    <span>{st.icon}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {b?.photo_url && onPreviewPhoto && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewPhoto(b.photo_url, `Bill #${s.bill_no}`)}
+                          title="View Bill Photo"
+                          style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: '0.78rem', lineHeight: 1 }}
+                        >
+                          🖼️
+                        </button>
+                      )}
+                      <span>{st.icon}</span>
+                    </span>
                   </div>
                   {b ? (
                     <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${b.party_name} • ${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}`}>
@@ -403,9 +416,33 @@ export default function WholesaleBillBookTab({
               <label className="form-label" style={{ fontSize: '0.72rem' }}>Note / Reason</label>
               <input className="form-input" placeholder="e.g. Rate confirm hona baaqi hai" value={holdingGap.notes} onChange={(e) => setHoldingGap({ ...holdingGap, notes: e.target.value })} />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setHoldingGap(null)}>Cancel</button>
-              <button type="submit" className="btn btn-primary" style={{ background: '#d97706', borderColor: '#d97706', fontWeight: 700 }}>⏳ Save Hold</button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                {uploadingPhoto ? 'Uploading...' : holdingGap.photo_url ? '✅ Photo Attached' : '📷 Attach Bill Photo'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0]
+                    if (!f) return
+                    setUploadingPhoto(true)
+                    try {
+                      const url = await uploadCompressedPhoto(f, `bill_${holdingGap.bill_no || 'hold'}`, token)
+                      setHoldingGap((prev) => (prev ? { ...prev, photo_url: url } : prev))
+                      addToast('📷 Hold bill photo attach ho gayi!', 'success')
+                    } catch (err) {
+                      addToast(err.message, 'error')
+                    } finally {
+                      setUploadingPhoto(false)
+                    }
+                  }}
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setHoldingGap(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={uploadingPhoto} style={{ background: '#d97706', borderColor: '#d97706', fontWeight: 700 }}>⏳ Save Hold</button>
+              </div>
             </div>
           </form>
         </div>

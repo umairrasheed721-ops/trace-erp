@@ -2893,7 +2893,7 @@ function finalizeBill(id, payload = {}, actor = '') {
     partyId,
     partySnapshot,
     Math.round(amount * 100) / 100,
-    String(payload.photo_url ?? existing.photo_url).trim(),
+    String((payload.photo_url !== undefined && payload.photo_url !== '') ? payload.photo_url : (existing.photo_url || '')).trim(),
     String(payload.notes ?? existing.notes).trim(),
     billId
   );
@@ -2930,6 +2930,14 @@ function finalizeBill(id, payload = {}, actor = '') {
     new_snapshot: finalized,
     actor
   });
+
+  if (finalized?.photo_url && driveSvc.extractDriveFileId(finalized.photo_url)) {
+    driveSvc.organizeBillDriveFile(finalized.photo_url, {
+      billNumber: finalized.bill_number,
+      billDate,
+      partyName: finalized.party_name
+    }).catch(() => {});
+  }
 
   return attachLineItemsToBills([finalized])[0];
 }
