@@ -918,6 +918,66 @@ export default function WholesaleBulkAiScanModal({
     }
   }
 
+  const handleHoldRow = async (row, silent = false) => {
+    const billNo = String(row.bill_number || '').trim() || `HOLD-${Date.now().toString().slice(-4)}`
+    updateRow(row.uid, { status: 'saving', error: '' })
+    try {
+      await wsFetch('/bills', {
+        method: 'POST',
+        token,
+        body: {
+          bill_date: row.bill_date || selectedDate,
+          bill_number: billNo,
+          bill_category: isSale ? 'sale' : 'purchase',
+          payment_terms: row.payment_terms || 'credit',
+          party_id: row.party_id ? Number(row.party_id) : null,
+          party_snapshot_name: !row.party_id ? (row.party_name_raw || '') : '',
+          customer_phone: row.phone || '',
+          line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
+          total_amount: Math.max(0, Number(row.total_amount) || 0),
+          is_hold: true,
+          photo_url: row.photo_url || '',
+          notes: row.notes || 'Hold from Bulk AI Scan'
+        }
+      })
+      updateRow(row.uid, { status: 'held', bill_number: billNo })
+      if (!silent) addToast(`⏳ Bill #${billNo} Hold Queue mein save ho gaya!`, 'info')
+      if (onSavedAny) onSavedAny()
+      return true
+    } catch (err) {
+      updateRow(row.uid, { status: 'ready', error: err.message })
+      if (!silent) addToast(`Bill #${billNo}: ${err.message}`, 'error')
+      return false
+    }
+  }
+
+  const unapprovedRows = rows.filter((r) => r.status === 'ready')
+
+  const handleHoldAllUnapproved = async () => {
+    if (unapprovedRows.length === 0) return
+    setApprovingAll(true)
+    let heldCount = 0
+    for (const r of unapprovedRows) {
+      const ok = await handleHoldRow(r, true)
+      if (ok) heldCount += 1
+    }
+    setApprovingAll(false)
+    addToast(`⏳ ${heldCount} unapproved bills Hold Queue (Bill Book Tracker) mein save ho gaye!`, 'info')
+    if (onSavedAny) onSavedAny()
+  }
+
+  const handleSafeClose = async () => {
+    if (unapprovedRows.length > 0 && !isScanning && !approvingAll) {
+      const holdFirst = window.confirm(
+        `${unapprovedRows.length} bill(s) abhi approve nahi hue.\n\nOK = Sab ko "⏳ Hold Queue" mein save karein (taake baad mein Finalize ho sakein)\nCancel = Bina Hold kiye band karein`
+      )
+      if (holdFirst) {
+        await handleHoldAllUnapproved()
+      }
+    }
+    onClose()
+  }
+
   const readyMathOkRows = rows.filter(
     (r) =>
       r.status === 'ready' &&
@@ -1029,6 +1089,19 @@ export default function WholesaleBulkAiScanModal({
               </button>
             )}
 
+            {unapprovedRows.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleHoldAllUnapproved}
+                disabled={approvingAll || isScanning}
+                style={{ borderColor: 'rgba(245,158,11,0.55)', color: '#d97706', fontWeight: 700 }}
+                title="Jo bills abhi approve nahi hue unhein Bill Book Tracker ke Hold Queue mein save karein"
+              >
+                {approvingAll ? 'Saving...' : `⏳ Hold All Unapproved (${unapprovedRows.length})`}
+              </button>
+            )}
+
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -1036,7 +1109,7 @@ export default function WholesaleBulkAiScanModal({
             >
               ➕ New Party
             </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleSafeClose}>✕ Close</button>
           </div>
         </div>
 
@@ -1309,6 +1382,8 @@ export default function WholesaleBulkAiScanModal({
                       <td style={{ padding: '8px 10px', textAlign: 'right' }}>
                         {isSaved ? (
                           <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: '0.78rem' }}>✅ Saved!</span>
+                        ) : r.status === 'held' ? (
+                          <span style={{ color: '#d97706', fontWeight: 800, fontSize: '0.78rem' }}>⏳ Held!</span>
                         ) : r.status === 'error' ? (
                           <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
                             <button type="button" className="btn btn-secondary btn-sm" onClick={() => processQueue([r])}>🔄 Retry</button>
@@ -1324,6 +1399,16 @@ export default function WholesaleBulkAiScanModal({
                               style={{ background: '#16a34a', borderColor: '#16a34a' }}
                             >
                               {r.status === 'saving' ? '...' : '✅ Approve'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={isBusy}
+                              onClick={() => handleHoldRow(r)}
+                              style={{ borderColor: 'rgba(245,158,11,0.5)', color: '#d97706', fontWeight: 700 }}
+                              title="Hold / Pending Finalization Queue mein save karein"
+                            >
+                              ⏳ Hold
                             </button>
                             <button
                               type="button"
