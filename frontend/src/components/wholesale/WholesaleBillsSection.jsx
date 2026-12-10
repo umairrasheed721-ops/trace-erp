@@ -248,6 +248,9 @@ export default function WholesaleBillsSection({
           update_party_phone: true,
           line_items: Array.isArray(aiScanResult?.math_check?.line_checks) ? aiScanResult.math_check.line_checks : [],
           total_amount: Number(amount),
+          paid_cash: Number(aiScanResult?.math_check?.cash_paid_detected) || 0,
+          paid_online: Number(aiScanResult?.math_check?.online_paid_detected) || 0,
+          paid_online_ref: aiScanResult?.math_check?.online_ref_detected || '',
           photo_url: photoUrl,
           notes: notes.trim()
         }

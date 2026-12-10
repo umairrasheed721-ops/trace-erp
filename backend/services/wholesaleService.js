@@ -918,6 +918,22 @@ function createBill(payload, actor = '') {
   if (Array.isArray(payload.line_items) && payload.line_items.length > 0) {
     saveBillLineItems(newId, payload.line_items);
   }
+
+  // 💵 Split Payment: Credit bill par jo Cash / Online wahin mila, usay Day Book IN mein post karo (party khata minus hoga)
+  const paidCash = Math.max(0, Number(payload.paid_cash) || 0);
+  const paidOnline = Math.max(0, Number(payload.paid_online) || 0);
+  if (!isVoid && partyId && paymentTerms === 'credit' && category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
+    if (paidCash + paidOnline > amount + 1) {
+      throw new Error('Cash + Online payment bill total se zyada nahi ho sakti');
+    }
+    const onlineRef = String(payload.paid_online_ref || '').trim();
+    if (paidCash > 0) {
+      createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'cash', amount: paidCash, party_id: partyId, reference_no: `Bill #${billNumber}`, description: `Bill #${billNumber} — Cash Paid` }, actor);
+    }
+    if (paidOnline > 0) {
+      createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'online', amount: paidOnline, party_id: partyId, reference_no: onlineRef || `Bill #${billNumber}`, description: `Bill #${billNumber} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}` }, actor);
+    }
+  }
   if (isVoid) {
     writeAuditLog({
       entity_type: 'bill',
@@ -2326,6 +2342,15 @@ function verifyExtractedBillMath(parsed) {
     }
   }
 
+  // 💵 Split Payment Minus Check: Bill Total − Cash Paid − Online Paid = Written Baqaya
+  const cashPaid = Math.max(0, Number(parsed?.cash_paid) || 0);
+  const onlinePaid = Math.max(0, Number(parsed?.online_paid) || 0);
+  const writtenBalanceAfter = Math.max(0, Number(parsed?.written_balance_after_payment) || 0);
+  const expectedBalanceAfter = Math.round((actualNewBillTotal - cashPaid - onlinePaid) * 100) / 100;
+  if ((cashPaid > 0 || onlinePaid > 0) && writtenBalanceAfter > 0 && Math.abs(expectedBalanceAfter - writtenBalanceAfter) > 1) {
+    mismatches.push(`Minus Check: ${fmtNum(actualNewBillTotal)} − ${fmtNum(cashPaid + onlinePaid)} = ${fmtNum(expectedBalanceAfter)} banta hai (likha ${fmtNum(writtenBalanceAfter)} hai)`);
+  }
+
   const mathOk = mismatches.length === 0 && actualNewBillTotal > 0;
   let mathSummary = '';
   if (mismatches.length > 0) {
@@ -2351,6 +2376,10 @@ function verifyExtractedBillMath(parsed) {
     previous_balance_detected: prevBalance,
     extra_charges_detected: extraCharges,
     written_grand_total: writtenGrandTotal,
+    cash_paid_detected: cashPaid,
+    online_paid_detected: onlinePaid,
+    online_ref_detected: String(parsed?.online_ref || '').trim(),
+    written_balance_after_payment: writtenBalanceAfter,
     math_summary: mathSummary
   };
 }
@@ -2401,6 +2430,8 @@ Important Pakistani wholesale bill conventions:
 - "CR" or "Credit" or "باقی" / "بقایا" means payment_terms = "credit". "Cash" / "نقد" means "cash".
 - "P-B" / "PB" / "Previous Balance" / "سابقہ بقایا" is a PREVIOUS balance brought forward from an older bill. Do NOT include previous_balance inside written_new_bill_total; put it in previous_balance!
 - "ADD" or extra charges (e.g. "ADD: 15x400 = 6000") added to today's bill subtotal belong to extra_charges and written_new_bill_total.
+- MINUS / PAYMENT RECEIVED: If below the bill total the shopkeeper SUBTRACTS money (e.g. "73600 - 40000 Cash = 33600 بقایا"), that subtracted amount is a PAYMENT, NEVER previous_balance! Put cash subtraction ("Cash" / "نقد") into cash_paid, and online/bank subtraction (account codes like "MR", "MA", "MH", "H", "JC", "EP", "Online") into online_paid with that code in online_ref. Put the remaining amount written after the minus (بقایا) into written_balance_after_payment. If the line after baqaya says "MR 33600" followed by 0, it means the remaining was ALSO paid online: online_paid = 33600, online_ref = "MR", written_balance_after_payment = 0.
+- previous_balance is ONLY for an old balance being ADDED (+) on top of today's bill.
 - CRITICAL FOR MATH CHECKING: For every line's "written_amount", transcribe the EXACT handwritten number written on the paper for that line — DO NOT calculate qty * rate yourself! If the shopkeeper wrote "18 x 1800 = 31600", output written_amount: 31600 (NOT 32400) so our math checker can highlight that mistake in RED.
 - Extract any phone/mobile number written on the bill into "phone" (e.g. "03001234567"), or "" if none is visible.
 - Convert dates like "19-11-26" or "19/11/2026" to "YYYY-MM-DD" (e.g. "2026-11-19"). If unreadable, return "".
@@ -2420,6 +2451,10 @@ Return ONLY valid JSON with this exact schema:
   "written_new_bill_total": number,
   "previous_balance": number,
   "written_grand_total": number,
+  "cash_paid": number,
+  "online_paid": number,
+  "online_ref": "string or ''",
+  "written_balance_after_payment": number,
   "notes": "short summary of extra notes/P-B ref if any"
 }`;
 

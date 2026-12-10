@@ -59,6 +59,10 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
   const [extraCharges, setExtraCharges] = useState(() => Number(mc.extra_charges_detected) || 0)
   const [prevBalance, setPrevBalance] = useState(() => Number(mc.previous_balance_detected) || 0)
   const [writtenOnBill, setWrittenOnBill] = useState(() => Number(mc.written_new_bill_total) || 0)
+  const [cashPaid, setCashPaid] = useState(() => Number(mc.cash_paid_detected) || 0)
+  const [onlinePaid, setOnlinePaid] = useState(() => Number(mc.online_paid_detected) || 0)
+  const [onlineRef, setOnlineRef] = useState(() => mc.online_ref_detected || '')
+  const [writtenBaqaya, setWrittenBaqaya] = useState(() => Number(mc.written_balance_after_payment) || 0)
 
   const computed = useMemo(() => {
     const mismatches = []
@@ -98,6 +102,11 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
 
     const totalDiff = Math.round((newBillTotal - parchiTotal) * 100) / 100
     const totalMismatch = evaluatedLines.length > 0 && parchiTotal > 0 && Math.abs(totalDiff) > 1
+    const cPaid = Math.max(0, Number(cashPaid) || 0)
+    const oPaid = Math.max(0, Number(onlinePaid) || 0)
+    const wBaqaya = Math.max(0, Number(writtenBaqaya) || 0)
+    const remainingAfterPayment = Math.round((newBillTotal - cPaid - oPaid) * 100) / 100
+    const minusMismatch = (cPaid > 0 || oPaid > 0) && wBaqaya > 0 && Math.abs(remainingAfterPayment - wBaqaya) > 1
     let suspectCount = 0
     const linesWithSuspects = evaluatedLines.map((ev) => {
       const suspectClues = []
@@ -140,6 +149,11 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         `Parchi Total Farq: Lines ka sahi total Rs. ${fmtNumLocal(newBillTotal)} banta hai, parchi par Rs. ${fmtNumLocal(parchiTotal)} likha hai (Farq: Rs. ${fmtNumLocal(Math.abs(totalDiff))})`
       )
     }
+    if (minusMismatch) {
+      mismatches.push(
+        `Minus Farq: ${fmtNumLocal(newBillTotal)} − ${fmtNumLocal(cPaid + oPaid)} = Rs. ${fmtNumLocal(remainingAfterPayment)} banta hai (parchi par ${fmtNumLocal(wBaqaya)} likha hai)`
+      )
+    }
 
     const mathOk = mismatches.length === 0 && newBillTotal > 0
 
@@ -167,12 +181,17 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       sumWritten: Math.round(sumWritten * 100) / 100,
       extra,
       prev,
+      cPaid,
+      oPaid,
+      wBaqaya,
+      remainingAfterPayment,
+      minusMismatch,
       newBillTotal,
       grandTotal,
       mathOk,
       mathSummary
     }
-  }, [lines, extraCharges, prevBalance, writtenOnBill, mc.written_new_bill_total, mc.calculated_new_bill_total])
+  }, [lines, extraCharges, prevBalance, writtenOnBill, cashPaid, onlinePaid, writtenBaqaya, mc.written_new_bill_total, mc.calculated_new_bill_total])
 
   if (!data) return null
 
@@ -227,6 +246,10 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       extra_charges_detected: computed.extra,
       previous_balance_detected: computed.prev,
       written_grand_total: computed.grandTotal,
+      cash_paid_detected: computed.cPaid,
+      online_paid_detected: computed.oPaid,
+      online_ref_detected: onlineRef.trim(),
+      written_balance_after_payment: computed.wBaqaya,
       math_summary: computed.mathSummary
     }
     const selectedPartyObj = eligibleParties.find((p) => String(p.id) === String(partyId)) || null
@@ -239,6 +262,9 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         matched_party_name: selectedPartyObj ? selectedPartyObj.name : '',
         party_name_raw: partyNameRaw.trim(),
         phone: phone.trim(),
+        paid_cash: computed.cPaid,
+        paid_online: computed.oPaid,
+        paid_online_ref: onlineRef.trim(),
         notes: notes.trim()
       })
     }
@@ -670,6 +696,32 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                   <span>{fmtRs(computed.grandTotal)}</span>
                 </div>
               )}
+
+              {/* Split Cash + Online Paid (Minus from Bill) */}
+              <div style={{ borderTop: '1px dashed var(--border)', paddingTop: 8, marginTop: 4, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.68rem' }}>💵 Cash Paid (−)</label>
+                  <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', fontWeight: 700 }} value={cashPaid} onChange={(e) => setCashPaid(e.target.value)} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.68rem' }}>🏦 Online Paid (−)</label>
+                  <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', fontWeight: 700 }} value={onlinePaid} onChange={(e) => setOnlinePaid(e.target.value)} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.68rem' }}>Online Ref (MR/MA)</label>
+                  <input className="form-input" style={{ padding: '4px 6px' }} placeholder="e.g. MR" value={onlineRef} onChange={(e) => setOnlineRef(e.target.value)} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.68rem', color: computed.minusMismatch ? 'var(--red)' : undefined }}>Baqaya Likha</label>
+                  <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', borderColor: computed.minusMismatch ? 'var(--red)' : undefined }} value={writtenBaqaya} onChange={(e) => setWrittenBaqaya(e.target.value)} />
+                </div>
+              </div>
+              {(computed.cPaid > 0 || computed.oPaid > 0) && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: computed.remainingAfterPayment <= 0 ? 'var(--green)' : '#f59e0b', fontWeight: 700 }}>
+                  <span>Remaining Baqaya (Bill − Cash − Online):</span>
+                  <span>{fmtRs(Math.max(0, computed.remainingAfterPayment))}</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -848,6 +900,9 @@ export default function WholesaleBulkAiScanModal({
           update_party_phone: true,
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
           total_amount: Number(row.total_amount),
+          paid_cash: Number(row.math_check?.cash_paid_detected) || 0,
+          paid_online: Number(row.math_check?.online_paid_detected) || 0,
+          paid_online_ref: row.math_check?.online_ref_detected || '',
           photo_url: row.photo_url,
           notes: row.notes || ''
         }
