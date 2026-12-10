@@ -1,0 +1,499 @@
+import React, { useState, useEffect, useCallback } from 'react'
+import { fmtRs, fmtDate, wsFetch, uploadCompressedPhoto } from './wholesaleHelpers'
+import WholesalePartySearchSelect from './WholesalePartySearchSelect'
+
+export default function WholesaleBillBookTab({
+  parties = [],
+  selectedDate,
+  token,
+  addToast,
+  onRefreshAll,
+  onPreviewPhoto
+}) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [fromNo, setFromNo] = useState('')
+  const [toNo, setToNo] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all') // 'all' | 'hold' | 'missing' | 'void' | 'final' | 'duplicate'
+  const [finalizingBill, setFinalizingBill] = useState(null) // bill object
+  const [finForm, setFinForm] = useState({
+    bill_date: '',
+    payment_terms: 'credit',
+    party_id: '',
+    total_amount: '',
+    paid_cash: '',
+    paid_online: '',
+    paid_online_ref: '',
+    notes: '',
+    photo_url: ''
+  })
+  const [savingFin, setSavingFin] = useState(false)
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [holdingGap, setHoldingGap] = useState(null) // { bill_no, party_id, notes }
+
+  const loadTracker = useCallback(async (f = fromNo, t = toNo) => {
+    setLoading(true)
+    try {
+      const qs = new URLSearchParams()
+      if (f) qs.set('from', f)
+      if (t) qs.set('to', t)
+      const res = await wsFetch(`/bill-book-tracker${qs.toString() ? `?${qs.toString()}` : ''}`, { token })
+      setData(res.data)
+      if (!f && res.data?.range?.from) setFromNo(String(res.data.range.from))
+      if (!t && res.data?.range?.to) setToNo(String(res.data.range.to))
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }, [token, fromNo, toNo, addToast])
+
+  useEffect(() => {
+    loadTracker('', '')
+  }, [])
+
+  const openFinalizeModal = (bill) => {
+    setFinalizingBill(bill)
+    setFinForm({
+      bill_date: bill.bill_date || selectedDate,
+      payment_terms: bill.payment_terms === 'cash' ? 'cash' : 'credit',
+      party_id: bill.party_id ? String(bill.party_id) : '',
+      total_amount: Number(bill.total_amount) > 0 ? String(bill.total_amount) : '',
+      paid_cash: '',
+      paid_online: '',
+      paid_online_ref: '',
+      notes: bill.notes === 'Hold / Pending Finalization' ? '' : (bill.notes || ''),
+      photo_url: bill.photo_url || ''
+    })
+  }
+
+  const handleFinalizeSubmit = async (e) => {
+    e.preventDefault()
+    if (!finalizingBill) return
+    const amt = Number(finForm.total_amount)
+    if (!Number.isFinite(amt) || amt <= 0) {
+      return addToast('Valid bill amount enter karein', 'error')
+    }
+    if (finForm.payment_terms === 'credit' && !finForm.party_id) {
+      return addToast('Credit bill finalize karne ke liye Party select karein', 'error')
+    }
+    setSavingFin(true)
+    try {
+      const res = await wsFetch(`/bills/${finalizingBill.id}/finalize`, {
+        method: 'POST',
+        token,
+        body: {
+          bill_date: finForm.bill_date,
+          payment_terms: finForm.payment_terms,
+          party_id: finForm.party_id ? Number(finForm.party_id) : null,
+          total_amount: amt,
+          paid_cash: Number(finForm.paid_cash) || 0,
+          paid_online: Number(finForm.paid_online) || 0,
+          paid_online_ref: finForm.paid_online_ref.trim(),
+          notes: finForm.notes.trim(),
+          photo_url: finForm.photo_url
+        }
+      })
+      addToast(res.message || 'Bill finalized!', 'success')
+      setFinalizingBill(null)
+      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSavingFin(false)
+    }
+  }
+
+  const handleQuickMarkVoid = async (billNo) => {
+    if (!window.confirm(`Kya aap Bill #${billNo} ko VOID / Cancelled mark karna chahte hain?`)) return
+    try {
+      await wsFetch('/bills', {
+        method: 'POST',
+        token,
+        body: {
+          bill_date: selectedDate,
+          bill_number: String(billNo),
+          bill_category: 'sale',
+          is_void: true,
+          total_amount: 0,
+          notes: 'Cancelled in physical bill book'
+        }
+      })
+      addToast(`🚫 Bill #${billNo} VOID mark ho gaya`, 'info')
+      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleQuickHoldSubmit = async (e) => {
+    e.preventDefault()
+    if (!holdingGap) return
+    try {
+      await wsFetch('/bills', {
+        method: 'POST',
+        token,
+        body: {
+          bill_date: holdingGap.bill_date || selectedDate,
+          bill_number: String(holdingGap.bill_no),
+          bill_category: 'sale',
+          payment_terms: 'credit',
+          party_id: holdingGap.party_id ? Number(holdingGap.party_id) : null,
+          is_hold: true,
+          total_amount: Number(holdingGap.est_amount) || 0,
+          notes: holdingGap.notes || 'Hold / Pending Finalization'
+        }
+      })
+      addToast(`⏳ Bill #${holdingGap.bill_no} Hold / Pending queue mein add ho gaya`, 'success')
+      setHoldingGap(null)
+      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const stats = data?.stats || {}
+  const holdBills = data?.hold_bills || []
+  const slots = (data?.slots || []).filter((s) => statusFilter === 'all' || s.status === statusFilter)
+
+  const slotColors = {
+    final: { bg: 'rgba(34,197,94,0.14)', border: 'rgba(34,197,94,0.4)', color: 'var(--green)', icon: '✅' },
+    hold: { bg: 'rgba(245,158,11,0.18)', border: 'rgba(245,158,11,0.55)', color: '#d97706', icon: '⏳' },
+    missing: { bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.45)', color: 'var(--red)', icon: '⚠️' },
+    void: { bg: 'rgba(148,163,184,0.15)', border: 'rgba(148,163,184,0.4)', color: 'var(--text-muted)', icon: '🚫' },
+    duplicate: { bg: 'rgba(168,85,247,0.18)', border: 'rgba(168,85,247,0.5)', color: '#a855f7', icon: '🟣' }
+  }
+
+  return (
+    <div>
+      {/* KPI Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, marginBottom: 16 }}>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>⏳ PENDING / HOLD BILLS</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 800, color: '#f59e0b', marginTop: 4 }}>{stats.total_hold_all_dates || 0}</div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Khate mein post hone baaqi</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>✅ FINALIZED IN SERIES</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{stats.final_count || 0}</div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Range: #{data?.range?.from || 0} – #{data?.range?.to || 0}</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.35)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>⚠️ MISSING SERIAL GAPS</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{stats.missing_count || 0}</div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Hold ya Void mark karein</div>
+        </div>
+        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🚫 VOID / CANCELLED</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--text-secondary)', marginTop: 4 }}>{stats.void_count || 0}</div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Duplicates: {stats.duplicate_count || 0}</div>
+        </div>
+      </div>
+
+      {/* Persistent Pending / Hold Bills Queue Across ALL Dates */}
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: 'var(--radius)', marginBottom: 16, overflow: 'hidden' }}>
+        <div style={{ padding: '12px 16px', background: 'rgba(245,158,11,0.08)', borderBottom: '1px solid rgba(245,158,11,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <span style={{ fontWeight: 800, fontSize: '0.94rem', color: '#d97706' }}>
+              ⏳ Pending Finalization Queue ({holdBills.length})
+            </span>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: 10 }}>
+              Pichli dates ke wo bills jo abhi final nahi hue — final hote hi "✅ Finalize & Post" dabayein
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setHoldingGap({ bill_no: '', bill_date: selectedDate, party_id: '', est_amount: '', notes: '' })}
+          >
+            ➕ Add Hold Bill
+          </button>
+        </div>
+        {holdBills.length === 0 ? (
+          <div style={{ padding: 20, textAlign: 'center', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+            ✅ Zabardast! Koi bhi Hold / Unfinalized bill pending nahi hai.
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                  <th style={{ padding: '9px 12px' }}>Bill #</th>
+                  <th style={{ padding: '9px 12px' }}>Asal Date</th>
+                  <th style={{ padding: '9px 12px' }}>Party / Customer</th>
+                  <th style={{ padding: '9px 12px' }}>Note</th>
+                  <th style={{ padding: '9px 12px', textAlign: 'right' }}>Est. Amount</th>
+                  <th style={{ padding: '9px 12px', textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {holdBills.map((b) => (
+                  <tr key={b.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                    <td style={{ padding: '9px 12px', fontWeight: 800, color: '#d97706' }}>#{b.bill_number}</td>
+                    <td style={{ padding: '9px 12px', whiteSpace: 'nowrap' }}>
+                      {fmtDate(b.bill_date)}
+                      {b.days_pending > 0 && (
+                        <span style={{ marginLeft: 6, fontSize: '0.67rem', padding: '1px 6px', borderRadius: 6, background: 'rgba(239,68,68,0.12)', color: 'var(--red)', fontWeight: 700 }}>
+                          {b.days_pending}d old
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ padding: '9px 12px', fontWeight: 600 }}>{b.party_name || '—'}</td>
+                    <td style={{ padding: '9px 12px', color: 'var(--text-muted)' }}>{b.notes || '—'}</td>
+                    <td style={{ padding: '9px 12px', textAlign: 'right', fontWeight: 700 }}>{b.total_amount > 0 ? fmtRs(b.total_amount) : 'Pending'}</td>
+                    <td style={{ padding: '9px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', gap: 6 }}>
+                        {b.photo_url && onPreviewPhoto && (
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPreviewPhoto(b.photo_url, `Hold Bill #${b.bill_number}`)}>🖼️</button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                          onClick={() => openFinalizeModal(b)}
+                        >
+                          ✅ Finalize & Post
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Bill Book Series Visual Register */}
+      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '0.96rem' }}>📖 Physical Bill Book Series Register</h3>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
+              DB Range: #{data?.range?.min_in_db || 0} – #{data?.range?.max_in_db || 0} • Missing slot par click kar ke Hold ya Void mark karein
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input className="form-input" type="number" placeholder="From #" value={fromNo} onChange={(e) => setFromNo(e.target.value)} style={{ width: 95 }} />
+            <span>–</span>
+            <input className="form-input" type="number" placeholder="To #" value={toNo} onChange={(e) => setToNo(e.target.value)} style={{ width: 95 }} />
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => loadTracker(fromNo, toNo)} disabled={loading}>
+              {loading ? '⏳' : '🔍 Load Series'}
+            </button>
+          </div>
+        </div>
+
+        {/* Status Filter Pills */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+          {[
+            { id: 'all', label: `All (${data?.slots?.length || 0})` },
+            { id: 'hold', label: `⏳ Hold (${stats.hold_count || 0})` },
+            { id: 'missing', label: `⚠️ Missing (${stats.missing_count || 0})` },
+            { id: 'final', label: `✅ Final (${stats.final_count || 0})` },
+            { id: 'void', label: `🚫 Void (${stats.void_count || 0})` },
+            { id: 'duplicate', label: `🟣 Duplicate (${stats.duplicate_count || 0})` }
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`btn btn-sm ${statusFilter === f.id ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setStatusFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Serial Grid */}
+        {loading ? (
+          <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-muted)' }}>Loading series grid...</div>
+        ) : slots.length === 0 ? (
+          <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-muted)' }}>Is filter/range mein koi bill serial nahi mila.</div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 8 }}>
+            {slots.map((s) => {
+              const st = slotColors[s.status] || slotColors.final
+              const b = s.bills?.[0]
+              return (
+                <div
+                  key={s.bill_no}
+                  style={{
+                    background: st.bg,
+                    border: `1px solid ${st.border}`,
+                    borderRadius: 8,
+                    padding: '8px 9px',
+                    fontSize: '0.74rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 4
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: st.color }}>
+                    <span>#{s.bill_no}</span>
+                    <span>{st.icon}</span>
+                  </div>
+                  {b ? (
+                    <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${b.party_name} • ${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}`}>
+                      {b.party_name || 'Walk-in'}
+                      <div style={{ color: 'var(--text-muted)' }}>{fmtDate(b.bill_date)} • {b.total_amount > 0 ? fmtRs(b.total_amount) : s.status.toUpperCase()}</div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: '0.67rem', color: 'var(--red)', fontWeight: 600 }}>Not Entered</div>
+                  )}
+                  {s.status === 'missing' && (
+                    <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+                      <button
+                        type="button"
+                        onClick={() => setHoldingGap({ bill_no: s.bill_no, bill_date: selectedDate, party_id: '', est_amount: '', notes: '' })}
+                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.16)', color: '#b45309', cursor: 'pointer', fontWeight: 700 }}
+                      >
+                        ⏳ Hold
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickMarkVoid(s.bill_no)}
+                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 700 }}
+                      >
+                        🚫 Void
+                      </button>
+                    </div>
+                  )}
+                  {s.status === 'hold' && b && (
+                    <button
+                      type="button"
+                      onClick={() => openFinalizeModal(b)}
+                      style={{ marginTop: 2, fontSize: '0.65rem', padding: '2px 6px', borderRadius: 4, border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer', fontWeight: 700 }}
+                    >
+                      ✅ Finalize
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Add Hold Bill Modal */}
+      {holdingGap && (
+        <div onClick={() => setHoldingGap(null)} style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <form onSubmit={handleQuickHoldSubmit} onClick={(e) => e.stopPropagation()} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h3 style={{ margin: 0, fontSize: '1rem' }}>⏳ Mark Bill as Hold / Unfinalized</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill # *</label>
+                <input className="form-input" required value={holdingGap.bill_no} onChange={(e) => setHoldingGap({ ...holdingGap, bill_no: e.target.value })} placeholder="e.g. 4712" />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Parchi Date *</label>
+                <input type="date" className="form-input" required value={holdingGap.bill_date} onChange={(e) => setHoldingGap({ ...holdingGap, bill_date: e.target.value })} />
+              </div>
+            </div>
+            <div>
+              <label className="form-label" style={{ fontSize: '0.72rem' }}>Party (Optional)</label>
+              <WholesalePartySearchSelect
+                parties={parties}
+                value={holdingGap.party_id}
+                emptyLabel="— Select Party (Optional) —"
+                onChange={(val) => setHoldingGap({ ...holdingGap, party_id: val })}
+              />
+            </div>
+            <div>
+              <label className="form-label" style={{ fontSize: '0.72rem' }}>Note / Reason</label>
+              <input className="form-input" placeholder="e.g. Rate confirm hona baaqi hai" value={holdingGap.notes} onChange={(e) => setHoldingGap({ ...holdingGap, notes: e.target.value })} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setHoldingGap(null)}>Cancel</button>
+              <button type="submit" className="btn btn-primary" style={{ background: '#d97706', borderColor: '#d97706', fontWeight: 700 }}>⏳ Save Hold</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Finalize Hold Bill Modal */}
+      {finalizingBill && (
+        <div onClick={() => setFinalizingBill(null)} style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <form onSubmit={handleFinalizeSubmit} onClick={(e) => e.stopPropagation()} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h3 style={{ margin: 0, fontSize: '1rem' }}>✅ Finalize & Post Bill #{finalizingBill.bill_number}</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Final Bill Date *</label>
+                <input type="date" className="form-input" required value={finForm.bill_date} onChange={(e) => setFinForm({ ...finForm, bill_date: e.target.value })} />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Terms *</label>
+                <select className="form-select" value={finForm.payment_terms} onChange={(e) => setFinForm({ ...finForm, payment_terms: e.target.value })}>
+                  <option value="credit">📒 Credit / Khata</option>
+                  <option value="cash">💵 Cash</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="form-label" style={{ fontSize: '0.72rem' }}>Party {finForm.payment_terms === 'credit' ? '*' : '(Optional)'}</label>
+              <WholesalePartySearchSelect
+                parties={parties}
+                value={finForm.party_id}
+                emptyLabel="— Select Party —"
+                onChange={(val) => setFinForm({ ...finForm, party_id: val })}
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Total Amount *</label>
+                <input type="number" min="1" step="any" className="form-input" required value={finForm.total_amount} onChange={(e) => setFinForm({ ...finForm, total_amount: e.target.value })} />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Cash Paid</label>
+                <input type="number" min="0" step="any" className="form-input" value={finForm.paid_cash} onChange={(e) => setFinForm({ ...finForm, paid_cash: e.target.value })} />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Online Paid</label>
+                <input type="number" min="0" step="any" className="form-input" value={finForm.paid_online} onChange={(e) => setFinForm({ ...finForm, paid_online: e.target.value })} />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Online Ref (MR/MA)</label>
+                <input className="form-input" placeholder="Optional" value={finForm.paid_online_ref} onChange={(e) => setFinForm({ ...finForm, paid_online_ref: e.target.value })} />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Note</label>
+                <input className="form-input" value={finForm.notes} onChange={(e) => setFinForm({ ...finForm, notes: e.target.value })} />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+              <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                {uploadingPhoto ? 'Uploading...' : finForm.photo_url ? '✅ Photo Attached' : '📷 Attach Photo'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0]
+                    if (!f) return
+                    setUploadingPhoto(true)
+                    try {
+                      const url = await uploadCompressedPhoto(f, `bill_${finalizingBill.bill_number}`, token)
+                      setFinForm((prev) => ({ ...prev, photo_url: url }))
+                    } catch (err) {
+                      addToast(err.message, 'error')
+                    } finally {
+                      setUploadingPhoto(false)
+                    }
+                  }}
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setFinalizingBill(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={savingFin} style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}>
+                  {savingFin ? 'Posting...' : '✅ Finalize & Post'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}

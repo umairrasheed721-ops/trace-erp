@@ -350,5 +350,23 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #16 (seq_no) failed:', e.message);
     }
+  },
+
+  // 17. Hold / Unfinalized Bill Book Tracking Columns (is_hold, finalized_at)
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_bills)').all();
+      const hasCol = (n) => cols.some((c) => c.name === n);
+      if (!hasCol('is_hold')) {
+        db.exec('ALTER TABLE wholesale_bills ADD COLUMN is_hold INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!hasCol('finalized_at')) {
+        db.exec("ALTER TABLE wholesale_bills ADD COLUMN finalized_at TEXT DEFAULT ''");
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS idx_ws_bills_hold ON wholesale_bills(is_hold, bill_date)');
+      console.log('✅ [Wholesale Migration #17] Verified is_hold & finalized_at columns on wholesale_bills.');
+    } catch (e) {
+      console.error('Wholesale Migration #17 (is_hold) failed:', e.message);
+    }
   }
 ];

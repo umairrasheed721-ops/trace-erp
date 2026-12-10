@@ -11,6 +11,7 @@ import {
 } from '../components/wholesale/wholesaleHelpers'
 import WholesaleBillsSection from '../components/wholesale/WholesaleBillsSection'
 import WholesaleDayBookTab from '../components/wholesale/WholesaleDayBookTab'
+import WholesaleBillBookTab from '../components/wholesale/WholesaleBillBookTab'
 import WholesalePartiesTab, { PartyFormModal } from '../components/wholesale/WholesalePartiesTab'
 import WholesaleDayCloseModal from '../components/wholesale/WholesaleDayCloseModal'
 import {
@@ -319,6 +320,7 @@ export default function WholesaleManager() {
         {[
           ...(isSuperAdmin ? [{ id: 'overview', label: '📊 Daily Cross-Check' }] : []),
           { id: 'sales', label: `🧾 Sales Bills (${salesCount})` },
+          { id: 'billbook', label: `📖 Bill Book Tracker${summary?.bills?.hold_bills_count > 0 ? ` (${summary.bills.hold_bills_count} Hold)` : ''}` },
           { id: 'purchases', label: `📦 Vendor Bills (${vendorCount})` },
           { id: 'daybook', label: `📒 Day Book (${daybookCount})` },
           { id: 'parties', label: `👥 Parties & Khata (${parties.length})` },
@@ -574,6 +576,18 @@ export default function WholesaleManager() {
           addToast={addToast}
           isSuperAdmin={isSuperAdmin}
           parties={parties}
+          onRefreshAll={refreshAll}
+          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+        />
+      )}
+
+      {/* TAB: BILL BOOK SERIES & HOLD TRACKER DASHBOARD */}
+      {activeTab === 'billbook' && (
+        <WholesaleBillBookTab
+          parties={parties}
+          selectedDate={selectedDate}
+          token={token}
+          addToast={addToast}
           onRefreshAll={refreshAll}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
         />

@@ -96,9 +96,11 @@ export default function WholesaleBillsSection({
         : b.bill_category === 'purchase' || b.bill_category === 'purchase_return'
       if (!catMatch) return false
       const isVoid = Number(b.is_void) === 1
+      const isHold = Number(b.is_hold) === 1 && !isVoid
       if (termsFilter === 'void' && !isVoid) return false
-      if (termsFilter === 'cash' && (isVoid || b.payment_terms !== 'cash')) return false
-      if (termsFilter === 'credit' && (isVoid || b.payment_terms !== 'credit')) return false
+      if (termsFilter === 'hold' && !isHold) return false
+      if (termsFilter === 'cash' && (isVoid || isHold || b.payment_terms !== 'cash')) return false
+      if (termsFilter === 'credit' && (isVoid || isHold || b.payment_terms !== 'credit')) return false
       if (partyFilter !== 'all' && String(b.party_id || '') !== partyFilter) return false
       if (verifyFilter === 'verified' && !b.verified_by) return false
       if (verifyFilter === 'pending' && b.verified_by) return false
@@ -884,6 +886,7 @@ export default function WholesaleBillsSection({
             { id: 'all', label: `All (${filteredBills.length})` },
             { id: 'cash', label: '💵 Cash Only' },
             { id: 'credit', label: '📒 Credit / Khata Only' },
+            { id: 'hold', label: '⏳ Hold / Pending' },
             { id: 'void', label: '🚫 Void / Cancelled' }
           ].map((t) => (
             <button
@@ -1005,6 +1008,12 @@ export default function WholesaleBillsSection({
                           <span style={{ padding: '3px 9px', borderRadius: 12, fontSize: '0.7rem', fontWeight: 800, background: 'rgba(239,68,68,0.16)', color: 'var(--red)' }}>
                             🚫 VOID / CANCELLED
                           </span>
+                        ) : Number(b.is_hold) === 1 ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ padding: '3px 9px', borderRadius: 12, fontSize: '0.7rem', fontWeight: 800, background: 'rgba(245,158,11,0.18)', color: '#d97706' }}>
+                              ⏳ HOLD / PENDING
+                            </span>
+                          </div>
                         ) : (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <span

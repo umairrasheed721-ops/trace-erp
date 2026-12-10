@@ -466,6 +466,27 @@ router.put('/bills/:id', (req, res) => {
   }
 });
 
+router.post('/bills/:id/finalize', (req, res) => {
+  try {
+    const data = svc.finalizeBill(req.params.id, req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: `✅ Bill #${data.bill_number} finalize ho kar Khate mein post ho gaya!` });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/bill-book-tracker', (req, res) => {
+  try {
+    const data = svc.getBillBookSeriesDashboard({
+      fromNo: req.query.from || '',
+      toNo: req.query.to || ''
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.put('/bills/:id/void', (req, res) => {
   try {
     const data = svc.toggleBillVoid(req.params.id, resolveActor(req));

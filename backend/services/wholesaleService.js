@@ -183,7 +183,7 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
         party_id,
         SUM(
           CASE
-            WHEN COALESCE(is_void, 0) = 1 THEN 0
+            WHEN COALESCE(is_void, 0) = 1 OR COALESCE(is_hold, 0) = 1 THEN 0
             WHEN payment_terms != 'credit' THEN 0
             WHEN bill_category = 'sale' THEN total_amount
             WHEN bill_category = 'purchase' THEN -total_amount
@@ -192,12 +192,12 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
             ELSE 0
           END
         ) AS bill_impact,
-        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND payment_terms = 'credit' AND bill_category = 'sale' THEN total_amount ELSE 0 END) AS total_credit_sales,
-        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND payment_terms = 'credit' AND bill_category = 'purchase' THEN total_amount ELSE 0 END) AS total_credit_purchases,
-        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND payment_terms = 'cash' THEN total_amount ELSE 0 END) AS total_cash_bills,
-        COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND payment_terms = 'cash' THEN 1 END) AS cash_bills_count,
-        MIN(CASE WHEN COALESCE(is_void, 0) = 0 THEN bill_date END) AS first_bill_date,
-        MAX(CASE WHEN COALESCE(is_void, 0) = 0 THEN bill_date END) AS last_bill_date
+        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND payment_terms = 'credit' AND bill_category = 'sale' THEN total_amount ELSE 0 END) AS total_credit_sales,
+        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND payment_terms = 'credit' AND bill_category = 'purchase' THEN total_amount ELSE 0 END) AS total_credit_purchases,
+        SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND payment_terms = 'cash' THEN total_amount ELSE 0 END) AS total_cash_bills,
+        COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND payment_terms = 'cash' THEN 1 END) AS cash_bills_count,
+        MIN(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 THEN bill_date END) AS first_bill_date,
+        MAX(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 THEN bill_date END) AS last_bill_date
       FROM wholesale_bills
       WHERE party_id IS NOT NULL ${dateClauseBills}
       GROUP BY party_id
@@ -469,7 +469,7 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       COALESCE(is_void, 0) AS is_void,
       notes AS description, photo_url, is_verified, created_by
     FROM wholesale_bills
-    WHERE party_id = ?
+    WHERE party_id = ? AND COALESCE(is_hold, 0) = 0
     ORDER BY bill_date ASC, id ASC
   `).all(id);
 
@@ -860,18 +860,19 @@ function createBill(payload, actor = '') {
   if (!billNumber) throw new Error('Bill number zaroori hai');
 
   const isVoid = payload.is_void ? 1 : 0;
+  const isHold = !isVoid && payload.is_hold ? 1 : 0;
   const category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : 'sale';
   const paymentTerms = isVoid ? 'cash' : (payload.payment_terms === 'cash' ? 'cash' : 'credit');
-  const amount = isVoid ? 0 : Number(payload.total_amount);
+  const amount = isVoid ? 0 : Math.max(0, Number(payload.total_amount) || 0);
 
-  if (!isVoid && (!Number.isFinite(amount) || amount <= 0)) {
+  if (!isVoid && !isHold && (!Number.isFinite(amount) || amount <= 0)) {
     throw new Error('Bill amount 0 se bari honi chahiye');
   }
 
   const partyId = payload.party_id ? Number(payload.party_id) : null;
-  if (!isVoid && paymentTerms === 'credit' && !partyId) {
+  if (!isVoid && !isHold && paymentTerms === 'credit' && !partyId) {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
 
@@ -896,9 +897,9 @@ function createBill(payload, actor = '') {
   const res = db.prepare(`
     INSERT INTO wholesale_bills (
       bill_date, bill_number, bill_category, payment_terms, party_id,
-      party_snapshot_name, customer_phone, total_amount, is_void, photo_url, notes, created_by
+      party_snapshot_name, customer_phone, total_amount, is_void, is_hold, photo_url, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     billDate,
     billNumber,
@@ -909,8 +910,9 @@ function createBill(payload, actor = '') {
     customerPhone,
     Math.round(amount * 100) / 100,
     isVoid,
+    isHold,
     String(payload.photo_url || '').trim(),
-    String(payload.notes || (isVoid ? 'Cancelled in physical bill book' : '')).trim(),
+    String(payload.notes || (isVoid ? 'Cancelled in physical bill book' : isHold ? 'Hold / Pending Finalization' : '')).trim(),
     actor
   );
 
@@ -922,7 +924,7 @@ function createBill(payload, actor = '') {
   // 💵 Split Payment: Credit bill par jo Cash / Online wahin mila, usay Day Book IN mein post karo (party khata minus hoga)
   const paidCash = Math.max(0, Number(payload.paid_cash) || 0);
   const paidOnline = Math.max(0, Number(payload.paid_online) || 0);
-  if (!isVoid && partyId && paymentTerms === 'credit' && category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
+  if (!isVoid && !isHold && partyId && paymentTerms === 'credit' && category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
     if (paidCash + paidOnline > amount + 1) {
       throw new Error('Cash + Online payment bill total se zyada nahi ho sakti');
     }
@@ -977,6 +979,7 @@ function updateBill(id, payload, actor = '') {
   if (!billNumber) throw new Error('Bill number zaroori hai');
 
   const isVoid = payload.is_void !== undefined ? (payload.is_void ? 1 : 0) : Number(existing.is_void || 0);
+  const isHold = isVoid ? 0 : (payload.is_hold !== undefined ? (payload.is_hold ? 1 : 0) : Number(existing.is_hold || 0));
   const category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : existing.bill_category;
@@ -986,8 +989,8 @@ function updateBill(id, payload, actor = '') {
 
   const amount = isVoid
     ? 0
-    : (payload.total_amount !== undefined ? Number(payload.total_amount) : Number(existing.total_amount));
-  if (!isVoid && (!Number.isFinite(amount) || amount <= 0)) {
+    : (payload.total_amount !== undefined ? Math.max(0, Number(payload.total_amount) || 0) : Number(existing.total_amount));
+  if (!isVoid && !isHold && (!Number.isFinite(amount) || amount <= 0)) {
     throw new Error('Valid amount enter karein');
   }
 
@@ -995,7 +998,7 @@ function updateBill(id, payload, actor = '') {
     ? (payload.party_id ? Number(payload.party_id) : null)
     : existing.party_id;
 
-  if (!isVoid && paymentTerms === 'credit' && !partyId) {
+  if (!isVoid && !isHold && paymentTerms === 'credit' && !partyId) {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
 
@@ -1014,7 +1017,7 @@ function updateBill(id, payload, actor = '') {
   db.prepare(`
     UPDATE wholesale_bills
     SET bill_date = ?, bill_number = ?, bill_category = ?, payment_terms = ?,
-        party_id = ?, party_snapshot_name = ?, customer_phone = ?, total_amount = ?, is_void = ?, photo_url = ?,
+        party_id = ?, party_snapshot_name = ?, customer_phone = ?, total_amount = ?, is_void = ?, is_hold = ?, photo_url = ?,
         notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -1027,6 +1030,7 @@ function updateBill(id, payload, actor = '') {
     customerPhone,
     Math.round(amount * 100) / 100,
     isVoid,
+    isHold,
     String(payload.photo_url ?? existing.photo_url).trim(),
     String(payload.notes ?? existing.notes).trim(),
     billId
@@ -1667,14 +1671,14 @@ function getAnalytics({ from = '', to = '' } = {}) {
 
   const billAgg = db.prepare(`
     SELECT
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_sales,
-      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN 1 END) AS cash_sales_count,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_sales,
-      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN 1 END) AS credit_sales_count,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale_return' THEN total_amount ELSE 0 END), 0) AS sale_returns,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_purchases,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_purchases,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase_return' THEN total_amount ELSE 0 END), 0) AS purchase_returns,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_sales,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN 1 END) AS cash_sales_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_sales,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN 1 END) AS credit_sales_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale_return' THEN total_amount ELSE 0 END), 0) AS sale_returns,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_purchases,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_purchases,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase_return' THEN total_amount ELSE 0 END), 0) AS purchase_returns,
       COUNT(CASE WHEN COALESCE(is_void, 0) = 1 THEN 1 END) AS void_bills_count
     FROM wholesale_bills
     WHERE bill_date >= ? AND bill_date <= ?
@@ -1697,9 +1701,9 @@ function getAnalytics({ from = '', to = '' } = {}) {
   const dailyBills = db.prepare(`
     SELECT
       bill_date AS dt,
-      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END) AS cash_sales,
-      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_sales,
-      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' THEN total_amount ELSE 0 END) AS purchases
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END) AS cash_sales,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_sales,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' THEN total_amount ELSE 0 END) AS purchases
     FROM wholesale_bills
     WHERE bill_date >= ? AND bill_date <= ?
     GROUP BY bill_date
@@ -1772,14 +1776,15 @@ function getDailySummary(dateStr) {
 
   const billStats = db.prepare(`
     SELECT
-      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN 1 END) AS cash_sales_count,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_sales_total,
-      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN 1 END) AS credit_sales_count,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_sales_total,
-      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' THEN 1 END) AS purchases_count,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' THEN total_amount ELSE 0 END), 0) AS purchases_total,
-      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_purchases_total,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN 1 END) AS cash_sales_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_sales_total,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN 1 END) AS credit_sales_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_sales_total,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' THEN 1 END) AS purchases_count,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' THEN total_amount ELSE 0 END), 0) AS purchases_total,
+      COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_purchases_total,
       COUNT(CASE WHEN COALESCE(is_void, 0) = 1 THEN 1 END) AS void_bills_count,
+      COUNT(CASE WHEN COALESCE(is_hold, 0) = 1 THEN 1 END) AS hold_bills_count,
       COUNT(*) AS total_bills_count,
       COUNT(CASE WHEN is_verified = 1 THEN 1 END) AS verified_bills_count
     FROM wholesale_bills
@@ -1889,9 +1894,9 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false, maskGra
   const todayBillsByParty = db.prepare(`
     SELECT
       party_id,
-      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_sale,
-      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_purchase,
-      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND bill_category IN ('sale_return', 'purchase_return') THEN total_amount ELSE 0 END) AS returns_amt
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_sale,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_purchase,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category IN ('sale_return', 'purchase_return') THEN total_amount ELSE 0 END) AS returns_amt
     FROM wholesale_bills
     WHERE bill_date = ? AND party_id IS NOT NULL
     GROUP BY party_id
@@ -2842,7 +2847,187 @@ function resolveAiMatchedParty({ matchedPartyId, partyNameRaw, partyMap, aliasBy
   return { party: null, learned: false };
 }
 
+function finalizeBill(id, payload = {}, actor = '') {
+  const billId = Number(id);
+  const existing = db.prepare('SELECT * FROM wholesale_bills WHERE id = ?').get(billId);
+  if (!existing) throw new Error('Bill nahi mila');
+  if (Number(existing.is_void) === 1) throw new Error('Void bill ko finalize nahi kiya ja sakta');
+
+  const billDate = payload.bill_date ? sanitizeDate(payload.bill_date) : existing.bill_date;
+  assertDateOpen(billDate);
+
+  const paymentTerms = payload.payment_terms
+    ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
+    : existing.payment_terms;
+  const amount = payload.total_amount !== undefined ? Number(payload.total_amount) : Number(existing.total_amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Finalize karne ke liye valid amount (0 se bari) enter karein');
+  }
+
+  const partyId = payload.party_id !== undefined
+    ? (payload.party_id ? Number(payload.party_id) : null)
+    : existing.party_id;
+  if (paymentTerms === 'credit' && !partyId) {
+    throw new Error('Credit bill finalize karne ke liye Party select karna zaroori hai');
+  }
+
+  let partySnapshot = String(payload.party_snapshot_name ?? existing.party_snapshot_name).trim();
+  if (partyId) {
+    const party = db.prepare('SELECT id, name, phone, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
+    if (!party) throw new Error('Selected Party nahi mili');
+    if (paymentTerms === 'credit' && !Number(party.initial_balance_confirmed)) {
+      throw new Error(`Credit bill finalize karne se pehle "${party.name}" ka Initial Balance confirm karna zaroori hai`);
+    }
+    partySnapshot = party.name;
+  }
+
+  db.prepare(`
+    UPDATE wholesale_bills
+    SET bill_date = ?, payment_terms = ?, party_id = ?, party_snapshot_name = ?,
+        total_amount = ?, is_hold = 0, finalized_at = datetime('now', '+5 hours'),
+        photo_url = ?, notes = ?, updated_at = datetime('now', '+5 hours')
+    WHERE id = ?
+  `).run(
+    billDate,
+    paymentTerms,
+    partyId,
+    partySnapshot,
+    Math.round(amount * 100) / 100,
+    String(payload.photo_url ?? existing.photo_url).trim(),
+    String(payload.notes ?? existing.notes).trim(),
+    billId
+  );
+
+  // Split Cash/Online payment if collected on finalization
+  const paidCash = Math.max(0, Number(payload.paid_cash) || 0);
+  const paidOnline = Math.max(0, Number(payload.paid_online) || 0);
+  if (partyId && paymentTerms === 'credit' && existing.bill_category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
+    const onlineRef = String(payload.paid_online_ref || '').trim();
+    if (paidCash > 0) {
+      createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'cash', amount: paidCash, party_id: partyId, reference_no: `Bill #${existing.bill_number}`, description: `Bill #${existing.bill_number} — Cash Paid` }, actor);
+    }
+    if (paidOnline > 0) {
+      createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'online', amount: paidOnline, party_id: partyId, reference_no: onlineRef || `Bill #${existing.bill_number}`, description: `Bill #${existing.bill_number} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}` }, actor);
+    }
+  }
+
+  const finalized = db.prepare(`
+    SELECT b.*,
+      COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name,
+      COALESCE(p.city, '') AS party_city,
+      COALESCE(NULLIF(b.customer_phone, ''), p.phone, '') AS party_phone
+    FROM wholesale_bills b
+    LEFT JOIN wholesale_parties p ON p.id = b.party_id
+    WHERE b.id = ?
+  `).get(billId);
+
+  writeAuditLog({
+    entity_type: 'bill',
+    entity_id: billId,
+    action: 'FINALIZE',
+    summary: `Hold Bill #${existing.bill_number} (${billDate}) finalized for Rs. ${fmtNum(amount)} (${paymentTerms.toUpperCase()})`,
+    old_snapshot: existing,
+    new_snapshot: finalized,
+    actor
+  });
+
+  return attachLineItemsToBills([finalized])[0];
+}
+
+function getBillBookSeriesDashboard({ fromNo = '', toNo = '' } = {}) {
+  const today = todayPkt();
+  const rows = db.prepare(`
+    SELECT b.*,
+      COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name,
+      COALESCE(p.city, '') AS party_city
+    FROM wholesale_bills b
+    LEFT JOIN wholesale_parties p ON p.id = b.party_id
+    WHERE b.bill_category = 'sale'
+    ORDER BY b.bill_date ASC, b.id ASC
+  `).all();
+
+  const holdBills = rows
+    .filter((r) => Number(r.is_hold) === 1 && Number(r.is_void) === 0)
+    .map((r) => ({
+      ...r,
+      days_pending: daysBetweenDates(r.bill_date, today)
+    }));
+
+  const numericMap = new Map();
+  const allNums = [];
+  for (const r of rows) {
+    const raw = String(r.bill_number || '').trim();
+    if (/^\d+$/.test(raw)) {
+      const n = Number(raw);
+      allNums.push(n);
+      if (!numericMap.has(n)) numericMap.set(n, []);
+      numericMap.get(n).push(r);
+    }
+  }
+
+  const defaultMax = allNums.length ? Math.max(...allNums) : 0;
+  const defaultMin = allNums.length ? Math.max(Math.min(...allNums), defaultMax - 199) : 0;
+  const rangeStart = Number(fromNo) > 0 ? Math.floor(Number(fromNo)) : defaultMin;
+  const rangeEndRaw = Number(toNo) > 0 ? Math.floor(Number(toNo)) : defaultMax;
+  const rangeEnd = Math.min(rangeStart + 499, Math.max(rangeStart, rangeEndRaw)); // cap grid at 500 serials for UI speed
+
+  const slots = [];
+  let finalCount = 0;
+  let holdCount = 0;
+  let voidCount = 0;
+  let missingCount = 0;
+  let dupCount = 0;
+
+  if (rangeStart > 0 && rangeEnd >= rangeStart) {
+    for (let n = rangeStart; n <= rangeEnd; n++) {
+      const hits = numericMap.get(n) || [];
+      if (hits.length === 0) {
+        missingCount += 1;
+        slots.push({ bill_no: n, status: 'missing', bills: [] });
+      } else if (hits.length > 1) {
+        dupCount += 1;
+        slots.push({ bill_no: n, status: 'duplicate', bills: hits });
+      } else {
+        const b = hits[0];
+        if (Number(b.is_void) === 1) {
+          voidCount += 1;
+          slots.push({ bill_no: n, status: 'void', bills: [b] });
+        } else if (Number(b.is_hold) === 1) {
+          holdCount += 1;
+          slots.push({ bill_no: n, status: 'hold', bills: [b] });
+        } else {
+          finalCount += 1;
+          slots.push({ bill_no: n, status: 'final', bills: [b] });
+        }
+      }
+    }
+  }
+
+  return {
+    range: {
+      from: rangeStart,
+      to: rangeEnd,
+      min_in_db: allNums.length ? Math.min(...allNums) : 0,
+      max_in_db: defaultMax
+    },
+    stats: {
+      total_in_range: slots.length,
+      final_count: finalCount,
+      hold_count: holdCount,
+      void_count: voidCount,
+      missing_count: missingCount,
+      duplicate_count: dupCount,
+      total_hold_all_dates: holdBills.length,
+      total_hold_estimated_value: holdBills.reduce((s, b) => s + (Number(b.total_amount) || 0), 0)
+    },
+    hold_bills: holdBills,
+    slots
+  };
+}
+
 module.exports = {
+  finalizeBill,
+  getBillBookSeriesDashboard,
   normalizeAiAliasKey,
   learnAiPartyAlias,
   getLearnedAiAliases,
