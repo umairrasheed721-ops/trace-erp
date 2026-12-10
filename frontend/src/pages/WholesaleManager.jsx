@@ -126,10 +126,9 @@ export default function WholesaleManager() {
           padding: '16px 20px',
           marginBottom: 16,
           display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 12
+          flexDirection: 'column',
+          alignItems: 'stretch',
+          gap: 10
         }}
       >
         <div>
@@ -169,17 +168,22 @@ export default function WholesaleManager() {
             className="form-input"
             value={selectedDate}
             onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-            style={{ width: 152, fontWeight: 700 }}
+            style={{ width: 152, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
           />
-          {selectedDate !== todayPktDate() && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setSelectedDate(todayPktDate())}
-            >
-              Today
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setSelectedDate(todayPktDate())}
+            disabled={selectedDate === todayPktDate()}
+            style={{
+              minWidth: 58,
+              justifyContent: 'center',
+              opacity: selectedDate === todayPktDate() ? 0.55 : 1
+            }}
+            title="Jump to Today"
+          >
+            Today
+          </button>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -328,7 +332,7 @@ export default function WholesaleManager() {
             type="button"
             className={`btn ${activeTab === t.id ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setActiveTab(t.id)}
-            style={{ borderRadius: 10, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}
+            style={{ borderRadius: 10, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}
           >
             {t.label}
           </button>
