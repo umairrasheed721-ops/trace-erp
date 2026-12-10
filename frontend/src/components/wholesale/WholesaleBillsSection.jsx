@@ -691,10 +691,11 @@ export default function WholesaleBillsSection({
                   </span>
                 )}
               </label>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <WholesalePartySearchSelect
                   parties={eligibleParties}
                   value={partyId}
+                  style={{ flex: '1 1 180px', minWidth: 165 }}
                   emptyLabel={paymentTerms === 'cash' ? '— Select Cash Customer (or New) —' : `— Select ${isSale ? 'Customer' : 'Vendor'} —`}
                   onChange={(val) => {
                     const prevParty = eligibleParties.find((x) => String(x.id) === String(partyId))
@@ -719,14 +720,14 @@ export default function WholesaleBillsSection({
                       placeholder="Cash Customer name"
                       value={walkinName}
                       onChange={(e) => setWalkinName(e.target.value)}
-                      style={{ width: 150 }}
+                      style={{ flex: '1 1 120px', minWidth: 110 }}
                     />
                     <input
                       className="form-input"
                       placeholder="📞 Phone (opt)"
                       value={customerPhone}
                       onChange={(e) => setCustomerPhone(e.target.value)}
-                      style={{ width: 120 }}
+                      style={{ flex: '1 1 110px', minWidth: 105 }}
                     />
                   </>
                 )}
