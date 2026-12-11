@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { fmtRs, fmtDate, wsFetch, uploadCompressedPhoto } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
+import { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 
 export default function WholesaleBillBookTab({
   parties = [],
@@ -9,6 +10,7 @@ export default function WholesaleBillBookTab({
   addToast,
   onRefreshAll,
   onPreviewPhoto,
+  onOpenNewParty,
   isSuperAdmin = false
 }) {
   const [data, setData] = useState(null)
@@ -32,7 +34,6 @@ export default function WholesaleBillBookTab({
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [holdingGap, setHoldingGap] = useState(null) // { bill_no, party_id, notes }
   const [editingBill, setEditingBill] = useState(null)
-  const [savingEdit, setSavingEdit] = useState(false)
 
   const loadTracker = useCallback(async (f = fromNo, t = toNo) => {
     setLoading(true)
@@ -121,48 +122,56 @@ export default function WholesaleBillBookTab({
 
   const openEditModal = (b) => {
     if (!b?.id) return
+    const items = Array.isArray(b.line_items) ? b.line_items : []
     setEditingBill({
-      id: b.id,
+      bill_id: b.id,
       bill_number: String(b.bill_number || ''),
       bill_date: b.bill_date || selectedDate,
       payment_terms: b.payment_terms || 'credit',
       party_id: b.party_id ? String(b.party_id) : '',
-      total_amount: String(b.total_amount ?? ''),
+      party_name_raw: b.party_snapshot_name || b.party_name || '',
+      phone: b.customer_phone || b.party_phone || '',
       notes: b.notes || '',
       photo_url: b.photo_url || '',
-      all_photos: b.all_photos || [],
+      extra_photos: Array.isArray(b.extra_photos) ? b.extra_photos : [],
+      all_photos: Array.isArray(b.all_photos) && b.all_photos.length > 0 ? b.all_photos : (b.photo_url ? [b.photo_url] : []),
       is_void: Boolean(b.is_void),
-      is_hold: Boolean(b.is_hold)
+      is_hold: Boolean(b.is_hold),
+      math_check: {
+        line_checks: items,
+        written_new_bill_total: Number(b.total_amount) || 0,
+        calculated_new_bill_total: Number(b.total_amount) || 0
+      }
     })
   }
 
-  const handleEditSubmit = async (e) => {
-    e.preventDefault()
-    if (!editingBill) return
-    setSavingEdit(true)
+  const handleSaveEditedBill = async (updatedMc, newTotal, headerFields) => {
+    if (!editingBill?.bill_id) return
     try {
-      await wsFetch(`/bills/${editingBill.id}`, {
+      await wsFetch(`/bills/${editingBill.bill_id}`, {
         method: 'PUT',
         token,
         body: {
-          bill_number: String(editingBill.bill_number || '').trim(),
-          bill_date: editingBill.bill_date,
-          payment_terms: editingBill.payment_terms,
-          party_id: editingBill.party_id ? Number(editingBill.party_id) : null,
-          total_amount: editingBill.is_void ? 0 : Number(editingBill.total_amount) || 0,
-          notes: editingBill.notes || '',
+          bill_number: String(headerFields.bill_number || editingBill.bill_number || '').trim(),
+          bill_date: headerFields.bill_date || editingBill.bill_date,
+          payment_terms: headerFields.payment_terms || editingBill.payment_terms,
+          party_id: headerFields.party_id ? Number(headerFields.party_id) : null,
+          party_snapshot_name: !headerFields.party_id ? (headerFields.party_name_raw || '') : '',
+          customer_phone: headerFields.phone || '',
+          total_amount: Number(newTotal) || 0,
+          notes: headerFields.notes ?? '',
+          line_items: Array.isArray(updatedMc?.line_checks) ? updatedMc.line_checks : [],
           photo_url: editingBill.photo_url || '',
-          is_void: editingBill.is_void,
+          extra_photos: editingBill.extra_photos || [],
+          is_void: false,
           is_hold: editingBill.is_hold
         }
       })
-      addToast(`✅ Bill #${editingBill.bill_number} update ho gaya`, 'success')
+      addToast(`✅ Bill #${headerFields.bill_number || editingBill.bill_number} update ho gaya!`, 'success')
       setEditingBill(null)
       await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
-    } finally {
-      setSavingEdit(false)
     }
   }
 
@@ -637,75 +646,25 @@ export default function WholesaleBillBookTab({
         </div>
       )}
 
-      {/* Super Admin Edit Bill Modal */}
+      {/* Super Admin Side-by-Side Full Bill Review & Editor */}
       {editingBill && (
-        <div onClick={() => setEditingBill(null)} style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <form onSubmit={handleEditSubmit} onClick={(e) => e.stopPropagation()} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 500, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0, fontSize: '1rem' }}>✏️ Edit Bill #{editingBill.bill_number}</h3>
-              {editingBill.photo_url && onPreviewPhoto && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPreviewPhoto(editingBill.photo_url, `Bill #${editingBill.bill_number}`, editingBill.all_photos)}>
-                  🖼️ View Photo{editingBill.all_photos?.length > 1 ? ` (${editingBill.all_photos.length})` : ''}
-                </button>
-              )}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill # *</label>
-                <input className="form-input" required value={editingBill.bill_number} onChange={(e) => setEditingBill({ ...editingBill, bill_number: e.target.value })} />
-              </div>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill Date *</label>
-                <input type="date" className="form-input" required value={editingBill.bill_date} onChange={(e) => setEditingBill({ ...editingBill, bill_date: e.target.value })} />
-              </div>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Terms *</label>
-                <select className="form-select" value={editingBill.payment_terms} onChange={(e) => setEditingBill({ ...editingBill, payment_terms: e.target.value })}>
-                  <option value="credit">📒 Credit / Khata</option>
-                  <option value="cash">💵 Cash</option>
-                </select>
-              </div>
-            </div>
-            <div>
-              <label className="form-label" style={{ fontSize: '0.72rem' }}>Party {editingBill.payment_terms === 'credit' && !editingBill.is_void && !editingBill.is_hold ? '*' : '(Optional)'}</label>
-              <WholesalePartySearchSelect
-                parties={parties}
-                value={editingBill.party_id}
-                emptyLabel="— Select Party —"
-                onChange={(val) => setEditingBill({ ...editingBill, party_id: val })}
-              />
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Total Amount (Rs) *</label>
-                <input type="number" min="0" step="any" className="form-input" required={!editingBill.is_void} disabled={editingBill.is_void} value={editingBill.total_amount} onChange={(e) => setEditingBill({ ...editingBill, total_amount: e.target.value })} />
-              </div>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Note</label>
-                <input className="form-input" value={editingBill.notes} onChange={(e) => setEditingBill({ ...editingBill, notes: e.target.value })} />
-              </div>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ color: 'var(--red)' }}
-                onClick={async () => {
-                  await handleDeleteBill(editingBill)
-                  setEditingBill(null)
-                }}
-              >
-                🗑️ Delete Bill
-              </button>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setEditingBill(null)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={savingEdit} style={{ fontWeight: 700 }}>
-                  {savingEdit ? 'Saving...' : '💾 Save Changes'}
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
+        <WholesaleMathBreakdownModal
+          data={editingBill}
+          parties={parties}
+          isSale
+          onClose={() => setEditingBill(null)}
+          onOpenNewParty={onOpenNewParty}
+          onApplyCorrection={handleSaveEditedBill}
+          onDeleteBill={async () => {
+            await handleDeleteBill({
+              id: editingBill.bill_id,
+              bill_number: editingBill.bill_number,
+              bill_date: editingBill.bill_date,
+              total_amount: editingBill.math_check?.written_new_bill_total || 0
+            })
+            setEditingBill(null)
+          }}
+        />
       )}
     </div>
   )

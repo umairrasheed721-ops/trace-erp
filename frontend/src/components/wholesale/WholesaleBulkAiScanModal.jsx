@@ -19,7 +19,7 @@ function countSameLenDigitDiff(a, b) {
   return diffs
 }
 
-export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, onClose, onApplyCorrection, onOpenNewParty }) {
+export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, onClose, onApplyCorrection, onOpenNewParty, onDeleteBill = null }) {
   const mc = data?.math_check || {}
   const allPhotos = useMemo(() => {
     const out = []
@@ -876,19 +876,31 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         </div>
 
         {/* Footer */}
-        <div style={{ padding: '12px 20px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          {onApplyCorrection && (
+        <div style={{ padding: '12px 20px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: onDeleteBill ? 'space-between' : 'flex-end', alignItems: 'center', gap: 10 }}>
+          {onDeleteBill && (
             <button
               type="button"
-              className="btn btn-primary"
-              onClick={handleApply}
-              disabled={computed.newBillTotal <= 0}
-              style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+              className="btn btn-secondary btn-sm"
+              style={{ color: 'var(--red)' }}
+              onClick={onDeleteBill}
             >
-              ✅ Apply Changes ({fmtRs(computed.newBillTotal)})
+              🗑️ Delete Bill
             </button>
           )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            {onApplyCorrection && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleApply}
+                disabled={computed.newBillTotal <= 0}
+                style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+              >
+                ✅ Apply Changes ({fmtRs(computed.newBillTotal)})
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

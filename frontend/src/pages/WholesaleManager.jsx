@@ -610,6 +610,11 @@ export default function WholesaleManager() {
           addToast={addToast}
           onRefreshAll={refreshAll}
           onPreviewPhoto={openLightbox}
+          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
+            party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
+            defaultType: type,
+            onCreated
+          })}
           isSuperAdmin={isSuperAdmin}
         />
       )}
