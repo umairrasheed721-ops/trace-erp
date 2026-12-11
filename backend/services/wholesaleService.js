@@ -2426,11 +2426,38 @@ function verifyExtractedBillMath(parsed) {
 
   const writtenSubtotal = Number(parsed?.written_subtotal) || 0;
   const extraCharges = Number(parsed?.extra_charges) || 0;
-  const discountLess = Math.max(0, Number(parsed?.discount_less) || 0);
+  let discountLess = Math.max(0, Number(parsed?.discount_less) || 0);
   const returnLess = Math.max(0, Number(parsed?.return_less) || 0);
   const prevBalance = Number(parsed?.previous_balance) || 0;
-  const writtenNewTotal = Number(parsed?.written_new_bill_total) || 0;
+  let writtenNewTotal = Number(parsed?.written_new_bill_total) || 0;
   const writtenGrandTotal = Number(parsed?.written_grand_total) || 0;
+
+  let cashPaid = Math.max(0, Number(parsed?.cash_paid) || 0);
+  let onlinePaid = Math.max(0, Number(parsed?.online_paid) || 0);
+  const writtenBalanceAfter = Math.max(0, Number(parsed?.written_balance_after_payment) || 0);
+  let onlineRef = String(parsed?.online_ref || '').trim();
+
+  // 🛡️ Guard: If AI confused a Paid Amount + Baqaya (e.g. "77540 - 71000 M = 6540 بقایا") as Discount,
+  // auto-heal it: 77540 is Bill Total, 71000 is Paid, 6540 is Baqaya, Discount = 0!
+  const baseCheckSum = writtenSubtotal > 0 ? writtenSubtotal : sumLineTotals;
+  if (
+    discountLess > 0 &&
+    writtenBalanceAfter > 0 &&
+    Math.abs(discountLess - writtenBalanceAfter) <= 1 &&
+    cashPaid === 0 &&
+    onlinePaid === 0 &&
+    writtenNewTotal > 0 &&
+    baseCheckSum > writtenNewTotal &&
+    Math.abs((baseCheckSum + extraCharges - returnLess) - writtenNewTotal - writtenBalanceAfter) <= 1
+  ) {
+    if (onlineRef) {
+      onlinePaid = writtenNewTotal;
+    } else {
+      cashPaid = writtenNewTotal;
+    }
+    writtenNewTotal = Math.round((baseCheckSum + extraCharges - returnLess) * 100) / 100;
+    discountLess = 0;
+  }
 
   if (items.length > 0 && writtenSubtotal > 0 && Math.abs(sumLineTotals - writtenSubtotal) > 1) {
     mismatches.push(`Subtotal Check: Lines ka jama ${fmtNum(sumLineTotals)} banta hai (likha ${fmtNum(writtenSubtotal)} hai)`);
@@ -2456,9 +2483,6 @@ function verifyExtractedBillMath(parsed) {
   }
 
   // 💵 Split Payment Minus Check: Bill Total − Cash Paid − Online Paid = Written Baqaya
-  const cashPaid = Math.max(0, Number(parsed?.cash_paid) || 0);
-  const onlinePaid = Math.max(0, Number(parsed?.online_paid) || 0);
-  const writtenBalanceAfter = Math.max(0, Number(parsed?.written_balance_after_payment) || 0);
   const expectedBalanceAfter = Math.round((actualNewBillTotal - cashPaid - onlinePaid) * 100) / 100;
   if ((cashPaid > 0 || onlinePaid > 0) && writtenBalanceAfter > 0 && Math.abs(expectedBalanceAfter - writtenBalanceAfter) > 1) {
     mismatches.push(`Minus Check: ${fmtNum(actualNewBillTotal)} − ${fmtNum(cashPaid + onlinePaid)} = ${fmtNum(expectedBalanceAfter)} banta hai (likha ${fmtNum(writtenBalanceAfter)} hai)`);
@@ -2495,7 +2519,7 @@ function verifyExtractedBillMath(parsed) {
     written_grand_total: writtenGrandTotal,
     cash_paid_detected: cashPaid,
     online_paid_detected: onlinePaid,
-    online_ref_detected: String(parsed?.online_ref || '').trim(),
+    online_ref_detected: onlineRef,
     written_balance_after_payment: writtenBalanceAfter,
     math_summary: mathSummary
   };
@@ -2547,8 +2571,13 @@ Important Pakistani wholesale bill conventions:
 - "CR" or "Credit" or "باقی" / "بقایا" means payment_terms = "credit". "Cash" / "نقد" means "cash".
 - "P-B" / "PB" / "Previous Balance" / "سابقہ بقایا" is a PREVIOUS balance brought forward from an older bill. Do NOT include previous_balance inside written_new_bill_total; put it in previous_balance!
 - "ADD" or extra charges (e.g. "ADD: 15x400 = 6000") added to today's bill subtotal belong to extra_charges and written_new_bill_total.
-- BOTTOM-MOST FINAL AMOUNT RULE (DISCOUNT & MAAL WAPSI / RETURN): The bottom-most settled bill amount is the FINAL amount that goes to the ledger; numbers above it are working. If the lines subtotal is e.g. 33600 ("OK 33600") and below it a slightly lower final amount is written (e.g. "33000" Cash/Online -> 0) without a minus label, put the unwritten discount difference (600) in "discount_less" and put the bottom-most final amount (33000) in "written_new_bill_total"! If stock return / Maal Wapsi / Less ("واپسی" / "Return" / "Less") is subtracted before the final bill total, put that subtracted value in "return_less" and the final net bill total in "written_new_bill_total".
-- MINUS / PAYMENT RECEIVED: If below the bill total the shopkeeper SUBTRACTS money (e.g. "73600 - 40000 Cash = 33600 بقایا"), that subtracted amount is a PAYMENT, NEVER previous_balance! Put cash subtraction ("Cash" / "نقد") into cash_paid, and online/bank subtraction (account codes like "MR", "MA", "MH", "H", "JC", "EP", "Online") into online_paid with that code in online_ref. Put the remaining amount written after the minus (بقایا) into written_balance_after_payment. If the line after baqaya says "MR 33600" followed by 0, it means the remaining was ALSO paid online: online_paid = 33600, online_ref = "MR", written_balance_after_payment = 0.
+- BOTTOM-MOST FINAL AMOUNT RULE (DISCOUNT & MAAL WAPSI / RETURN): Only use "discount_less" when a bill is settled at 0 balance for slightly less than the subtotal (e.g. "OK 33600", then "33000 Cash -> 0" = 600 chhoot/discount). NEVER put a remaining "بقایا" (Baqaya) into discount_less! If stock return / Maal Wapsi ("واپسی" / "Return" / "R-B") is written (e.g. "18 x 2100 واپسی 37800 R-B"), put that in "return_less" (NOT discount_less).
+- MINUS / PAYMENT RECEIVED vs BAQAYA (CRITICAL): If below the bill total (e.g. "ok 77540") there is a payment subtracted with a checkmark "✓", "Cash", "نقد", or an account/bank code like "M", "MR", "MA", "MH", "H", "JC", "EP", "Online" (e.g. "ok 77540", then "M ✓ 71000", then "بقایا 6540"):
+  - "written_new_bill_total" = 77540 (the bill total BEFORE payment!)
+  - "online_paid" = 71000 with "online_ref" = "M" (or "cash_paid" = 71000 if Cash/نقد/no bank code)
+  - "written_balance_after_payment" = 6540 (the remaining بقایا!)
+  - "discount_less" = 0 (NOT 6540!).
+  - If the line after baqaya says "MR 33600" followed by 0, it means the remaining was ALSO paid online: online_paid = 33600, online_ref = "MR", written_balance_after_payment = 0.
 - previous_balance is ONLY for an old balance being ADDED (+) on top of today's bill.
 - CRITICAL FOR MATH CHECKING: For every line's "written_amount", transcribe the EXACT handwritten number written on the paper for that line — DO NOT calculate qty * rate yourself! If the shopkeeper wrote "18 x 1800 = 31600", output written_amount: 31600 (NOT 32400) so our math checker can highlight that mistake in RED.
 - Extract any phone/mobile number written on the bill into "phone" (e.g. "03001234567"), or "" if none is visible.
