@@ -826,14 +826,19 @@ export default function WholesaleBulkAiScanModal({
   const [batchDate, setBatchDate] = useState(selectedDate)
   const [lockBatchDate, setLockBatchDate] = useState(true)
   const [reviewStep, setReviewStep] = useState('series') // 'series' | 'party' | 'math' | 'terms' | 'all'
+  const [singleView, setSingleView] = useState(true)
+  const [focusIndex, setFocusIndex] = useState(0)
   const showSeries = reviewStep === 'all' || reviewStep === 'series'
   const showParty = reviewStep === 'all' || reviewStep === 'party'
   const showMath = reviewStep === 'all' || reviewStep === 'math'
   const showTerms = reviewStep === 'all' || reviewStep === 'terms'
 
-  const handleApplyBatchDate = () => {
-    if (!batchDate) return
-    setRows((prev) => prev.map((r) => (r.status === 'saved' || r.status === 'held' ? r : { ...r, bill_date: batchDate })))
+  const safeFocusIndex = rows.length > 0 ? Math.min(focusIndex, rows.length - 1) : 0
+  const focusedRow = rows[safeFocusIndex] || null
+
+  const handleApplyBatchDate = (targetDate = batchDate) => {
+    if (!targetDate) return
+    setRows((prev) => prev.map((r) => (r.status === 'saved' || r.status === 'held' ? r : { ...r, bill_date: targetDate })))
   }
   const [breakdownData, setBreakdownData] = useState(null)
 
@@ -1205,7 +1210,13 @@ export default function WholesaleBulkAiScanModal({
               className="form-input"
               style={{ width: 138, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
               value={batchDate}
-              onChange={(e) => setBatchDate(e.target.value)}
+              onChange={(e) => {
+                const nextDate = e.target.value
+                setBatchDate(nextDate)
+                if (lockBatchDate && nextDate) {
+                  handleApplyBatchDate(nextDate)
+                }
+              }}
             />
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', color: 'var(--text-secondary)', cursor: 'pointer' }} title="ON rakhne par AI scan ki gayi sabhi nayi parchiyan isi Batch Date par lock hongi">
               <input type="checkbox" checked={lockBatchDate} onChange={(e) => setLockBatchDate(e.target.checked)} />
@@ -1216,7 +1227,7 @@ export default function WholesaleBulkAiScanModal({
                 type="button"
                 className="btn btn-secondary btn-sm"
                 style={{ fontSize: '0.72rem', padding: '4px 8px' }}
-                onClick={handleApplyBatchDate}
+                onClick={() => handleApplyBatchDate(batchDate)}
                 title="Queue ki sabhi unapproved bills par ye date apply karein"
               >
                 📅 Apply Date to All ({rows.filter((r) => r.status !== 'saved' && r.status !== 'held').length})
@@ -1225,6 +1236,24 @@ export default function WholesaleBulkAiScanModal({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setSingleView((v) => !v)}
+              style={{
+                padding: '4px 9px',
+                borderRadius: 6,
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                border: singleView ? '1px solid #16a34a' : '1px solid var(--border)',
+                background: singleView ? 'rgba(22,163,74,0.14)' : 'var(--bg-card)',
+                color: singleView ? 'var(--green)' : 'var(--text-secondary)',
+                marginRight: 4
+              }}
+              title="One Bill at a Time (Side-by-Side Photo) ya Full Table List switch karein"
+            >
+              {singleView ? '🎯 One Bill at a Time' : '📋 Table List'}
+            </button>
             {[
               { id: 'series', label: '1️⃣ Series (Bill #)' },
               { id: 'party', label: '2️⃣ Party Name' },
@@ -1237,7 +1266,10 @@ export default function WholesaleBulkAiScanModal({
                 <button
                   key={step.id}
                   type="button"
-                  onClick={() => setReviewStep(step.id)}
+                  onClick={() => {
+                    setReviewStep(step.id)
+                    setFocusIndex(0)
+                  }}
                   style={{
                     padding: '4px 9px',
                     borderRadius: 6,
@@ -1261,7 +1293,10 @@ export default function WholesaleBulkAiScanModal({
                 onClick={() => {
                   const order = ['series', 'party', 'math', 'terms']
                   const idx = order.indexOf(reviewStep)
-                  if (idx >= 0 && idx < order.length - 1) setReviewStep(order[idx + 1])
+                  if (idx >= 0 && idx < order.length - 1) {
+                    setReviewStep(order[idx + 1])
+                    setFocusIndex(0)
+                  }
                 }}
               >
                 Next Step ➡️
@@ -1290,7 +1325,362 @@ export default function WholesaleBulkAiScanModal({
                 📸 Choose Bill Photos
               </button>
             </div>
-          ) : (
+          ) : singleView && focusedRow ? (() => {
+            const r = focusedRow
+            const isBusy = r.status === 'queued' || r.status === 'scanning' || r.status === 'saving'
+            const isSaved = r.status === 'saved'
+            const normBillNo = String(r.bill_number || '').trim().toUpperCase()
+            const isDupInQueue = Boolean(normBillNo) && rows.some((o) => o.uid !== r.uid && String(o.bill_number || '').trim().toUpperCase() === normBillNo)
+            const isDuplicateBill = Boolean(normBillNo) && (existingBillNoSet.has(normBillNo) || isDupInQueue)
+            const rowParty = r.party_id ? eligibleParties.find((p) => String(p.id) === String(r.party_id)) : null
+            const rowAmt = Number(r.total_amount) || 0
+            const isOverCreditLimit = Boolean(
+              rowParty &&
+              r.payment_terms === 'credit' &&
+              Number(rowParty.credit_limit) > 0 &&
+              (Number(rowParty.net_balance) || 0) + rowAmt > Number(rowParty.credit_limit)
+            )
+            const advanceNextBill = () => {
+              if (safeFocusIndex < rows.length - 1) setFocusIndex(safeFocusIndex + 1)
+            }
+            const advanceNextStep = () => {
+              const order = ['series', 'party', 'math', 'terms']
+              const idx = order.indexOf(reviewStep)
+              if (idx >= 0 && idx < order.length - 1) {
+                setReviewStep(order[idx + 1])
+                setFocusIndex(0)
+              }
+            }
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(320px, 1.15fr) 1fr', gap: 18, padding: 18, alignItems: 'start' }}>
+                {/* Left: Large Readable Bill Photo + Strip */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ background: '#0f172a', borderRadius: 12, border: '1px solid var(--border)', padding: 8, textAlign: 'center' }}>
+                    <img
+                      src={r.photo_url || r.previewUrl}
+                      alt={r.fileName}
+                      onClick={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`)}
+                      style={{ width: '100%', maxHeight: '58vh', objectFit: 'contain', borderRadius: 8, cursor: 'zoom-in', display: 'block', margin: '0 auto' }}
+                      title="Click kar ke full screen zoom karein"
+                    />
+                  </div>
+                  {/* Mini Bill Strip */}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {rows.map((item, i) => {
+                      const active = i === safeFocusIndex
+                      const dotColor = item.status === 'saved' ? '#16a34a' : item.status === 'held' ? '#d97706' : !item.math_ok && item.status === 'ready' ? '#ef4444' : '#8b5cf6'
+                      return (
+                        <button
+                          key={item.uid}
+                          type="button"
+                          onClick={() => setFocusIndex(i)}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: 6,
+                            fontSize: '0.72rem',
+                            fontWeight: active ? 800 : 600,
+                            cursor: 'pointer',
+                            border: active ? '2px solid #8b5cf6' : '1px solid var(--border)',
+                            background: active ? 'rgba(139,92,246,0.16)' : 'var(--bg-card)',
+                            color: 'var(--text-primary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5
+                          }}
+                        >
+                          <span style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor, display: 'inline-block' }} />
+                          <span>#{item.bill_number || i + 1}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Right: One-by-One Focused Card */}
+                <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
+                    <div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+                        Bill {safeFocusIndex + 1} of {rows.length} • {r.fileName}
+                      </div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
+                        {r.status === 'scanning' ? '🤖 AI Scan ho raha hai...' : r.status === 'queued' ? '⏳ Queue mein...' : `Parchi #${r.bill_number || '—'}`}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      {isSaved && <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: '0.78rem' }}>✅ Saved!</span>}
+                      {r.status === 'held' && <span style={{ color: '#d97706', fontWeight: 800, fontSize: '0.78rem' }}>⏳ Held!</span>}
+                      <button type="button" className="btn btn-secondary btn-sm" disabled={safeFocusIndex <= 0} onClick={() => setFocusIndex(safeFocusIndex - 1)}>
+                        ◀️ Prev
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" disabled={safeFocusIndex >= rows.length - 1} onClick={advanceNextBill}>
+                        Next ▶️
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Step 1: Series & Date */}
+                  {showSeries && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                          Bill # (Series)
+                        </label>
+                        <input
+                          className="form-input"
+                          style={{ padding: '9px 12px', fontSize: '1.05rem', fontWeight: 800 }}
+                          value={r.bill_number}
+                          disabled={isBusy || isSaved}
+                          onChange={(e) => updateRow(r.uid, { bill_number: e.target.value })}
+                          placeholder="#"
+                        />
+                        {isDuplicateBill && !isSaved && (
+                          <div style={{ fontSize: '0.72rem', color: 'var(--red)', fontWeight: 800, marginTop: 4 }}>
+                            🔁 Duplicate Bill # (pehle se mojood hai)
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                          Bill Date
+                        </label>
+                        <input
+                          type="date"
+                          className="form-input"
+                          style={{ padding: '9px 10px', fontSize: '0.9rem', fontWeight: 700 }}
+                          value={r.bill_date || batchDate}
+                          disabled={isBusy || isSaved}
+                          onChange={(e) => updateRow(r.uid, { bill_date: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Step 2: Party Name */}
+                  {showParty && (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                        Party / Customer
+                      </label>
+                      <WholesalePartySearchSelect
+                        parties={eligibleParties}
+                        value={r.party_id}
+                        disabled={isBusy || isSaved}
+                        emptyLabel={r.payment_terms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}
+                        onChange={(val) => {
+                          const prevParty = eligibleParties.find((x) => String(x.id) === String(r.party_id))
+                          const p = eligibleParties.find((x) => String(x.id) === String(val))
+                          let nextPhone = r.phone || ''
+                          if (p?.phone) nextPhone = p.phone
+                          else if (prevParty?.phone && nextPhone === prevParty.phone) nextPhone = ''
+                          updateRow(r.uid, {
+                            party_id: val,
+                            phone: nextPhone,
+                            ...(p ? { payment_terms: p.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
+                          })
+                        }}
+                      />
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+                        {r.party_name_raw && (
+                          <span style={{ fontSize: '0.76rem', color: r.party_id ? 'var(--green)' : '#f59e0b', fontWeight: 700 }}>
+                            AI Read: "{r.party_name_raw}" {r.learned_match ? '🧠 Learned' : ''}
+                          </span>
+                        )}
+                        {isSale && !r.party_id && (r.party_name_raw || r.phone) && !isBusy && !isSaved && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenNewParty(
+                                'cash_customer',
+                                { name: r.party_name_raw || '', phone: r.phone || '', city: r.city || '' },
+                                (created) => {
+                                  if (created?.id) {
+                                    updateRow(r.uid, {
+                                      party_id: String(created.id),
+                                      matched_party_name: created.name,
+                                      phone: created.phone || r.phone || '',
+                                      payment_terms: created.party_type === 'cash_customer' ? 'cash' : 'credit'
+                                    })
+                                  }
+                                }
+                              )
+                            }
+                            style={{ padding: '4px 10px', fontSize: '0.74rem', fontWeight: 700, borderRadius: 6, border: '1px solid rgba(34,197,94,0.4)', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', cursor: 'pointer' }}
+                          >
+                            ➕ Save Cash Customer
+                          </button>
+                        )}
+                        {r.phone && <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>📞 {r.phone}</span>}
+                        {isOverCreditLimit && !isSaved && (
+                          <span style={{ fontSize: '0.74rem', color: 'var(--red)', fontWeight: 800 }}>🚨 Over Credit Limit</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Step 3: Totals & Math */}
+                  {showMath && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                          Total Amount (Rs)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          step="any"
+                          className="form-input"
+                          style={{ padding: '10px 12px', fontSize: '1.15rem', fontWeight: 800 }}
+                          value={r.total_amount}
+                          disabled={isBusy || isSaved}
+                          onChange={(e) => updateRow(r.uid, { total_amount: e.target.value })}
+                        />
+                      </div>
+                      {(r.status === 'ready' || r.status === 'saving' || r.status === 'saved') && (
+                        <div style={{ padding: 10, borderRadius: 8, border: `1px solid ${r.math_ok ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)'}`, background: r.math_ok ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontWeight: 800, fontSize: '0.82rem', color: r.math_ok ? 'var(--green)' : 'var(--red)' }}>
+                              {r.math_ok ? '✅ MATH OK' : '🔴 MATH MISMATCH'}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setBreakdownData({
+                                row_uid: r.uid,
+                                bill_number: r.bill_number,
+                                bill_date: r.bill_date,
+                                detected_date: r.detected_date,
+                                payment_terms: r.payment_terms,
+                                party_id: r.party_id,
+                                party_name_raw: r.party_name_raw,
+                                phone: r.phone || '',
+                                city: r.city || '',
+                                notes: r.notes,
+                                party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
+                                photo_url: r.photo_url,
+                                previewUrl: r.previewUrl,
+                                math_check: r.math_check
+                              })}
+                            >
+                              🔍 Open Full Breakdown
+                            </button>
+                          </div>
+                          <div style={{ fontSize: '0.78rem', marginTop: 6, color: r.math_ok ? 'var(--text-secondary)' : 'var(--red)' }}>
+                            {r.math_summary}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Step 4: Cash / Credit & Approve */}
+                  {showTerms && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', fontSize: '0.8rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                        <div>Bill #: <strong>{r.bill_number || '—'}</strong></div>
+                        <div>Date: <strong>{fmtDate(r.bill_date || batchDate)}</strong></div>
+                        <div>Party: <strong>{rowParty ? rowParty.name : (r.party_name_raw || 'Walk-in Cash')}</strong></div>
+                        <div>Amount: <strong>{fmtRs(r.total_amount)}</strong></div>
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                          Cash / Credit Terms
+                        </label>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button
+                            type="button"
+                            disabled={isBusy || isSaved}
+                            onClick={() => updateRow(r.uid, { payment_terms: 'cash' })}
+                            style={{
+                              flex: 1,
+                              padding: '10px',
+                              borderRadius: 8,
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              border: r.payment_terms === 'cash' ? '2px solid #16a34a' : '1px solid var(--border)',
+                              background: r.payment_terms === 'cash' ? 'rgba(22,163,74,0.16)' : 'var(--bg-elevated)',
+                              color: r.payment_terms === 'cash' ? 'var(--green)' : 'var(--text-secondary)'
+                            }}
+                          >
+                            💵 Cash
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy || isSaved}
+                            onClick={() => updateRow(r.uid, { payment_terms: 'credit' })}
+                            style={{
+                              flex: 1,
+                              padding: '10px',
+                              borderRadius: 8,
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              border: r.payment_terms === 'credit' ? '2px solid #8b5cf6' : '1px solid var(--border)',
+                              background: r.payment_terms === 'credit' ? 'rgba(139,92,246,0.16)' : 'var(--bg-elevated)',
+                              color: r.payment_terms === 'credit' ? '#a78bfa' : 'var(--text-secondary)'
+                            }}
+                          >
+                            📒 Credit
+                          </button>
+                        </div>
+                      </div>
+                      {!isSaved && r.status !== 'held' && (
+                        <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              await handleApproveRow(r)
+                              advanceNextBill()
+                            }}
+                            style={{ flex: 2, background: '#16a34a', borderColor: '#16a34a', fontWeight: 800 }}
+                          >
+                            {r.status === 'saving' ? 'Saving...' : '✅ Approve & Next ▶️'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              await handleHoldRow(r)
+                              advanceNextBill()
+                            }}
+                            style={{ flex: 1, borderColor: 'rgba(245,158,11,0.5)', color: '#d97706', fontWeight: 700 }}
+                          >
+                            ⏳ Hold & Next
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={isBusy}
+                            onClick={() => setRows((p) => p.filter((x) => x.uid !== r.uid))}
+                            title="Skip / Remove"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Footer Next Action for Steps 1-3 */}
+                  {reviewStep !== 'terms' && reviewStep !== 'all' && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                      {safeFocusIndex < rows.length - 1 ? (
+                        <button type="button" className="btn btn-primary" onClick={advanceNextBill} style={{ width: '100%', fontWeight: 800 }}>
+                          Confirm & Next Bill ({safeFocusIndex + 2} / {rows.length}) ▶️
+                        </button>
+                      ) : (
+                        <button type="button" className="btn btn-primary" onClick={advanceNextStep} style={{ width: '100%', background: '#8b5cf6', borderColor: '#8b5cf6', fontWeight: 800 }}>
+                          ✅ Sab {rows.length} Bills Done — Next Step ➡️
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })() : (
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-elevated)', zIndex: 2 }}>
                 <tr style={{ fontSize: '0.71rem', color: 'var(--text-muted)', textAlign: 'left' }}>
