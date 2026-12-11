@@ -1923,23 +1923,129 @@ export default function WholesaleBulkAiScanModal({
                   )}
 
                   {/* Step 3: Totals & Math */}
-                  {showMath && (
+                  {showMath && (() => {
+                    const totAmt = Math.max(0, Number(r.total_amount) || 0)
+                    const retAmt = Math.max(0, Number(r.return_amount ?? r.math_check?.return_less_detected) || 0)
+                    const pCash = Math.max(0, Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0)
+                    const pOnline = Math.max(0, Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0)
+                    const pRef = r.paid_online_ref ?? r.math_check?.online_ref_detected ?? ''
+                    const outstanding = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
+                    const updateStep3Payment = (patch) => {
+                      const nextTot = Math.max(0, Number(patch.total_amount ?? totAmt) || 0)
+                      const nextRet = Math.max(0, Number(patch.return_amount ?? retAmt) || 0)
+                      const nextCash = Math.max(0, Number(patch.paid_cash ?? pCash) || 0)
+                      const nextOnline = Math.max(0, Number(patch.paid_online ?? pOnline) || 0)
+                      const nextOut = nextTot - nextRet - nextCash - nextOnline
+                      updateRow(r.uid, {
+                        ...patch,
+                        ...(nextRet > 0 || ((nextCash > 0 || nextOnline > 0) && Math.abs(nextOut) > 1) ? { payment_terms: 'credit' } : {})
+                      })
+                    }
+                    return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
-                          Total Amount (Rs)
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          step="any"
-                          className="form-input"
-                          style={{ padding: '10px 12px', fontSize: '1.15rem', fontWeight: 800 }}
-                          value={r.total_amount}
-                          disabled={isBusy || isSaved}
-                          onChange={(e) => updateRow(r.uid, { total_amount: e.target.value })}
-                        />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                            🧾 Bill Amount (Rs)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            className="form-input"
+                            style={{ padding: '8px 10px', fontSize: '1.08rem', fontWeight: 800 }}
+                            value={r.total_amount}
+                            disabled={isBusy || isSaved}
+                            onChange={(e) => updateStep3Payment({ total_amount: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--red)', marginBottom: 4 }}>
+                            ↩️ Return / Wapsi (Rs)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            className="form-input"
+                            style={{ padding: '8px 10px', fontSize: '1.08rem', fontWeight: 800, color: retAmt > 0 ? 'var(--red)' : undefined }}
+                            value={retAmt || ''}
+                            placeholder="0"
+                            disabled={isBusy || isSaved}
+                            onChange={(e) => updateStep3Payment({ return_amount: e.target.value })}
+                          />
+                        </div>
                       </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.85fr', gap: 8 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>
+                            💵 Cash Paid (Rs)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            className="form-input"
+                            style={{ padding: '7px 9px', fontSize: '0.92rem', fontWeight: 800 }}
+                            value={pCash || ''}
+                            placeholder="0"
+                            disabled={isBusy || isSaved}
+                            onChange={(e) => updateStep3Payment({ paid_cash: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>
+                            🏦 Online Paid (Rs)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            className="form-input"
+                            style={{ padding: '7px 9px', fontSize: '0.92rem', fontWeight: 800 }}
+                            value={pOnline || ''}
+                            placeholder="0"
+                            disabled={isBusy || isSaved}
+                            onChange={(e) => updateStep3Payment({ paid_online: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>
+                            Ref (M/MR)
+                          </label>
+                          <input
+                            className="form-input"
+                            style={{ padding: '7px 9px', fontSize: '0.88rem' }}
+                            value={pRef}
+                            placeholder="M/MR"
+                            disabled={isBusy || isSaved}
+                            onChange={(e) => updateRow(r.uid, { paid_online_ref: e.target.value })}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{
+                        padding: '9px 12px',
+                        borderRadius: 8,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        border: `1px solid ${outstanding === 0 ? 'rgba(34,197,94,0.35)' : outstanding > 0 ? 'rgba(245,158,11,0.45)' : 'rgba(239,68,68,0.45)'}`,
+                        background: outstanding === 0 ? 'rgba(34,197,94,0.1)' : outstanding > 0 ? 'rgba(245,158,11,0.12)' : 'rgba(239,68,68,0.1)'
+                      }}>
+                        <span style={{ fontSize: '0.78rem', fontWeight: 800, color: outstanding === 0 ? 'var(--green)' : outstanding > 0 ? '#d97706' : 'var(--red)' }}>
+                          ⏳ Outstanding (Bill − Return − Paid):
+                        </span>
+                        <strong style={{ fontSize: '1.02rem', color: outstanding === 0 ? 'var(--green)' : outstanding > 0 ? '#d97706' : 'var(--red)' }}>
+                          {outstanding === 0
+                            ? 'Rs. 0 (NIL)'
+                            : outstanding > 0
+                              ? `${fmtRs(outstanding)} LENE`
+                              : `−${fmtRs(Math.abs(outstanding))} PAYABLE`}
+                        </strong>
+                      </div>
+
                       {(r.status === 'ready' || r.status === 'saving' || r.status === 'saved') && (
                         <div style={{ padding: 10, borderRadius: 8, border: `1px solid ${r.math_ok ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)'}`, background: r.math_ok ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -1977,7 +2083,8 @@ export default function WholesaleBulkAiScanModal({
                         </div>
                       )}
                     </div>
-                  )}
+                    )
+                  })()}
 
                   {/* Step 4: Cash / Credit & Approve */}
                   {showTerms && (() => {
