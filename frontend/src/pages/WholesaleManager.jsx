@@ -590,6 +590,7 @@ export default function WholesaleManager() {
           addToast={addToast}
           onRefreshAll={refreshAll}
           onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+          isSuperAdmin={isSuperAdmin}
         />
       )}
 

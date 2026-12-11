@@ -8,7 +8,8 @@ export default function WholesaleBillBookTab({
   token,
   addToast,
   onRefreshAll,
-  onPreviewPhoto
+  onPreviewPhoto,
+  isSuperAdmin = false
 }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -30,6 +31,8 @@ export default function WholesaleBillBookTab({
   const [savingFin, setSavingFin] = useState(false)
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [holdingGap, setHoldingGap] = useState(null) // { bill_no, party_id, notes }
+  const [editingBill, setEditingBill] = useState(null)
+  const [savingEdit, setSavingEdit] = useState(false)
 
   const loadTracker = useCallback(async (f = fromNo, t = toNo) => {
     setLoading(true)
@@ -101,6 +104,64 @@ export default function WholesaleBillBookTab({
       addToast(err.message, 'error')
     } finally {
       setSavingFin(false)
+    }
+  }
+
+  const handleDeleteBill = async (b) => {
+    if (!b?.id) return
+    if (!window.confirm(`Kya aap Bill #${b.bill_number} (${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}) ko permanently delete karna chahte hain?`)) return
+    try {
+      await wsFetch(`/bills/${b.id}`, { method: 'DELETE', token })
+      addToast(`🗑️ Bill #${b.bill_number} delete ho gaya — ab aap dubara scan kar sakte hain`, 'success')
+      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const openEditModal = (b) => {
+    if (!b?.id) return
+    setEditingBill({
+      id: b.id,
+      bill_number: String(b.bill_number || ''),
+      bill_date: b.bill_date || selectedDate,
+      payment_terms: b.payment_terms || 'credit',
+      party_id: b.party_id ? String(b.party_id) : '',
+      total_amount: String(b.total_amount ?? ''),
+      notes: b.notes || '',
+      photo_url: b.photo_url || '',
+      is_void: Boolean(b.is_void),
+      is_hold: Boolean(b.is_hold)
+    })
+  }
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault()
+    if (!editingBill) return
+    setSavingEdit(true)
+    try {
+      await wsFetch(`/bills/${editingBill.id}`, {
+        method: 'PUT',
+        token,
+        body: {
+          bill_number: String(editingBill.bill_number || '').trim(),
+          bill_date: editingBill.bill_date,
+          payment_terms: editingBill.payment_terms,
+          party_id: editingBill.party_id ? Number(editingBill.party_id) : null,
+          total_amount: editingBill.is_void ? 0 : Number(editingBill.total_amount) || 0,
+          notes: editingBill.notes || '',
+          photo_url: editingBill.photo_url || '',
+          is_void: editingBill.is_void,
+          is_hold: editingBill.is_hold
+        }
+      })
+      addToast(`✅ Bill #${editingBill.bill_number} update ho gaya`, 'success')
+      setEditingBill(null)
+      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSavingEdit(false)
     }
   }
 
@@ -255,6 +316,27 @@ export default function WholesaleBillBookTab({
                         >
                           ✅ Finalize & Post
                         </button>
+                        {isSuperAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => openEditModal(b)}
+                              title="Super Admin: Edit Bill"
+                            >
+                              ✏️
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ color: 'var(--red)' }}
+                              onClick={() => handleDeleteBill(b)}
+                              title="Super Admin: Delete Bill"
+                            >
+                              🗑️
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -380,6 +462,26 @@ export default function WholesaleBillBookTab({
                     >
                       ✅ Finalize
                     </button>
+                  )}
+                  {isSuperAdmin && b && (
+                    <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(b)}
+                        title="Super Admin: Edit Bill"
+                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: 700 }}
+                      >
+                        ✏️ Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBill(b)}
+                        title="Super Admin: Delete Bill (dubara scan ke liye)"
+                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', cursor: 'pointer', fontWeight: 700 }}
+                      >
+                        🗑️ Del
+                      </button>
+                    </div>
                   )}
                 </div>
               )
@@ -525,6 +627,77 @@ export default function WholesaleBillBookTab({
                 <button type="button" className="btn btn-secondary" onClick={() => setFinalizingBill(null)}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={savingFin} style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}>
                   {savingFin ? 'Posting...' : '✅ Finalize & Post'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Super Admin Edit Bill Modal */}
+      {editingBill && (
+        <div onClick={() => setEditingBill(null)} style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <form onSubmit={handleEditSubmit} onClick={(e) => e.stopPropagation()} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 500, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: '1rem' }}>✏️ Edit Bill #{editingBill.bill_number}</h3>
+              {editingBill.photo_url && onPreviewPhoto && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPreviewPhoto(editingBill.photo_url, `Bill #${editingBill.bill_number}`)}>
+                  🖼️ View Photo
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill # *</label>
+                <input className="form-input" required value={editingBill.bill_number} onChange={(e) => setEditingBill({ ...editingBill, bill_number: e.target.value })} />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill Date *</label>
+                <input type="date" className="form-input" required value={editingBill.bill_date} onChange={(e) => setEditingBill({ ...editingBill, bill_date: e.target.value })} />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Terms *</label>
+                <select className="form-select" value={editingBill.payment_terms} onChange={(e) => setEditingBill({ ...editingBill, payment_terms: e.target.value })}>
+                  <option value="credit">📒 Credit / Khata</option>
+                  <option value="cash">💵 Cash</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="form-label" style={{ fontSize: '0.72rem' }}>Party {editingBill.payment_terms === 'credit' && !editingBill.is_void && !editingBill.is_hold ? '*' : '(Optional)'}</label>
+              <WholesalePartySearchSelect
+                parties={parties}
+                value={editingBill.party_id}
+                emptyLabel="— Select Party —"
+                onChange={(val) => setEditingBill({ ...editingBill, party_id: val })}
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Total Amount (Rs) *</label>
+                <input type="number" min="0" step="any" className="form-input" required={!editingBill.is_void} disabled={editingBill.is_void} value={editingBill.total_amount} onChange={(e) => setEditingBill({ ...editingBill, total_amount: e.target.value })} />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Note</label>
+                <input className="form-input" value={editingBill.notes} onChange={(e) => setEditingBill({ ...editingBill, notes: e.target.value })} />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ color: 'var(--red)' }}
+                onClick={async () => {
+                  await handleDeleteBill(editingBill)
+                  setEditingBill(null)
+                }}
+              >
+                🗑️ Delete Bill
+              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setEditingBill(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={savingEdit} style={{ fontWeight: 700 }}>
+                  {savingEdit ? 'Saving...' : '💾 Save Changes'}
                 </button>
               </div>
             </div>
