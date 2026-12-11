@@ -823,6 +823,18 @@ export default function WholesaleBulkAiScanModal({
   const [rows, setRows] = useState([])
   const [isScanning, setIsScanning] = useState(false)
   const [approvingAll, setApprovingAll] = useState(false)
+  const [batchDate, setBatchDate] = useState(selectedDate)
+  const [lockBatchDate, setLockBatchDate] = useState(true)
+  const [reviewStep, setReviewStep] = useState('series') // 'series' | 'party' | 'math' | 'terms' | 'all'
+  const showSeries = reviewStep === 'all' || reviewStep === 'series'
+  const showParty = reviewStep === 'all' || reviewStep === 'party'
+  const showMath = reviewStep === 'all' || reviewStep === 'math'
+  const showTerms = reviewStep === 'all' || reviewStep === 'terms'
+
+  const handleApplyBatchDate = () => {
+    if (!batchDate) return
+    setRows((prev) => prev.map((r) => (r.status === 'saved' || r.status === 'held' ? r : { ...r, bill_date: batchDate })))
+  }
   const [breakdownData, setBreakdownData] = useState(null)
 
   const eligibleParties = useMemo(() => {
@@ -867,7 +879,7 @@ export default function WholesaleBulkAiScanModal({
           const matchedPartyObj = suggested_bill?.party_id
             ? eligibleParties.find((x) => String(x.id) === String(suggested_bill.party_id))
             : null
-          const resolvedBillDate = suggested_bill?.bill_date || selectedDate
+          const resolvedBillDate = lockBatchDate ? (batchDate || selectedDate) : (suggested_bill?.bill_date || batchDate || selectedDate)
           updateRow(item.uid, {
             status: 'ready',
             photo_url: photo_url || '',
@@ -1184,6 +1196,80 @@ export default function WholesaleBulkAiScanModal({
           </div>
         )}
 
+        {/* Batch Date Confirmation & 4-Step Focused Review Wizard */}
+        <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: 'rgba(139,92,246,0.05)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-primary)' }}>📅 Batch Date:</span>
+            <input
+              type="date"
+              className="form-input"
+              style={{ width: 138, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
+              value={batchDate}
+              onChange={(e) => setBatchDate(e.target.value)}
+            />
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', color: 'var(--text-secondary)', cursor: 'pointer' }} title="ON rakhne par AI scan ki gayi sabhi nayi parchiyan isi Batch Date par lock hongi">
+              <input type="checkbox" checked={lockBatchDate} onChange={(e) => setLockBatchDate(e.target.checked)} />
+              Lock for AI Scan
+            </label>
+            {rows.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.72rem', padding: '4px 8px' }}
+                onClick={handleApplyBatchDate}
+                title="Queue ki sabhi unapproved bills par ye date apply karein"
+              >
+                📅 Apply Date to All ({rows.filter((r) => r.status !== 'saved' && r.status !== 'held').length})
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            {[
+              { id: 'series', label: '1️⃣ Series (Bill #)' },
+              { id: 'party', label: '2️⃣ Party Name' },
+              { id: 'math', label: '3️⃣ Totals & Math' },
+              { id: 'terms', label: '4️⃣ Cash / Credit & Approve' },
+              { id: 'all', label: '📋 All Columns' }
+            ].map((step) => {
+              const active = reviewStep === step.id
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  onClick={() => setReviewStep(step.id)}
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: 6,
+                    fontSize: '0.72rem',
+                    fontWeight: active ? 800 : 600,
+                    cursor: 'pointer',
+                    border: active ? '1px solid #8b5cf6' : '1px solid var(--border)',
+                    background: active ? '#8b5cf6' : 'var(--bg-card)',
+                    color: active ? '#fff' : 'var(--text-secondary)'
+                  }}
+                >
+                  {step.label}
+                </button>
+              )
+            })}
+            {reviewStep !== 'all' && reviewStep !== 'terms' && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ fontSize: '0.72rem', padding: '4px 10px' }}
+                onClick={() => {
+                  const order = ['series', 'party', 'math', 'terms']
+                  const idx = order.indexOf(reviewStep)
+                  if (idx >= 0 && idx < order.length - 1) setReviewStep(order[idx + 1])
+                }}
+              >
+                Next Step ➡️
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Staging Table */}
         <div style={{ flex: 1, overflowY: 'auto' }}>
           {rows.length === 0 ? (
@@ -1209,12 +1295,12 @@ export default function WholesaleBulkAiScanModal({
               <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-elevated)', zIndex: 2 }}>
                 <tr style={{ fontSize: '0.71rem', color: 'var(--text-muted)', textAlign: 'left' }}>
                   <th style={{ padding: '10px 10px' }}>Photo</th>
-                  <th style={{ padding: '10px 10px', width: 95 }}>Bill #</th>
-                  <th style={{ padding: '10px 10px', width: 105 }}>Terms</th>
-                  <th style={{ padding: '10px 10px', minWidth: 220 }}>Party / Customer</th>
-                  <th style={{ padding: '10px 10px', width: 115 }}>Amount (Rs)</th>
-                  <th style={{ padding: '10px 10px', minWidth: 230 }}>AI Math Cross-Check</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'right', width: 140 }}>Approve</th>
+                  {showSeries && <th style={{ padding: '10px 10px', width: showSeries && reviewStep === 'series' ? 210 : 95 }}>Bill # & Date</th>}
+                  {showTerms && <th style={{ padding: '10px 10px', width: 115 }}>Terms</th>}
+                  {showParty && <th style={{ padding: '10px 10px', minWidth: 240 }}>Party / Customer</th>}
+                  {showMath && <th style={{ padding: '10px 10px', width: 125 }}>Amount (Rs)</th>}
+                  {showMath && <th style={{ padding: '10px 10px', minWidth: 230 }}>AI Math Cross-Check</th>}
+                  {showTerms && <th style={{ padding: '10px 10px', textAlign: 'right', width: 150 }}>Approve</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1253,47 +1339,52 @@ export default function WholesaleBulkAiScanModal({
                       </td>
 
                       {/* Bill # */}
-                      <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
-                        <input
-                          className="form-input"
-                          style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }}
-                          value={r.bill_number}
-                          disabled={isBusy || isSaved}
-                          onChange={(e) => updateRow(r.uid, { bill_number: e.target.value })}
-                          placeholder="#"
-                        />
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          {renderQuickViewBtn(r, 'View')}
-                          {isDuplicateBill && !isSaved && (
-                            <span style={{ fontSize: '0.64rem', background: 'rgba(239,68,68,0.16)', color: 'var(--red)', padding: '1px 5px', borderRadius: 4, fontWeight: 800, marginTop: 3 }} title="Ye Bill # pehle se enter hai ya queue mein duplicate hai">
-                              🔁 Duplicate #
-                            </span>
-                          )}
-                          {r.bill_date && r.bill_date !== selectedDate && (
-                            <span style={{ fontSize: '0.65rem', color: 'var(--green)', fontWeight: 700, marginTop: 3 }} title="Parchi Date selected">
-                              📅 {fmtDate(r.bill_date)}
-                            </span>
-                          )}
-                        </div>
-                      </td>
+                      {showSeries && (
+                        <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
+                          <input
+                            className="form-input"
+                            style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }}
+                            value={r.bill_number}
+                            disabled={isBusy || isSaved}
+                            onChange={(e) => updateRow(r.uid, { bill_number: e.target.value })}
+                            placeholder="#"
+                          />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            {renderQuickViewBtn(r, 'View')}
+                            {isDuplicateBill && !isSaved && (
+                              <span style={{ fontSize: '0.64rem', background: 'rgba(239,68,68,0.16)', color: 'var(--red)', padding: '1px 5px', borderRadius: 4, fontWeight: 800, marginTop: 3 }} title="Ye Bill # pehle se enter hai ya queue mein duplicate hai">
+                                🔁 Duplicate #
+                              </span>
+                            )}
+                            {r.bill_date && (
+                              <span style={{ fontSize: '0.65rem', color: r.bill_date === batchDate ? 'var(--green)' : '#f59e0b', fontWeight: 700, marginTop: 3 }} title="Bill Date">
+                                📅 {fmtDate(r.bill_date)}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      )}
 
                       {/* Terms */}
-                      <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
-                        <select
-                          className="form-select"
-                          style={{ padding: '5px 6px', fontSize: '0.78rem' }}
-                          value={r.payment_terms}
-                          disabled={isBusy || isSaved}
-                          onChange={(e) => updateRow(r.uid, { payment_terms: e.target.value })}
-                        >
-                          <option value="cash">💵 Cash</option>
-                          <option value="credit">📒 Credit</option>
-                        </select>
-                        <div>{renderQuickViewBtn(r, 'View')}</div>
-                      </td>
+                      {showTerms && (
+                        <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
+                          <select
+                            className="form-select"
+                            style={{ padding: '5px 6px', fontSize: '0.78rem' }}
+                            value={r.payment_terms}
+                            disabled={isBusy || isSaved}
+                            onChange={(e) => updateRow(r.uid, { payment_terms: e.target.value })}
+                          >
+                            <option value="cash">💵 Cash</option>
+                            <option value="credit">📒 Credit</option>
+                          </select>
+                          <div>{renderQuickViewBtn(r, 'View')}</div>
+                        </td>
+                      )}
 
                       {/* Party */}
-                      <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
+                      {showParty && (
+                        <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
                         <WholesalePartySearchSelect
                           parties={eligibleParties}
                           value={r.party_id}
@@ -1368,8 +1459,10 @@ export default function WholesaleBulkAiScanModal({
                           )}
                         </div>
                       </td>
+                      )}
 
                       {/* Amount */}
+                      {showMath && (
                       <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
                         <input
                           type="number"
@@ -1383,8 +1476,10 @@ export default function WholesaleBulkAiScanModal({
                         />
                         <div style={{ textAlign: 'right' }}>{renderQuickViewBtn(r, 'View')}</div>
                       </td>
+                      )}
 
                       {/* Math Check */}
+                      {showMath && (
                       <td style={{ padding: '8px 10px', fontSize: '0.74rem', verticalAlign: 'top' }}>
                         {r.status === 'queued' && <span style={{ color: 'var(--text-muted)' }}>⏳ Queue mein hai...</span>}
                         {r.status === 'scanning' && <span style={{ color: '#818cf8', fontWeight: 700 }}>🤖 AI parh raha hai...</span>}
@@ -1437,8 +1532,10 @@ export default function WholesaleBulkAiScanModal({
                           </div>
                         )}
                       </td>
+                      )}
 
                       {/* Actions */}
+                      {showTerms && (
                       <td style={{ padding: '8px 10px', textAlign: 'right' }}>
                         {isSaved ? (
                           <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: '0.78rem' }}>✅ Saved!</span>
@@ -1482,6 +1579,7 @@ export default function WholesaleBulkAiScanModal({
                           </div>
                         )}
                       </td>
+                      )}
                     </tr>
                   )
                 })}
