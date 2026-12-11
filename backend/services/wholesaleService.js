@@ -708,17 +708,56 @@ function analyzeBillSequence(dateStr) {
 }
 
 // ── Sales & Vendor Purchase Bills ────────────────────────────────────────────
+function parseExtraPhotos(raw) {
+  if (Array.isArray(raw)) return raw.map((u) => String(u || '').trim()).filter(Boolean);
+  if (!raw || typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((u) => String(u || '').trim()).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildAllPhotos(primaryUrl, extraPhotos) {
+  const seen = new Set();
+  const out = [];
+  for (const u of [primaryUrl, ...parseExtraPhotos(extraPhotos)]) {
+    const s = String(u || '').trim();
+    if (s && !seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+function organizeAllBillDrivePhotos(bill, billDate, billNumber) {
+  const photos = buildAllPhotos(bill?.photo_url, bill?.extra_photos);
+  photos.forEach((url, idx) => {
+    if (driveSvc.extractDriveFileId(url)) {
+      const suffix = photos.length > 1 ? ` (P${idx + 1})` : '';
+      driveSvc.organizeBillDriveFile(url, {
+        billNumber: `${billNumber}${suffix}`,
+        billDate,
+        partyName: bill?.party_name || ''
+      }).catch(() => {});
+    }
+  });
+}
+
 function saveBillLineItems(billId, rawItems) {
   if (!Array.isArray(rawItems)) return [];
   db.prepare('DELETE FROM wholesale_bill_items WHERE bill_id = ?').run(Number(billId));
   const insert = db.prepare(`
-    INSERT INTO wholesale_bill_items (bill_id, line_no, label, qty, rate, expected_amount, written_amount)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO wholesale_bill_items (bill_id, line_no, page_no, label, qty, rate, expected_amount, written_amount)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const saved = [];
   for (let i = 0; i < rawItems.length; i++) {
     const it = rawItems[i] || {};
     const label = String(it.label || `Line ${i + 1}`).trim();
+    const pageNo = Math.max(1, Math.floor(Number(it.page_no) || 1));
     const qtyVal = Number(it.qty);
     const rateVal = Number(it.rate);
     const qty = Number.isFinite(qtyVal) && qtyVal > 0 ? Math.round(qtyVal * 100) / 100 : null;
@@ -726,8 +765,8 @@ function saveBillLineItems(billId, rawItems) {
     const written = Math.round((Number(it.written_amount) || 0) * 100) / 100;
     const expected = qty && rate ? Math.round(qty * rate * 100) / 100 : (Math.round((Number(it.expected_amount) || written) * 100) / 100);
     if (!label && !qty && !rate && written <= 0 && expected <= 0) continue;
-    insert.run(Number(billId), saved.length + 1, label || `Line ${saved.length + 1}`, qty, rate, expected, written);
-    saved.push({ line_no: saved.length + 1, label: label || `Line ${saved.length + 1}`, qty, rate, expected_amount: expected, written_amount: written });
+    insert.run(Number(billId), saved.length + 1, pageNo, label || `Line ${saved.length + 1}`, qty, rate, expected, written);
+    saved.push({ line_no: saved.length + 1, page_no: pageNo, label: label || `Line ${saved.length + 1}`, qty, rate, expected_amount: expected, written_amount: written });
   }
   return saved;
 }
@@ -735,11 +774,16 @@ function saveBillLineItems(billId, rawItems) {
 function attachLineItemsToBills(bills) {
   if (!Array.isArray(bills) || bills.length === 0) return bills || [];
   const ids = bills.map((b) => Number(b.id)).filter((id) => id > 0);
-  if (ids.length === 0) return bills.map((b) => ({ ...b, line_items: [] }));
+  if (ids.length === 0) {
+    return bills.map((b) => {
+      const extra = parseExtraPhotos(b.extra_photos);
+      return { ...b, extra_photos: extra, all_photos: buildAllPhotos(b.photo_url, extra), line_items: [] };
+    });
+  }
 
   const placeholders = ids.map(() => '?').join(',');
   const itemRows = db.prepare(`
-    SELECT id, bill_id, line_no, label, qty, rate, expected_amount, written_amount
+    SELECT id, bill_id, line_no, COALESCE(page_no, 1) AS page_no, label, qty, rate, expected_amount, written_amount
     FROM wholesale_bill_items
     WHERE bill_id IN (${placeholders})
     ORDER BY bill_id ASC, line_no ASC, id ASC
@@ -751,10 +795,15 @@ function attachLineItemsToBills(bills) {
     byBill.get(r.bill_id).push(r);
   }
 
-  return bills.map((b) => ({
-    ...b,
-    line_items: byBill.get(b.id) || []
-  }));
+  return bills.map((b) => {
+    const extra = parseExtraPhotos(b.extra_photos);
+    return {
+      ...b,
+      extra_photos: extra,
+      all_photos: buildAllPhotos(b.photo_url, extra),
+      line_items: byBill.get(b.id) || []
+    };
+  });
 }
 
 function syncPartyPhoneIfProvided(party, customerPhone, allowOverwrite = false, actor = '') {
@@ -908,12 +957,13 @@ function createBill(payload, actor = '') {
     partySnapshot = 'Cancelled / Void Bill';
   }
 
+  const extraPhotosJson = JSON.stringify(parseExtraPhotos(payload.extra_photos));
   const res = db.prepare(`
     INSERT INTO wholesale_bills (
       bill_date, bill_number, bill_category, payment_terms, party_id,
-      party_snapshot_name, customer_phone, total_amount, is_void, is_hold, photo_url, notes, created_by
+      party_snapshot_name, customer_phone, total_amount, is_void, is_hold, photo_url, extra_photos, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     billDate,
     billNumber,
@@ -926,6 +976,7 @@ function createBill(payload, actor = '') {
     isVoid,
     isHold,
     String(payload.photo_url || '').trim(),
+    extraPhotosJson,
     String(payload.notes || (isVoid ? 'Cancelled in physical bill book' : isHold ? 'Hold / Pending Finalization' : '')).trim(),
     actor
   );
@@ -970,13 +1021,7 @@ function createBill(payload, actor = '') {
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
     WHERE b.id = ?
   `).get(newId);
-  if (created?.photo_url && driveSvc.extractDriveFileId(created.photo_url)) {
-    driveSvc.organizeBillDriveFile(created.photo_url, {
-      billNumber,
-      billDate,
-      partyName: created.party_name
-    }).catch(() => {});
-  }
+  organizeAllBillDrivePhotos(created, billDate, billNumber);
   return attachLineItemsToBills([created])[0];
 }
 
@@ -1028,10 +1073,13 @@ function updateBill(id, payload, actor = '') {
     syncPartyPhoneIfProvided(party, customerPhone, Boolean(payload.update_party_phone), actor);
   }
 
+  const nextExtraPhotosJson = payload.extra_photos !== undefined
+    ? JSON.stringify(parseExtraPhotos(payload.extra_photos))
+    : (existing.extra_photos || '[]');
   db.prepare(`
     UPDATE wholesale_bills
     SET bill_date = ?, bill_number = ?, bill_category = ?, payment_terms = ?,
-        party_id = ?, party_snapshot_name = ?, customer_phone = ?, total_amount = ?, is_void = ?, is_hold = ?, photo_url = ?,
+        party_id = ?, party_snapshot_name = ?, customer_phone = ?, total_amount = ?, is_void = ?, is_hold = ?, photo_url = ?, extra_photos = ?,
         notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -1046,6 +1094,7 @@ function updateBill(id, payload, actor = '') {
     isVoid,
     isHold,
     String(payload.photo_url ?? existing.photo_url).trim(),
+    nextExtraPhotosJson,
     String(payload.notes ?? existing.notes).trim(),
     billId
   );
@@ -2908,11 +2957,14 @@ function finalizeBill(id, payload = {}, actor = '') {
     partySnapshot = party.name;
   }
 
+  const nextFinExtraPhotosJson = payload.extra_photos !== undefined
+    ? JSON.stringify(parseExtraPhotos(payload.extra_photos))
+    : (existing.extra_photos || '[]');
   db.prepare(`
     UPDATE wholesale_bills
     SET bill_date = ?, payment_terms = ?, party_id = ?, party_snapshot_name = ?,
         total_amount = ?, is_hold = 0, finalized_at = datetime('now', '+5 hours'),
-        photo_url = ?, notes = ?, updated_at = datetime('now', '+5 hours')
+        photo_url = ?, extra_photos = ?, notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
     billDate,
@@ -2921,6 +2973,7 @@ function finalizeBill(id, payload = {}, actor = '') {
     partySnapshot,
     Math.round(amount * 100) / 100,
     String((payload.photo_url !== undefined && payload.photo_url !== '') ? payload.photo_url : (existing.photo_url || '')).trim(),
+    nextFinExtraPhotosJson,
     String(payload.notes ?? existing.notes).trim(),
     billId
   );
@@ -2958,20 +3011,14 @@ function finalizeBill(id, payload = {}, actor = '') {
     actor
   });
 
-  if (finalized?.photo_url && driveSvc.extractDriveFileId(finalized.photo_url)) {
-    driveSvc.organizeBillDriveFile(finalized.photo_url, {
-      billNumber: finalized.bill_number,
-      billDate,
-      partyName: finalized.party_name
-    }).catch(() => {});
-  }
+  organizeAllBillDrivePhotos(finalized, billDate, finalized.bill_number);
 
   return attachLineItemsToBills([finalized])[0];
 }
 
 function getBillBookSeriesDashboard({ fromNo = '', toNo = '' } = {}) {
   const today = todayPkt();
-  const rows = db.prepare(`
+  const rawRows = db.prepare(`
     SELECT b.*,
       COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name,
       COALESCE(p.city, '') AS party_city
@@ -2980,6 +3027,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '' } = {}) {
     WHERE b.bill_category = 'sale'
     ORDER BY b.bill_date ASC, b.id ASC
   `).all();
+  const rows = attachLineItemsToBills(rawRows);
 
   const holdBills = rows
     .filter((r) => Number(r.is_hold) === 1 && Number(r.is_void) === 0)

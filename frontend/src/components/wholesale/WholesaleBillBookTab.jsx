@@ -130,6 +130,7 @@ export default function WholesaleBillBookTab({
       total_amount: String(b.total_amount ?? ''),
       notes: b.notes || '',
       photo_url: b.photo_url || '',
+      all_photos: b.all_photos || [],
       is_void: Boolean(b.is_void),
       is_hold: Boolean(b.is_hold)
     })
@@ -306,7 +307,9 @@ export default function WholesaleBillBookTab({
                     <td style={{ padding: '9px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'inline-flex', gap: 6 }}>
                         {b.photo_url && onPreviewPhoto && (
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPreviewPhoto(b.photo_url, `Hold Bill #${b.bill_number}`)}>🖼️</button>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPreviewPhoto(b.photo_url, `Hold Bill #${b.bill_number}`, b.all_photos)}>
+                            🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
+                          </button>
                         )}
                         <button
                           type="button"
@@ -418,11 +421,11 @@ export default function WholesaleBillBookTab({
                       {b?.photo_url && onPreviewPhoto && (
                         <button
                           type="button"
-                          onClick={() => onPreviewPhoto(b.photo_url, `Bill #${s.bill_no}`)}
+                          onClick={() => onPreviewPhoto(b.photo_url, `Bill #${s.bill_no}`, b.all_photos)}
                           title="View Bill Photo"
                           style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: '0.78rem', lineHeight: 1 }}
                         >
-                          🖼️
+                          🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
                         </button>
                       )}
                       <span>{st.icon}</span>
@@ -641,8 +644,8 @@ export default function WholesaleBillBookTab({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '1rem' }}>✏️ Edit Bill #{editingBill.bill_number}</h3>
               {editingBill.photo_url && onPreviewPhoto && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPreviewPhoto(editingBill.photo_url, `Bill #${editingBill.bill_number}`)}>
-                  🖼️ View Photo
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPreviewPhoto(editingBill.photo_url, `Bill #${editingBill.bill_number}`, editingBill.all_photos)}>
+                  🖼️ View Photo{editingBill.all_photos?.length > 1 ? ` (${editingBill.all_photos.length})` : ''}
                 </button>
               )}
             </div>

@@ -1077,9 +1077,9 @@ export default function WholesaleBillsSection({
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            onClick={() => onPreviewPhoto(b.photo_url, `Bill #${b.bill_number} — ${b.party_name}`)}
+                            onClick={() => onPreviewPhoto(b.photo_url, `Bill #${b.bill_number} — ${b.party_name}`, b.all_photos)}
                           >
-                            🖼️ View
+                            🖼️ View{b.all_photos?.length > 1 ? ` (${b.all_photos.length})` : ''}
                           </button>
                         ) : (
                           <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>—</span>
@@ -1322,9 +1322,9 @@ export default function WholesaleBillsSection({
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => onPreviewPhoto(viewingItemsBill.photo_url, `Bill #${viewingItemsBill.bill_number}`)}
+                    onClick={() => onPreviewPhoto(viewingItemsBill.photo_url, `Bill #${viewingItemsBill.bill_number}`, viewingItemsBill.all_photos)}
                   >
-                    🖼️ Photo
+                    🖼️ {viewingItemsBill.all_photos?.length > 1 ? `Photos (${viewingItemsBill.all_photos.length})` : 'Photo'}
                   </button>
                 )}
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setViewingItemsBill(null)}>✕ Close</button>
@@ -1345,7 +1345,14 @@ export default function WholesaleBillsSection({
                 <tbody>
                   {(viewingItemsBill.line_items || []).map((it, idx) => (
                     <tr key={it.id || idx} style={{ borderTop: '1px solid var(--border)' }}>
-                      <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>{idx + 1}</td>
+                      <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>
+                        {idx + 1}
+                        {(it.page_no > 1 || (viewingItemsBill.all_photos?.length || 0) > 1) && (
+                          <span style={{ marginLeft: 5, fontSize: '0.66rem', padding: '1px 4px', borderRadius: 4, background: 'var(--bg-elevated)', border: '1px solid var(--border)', fontWeight: 700 }}>
+                            P{it.page_no || 1}
+                          </span>
+                        )}
+                      </td>
                       <td style={{ padding: '8px 10px', fontWeight: 600 }}>{it.label || '—'}</td>
                       <td style={{ padding: '8px 10px', textAlign: 'right' }}>{it.qty ?? '—'}</td>
                       <td style={{ padding: '8px 10px', textAlign: 'right' }}>{it.rate ? fmtRs(it.rate) : '—'}</td>

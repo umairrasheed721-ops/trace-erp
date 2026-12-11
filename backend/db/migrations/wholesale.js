@@ -368,5 +368,22 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #17 (is_hold) failed:', e.message);
     }
+  },
+
+  // 18. Multi-Page Bill Photos & Line-Item Page Numbers
+  (db) => {
+    try {
+      const billCols = db.prepare('PRAGMA table_info(wholesale_bills)').all();
+      if (!billCols.some((c) => c.name === 'extra_photos')) {
+        db.exec("ALTER TABLE wholesale_bills ADD COLUMN extra_photos TEXT DEFAULT '[]'");
+      }
+      const itemCols = db.prepare('PRAGMA table_info(wholesale_bill_items)').all();
+      if (!itemCols.some((c) => c.name === 'page_no')) {
+        db.exec('ALTER TABLE wholesale_bill_items ADD COLUMN page_no INTEGER NOT NULL DEFAULT 1');
+      }
+      console.log('✅ [Wholesale Migration #18] Verified extra_photos & page_no columns.');
+    } catch (e) {
+      console.error('Wholesale Migration #18 (multi-page) failed:', e.message);
+    }
   }
 ];

@@ -54,12 +54,32 @@ export default function WholesaleManager() {
   const [driveSettings, setDriveSettings] = useState(null)
   const [tallyTemplate, setTallyTemplate] = useState('')
   const [waMode, setWaModeState] = useState(() => getWaMode())
-  const [lightbox, setLightbox] = useState(null) // { url, title }
+  const [lightbox, setLightbox] = useState(null) // { photos: string[], index: number, title }
+
+  const openLightbox = useCallback((url, title, photos = null) => {
+    const rawList = Array.isArray(photos) && photos.length > 0 ? photos : [url]
+    const clean = []
+    const seen = new Set()
+    for (const u of rawList) {
+      const s = String(u || '').trim()
+      if (s && !seen.has(s)) {
+        seen.add(s)
+        clean.push(s)
+      }
+    }
+    if (clean.length === 0) return
+    setLightbox({ photos: clean, index: 0, title })
+  }, [])
 
   useEffect(() => {
     if (!lightbox) return undefined
     const onKeyDown = (e) => {
       if (e.key === 'Escape') setLightbox(null)
+      else if (e.key === 'ArrowLeft' && lightbox.photos?.length > 1) {
+        setLightbox((prev) => (prev ? { ...prev, index: Math.max(0, prev.index - 1) } : null))
+      } else if (e.key === 'ArrowRight' && lightbox.photos?.length > 1) {
+        setLightbox((prev) => (prev ? { ...prev, index: Math.min(prev.photos.length - 1, prev.index + 1) } : null))
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -489,7 +509,7 @@ export default function WholesaleManager() {
             defaultType: type,
             onCreated
           })}
-          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+          onPreviewPhoto={openLightbox}
         />
       )}
 
@@ -512,7 +532,7 @@ export default function WholesaleManager() {
             defaultType: type,
             onCreated
           })}
-          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+          onPreviewPhoto={openLightbox}
         />
       )}
 
@@ -534,7 +554,7 @@ export default function WholesaleManager() {
             defaultType: type,
             onCreated
           })}
-          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+          onPreviewPhoto={openLightbox}
         />
       )}
 
@@ -555,7 +575,7 @@ export default function WholesaleManager() {
             onCreated
           })}
           onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
-          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+          onPreviewPhoto={openLightbox}
         />
       )}
 
@@ -577,7 +597,7 @@ export default function WholesaleManager() {
           isSuperAdmin={isSuperAdmin}
           parties={parties}
           onRefreshAll={refreshAll}
-          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+          onPreviewPhoto={openLightbox}
         />
       )}
 
@@ -589,7 +609,7 @@ export default function WholesaleManager() {
           token={token}
           addToast={addToast}
           onRefreshAll={refreshAll}
-          onPreviewPhoto={(url, title) => setLightbox({ url, title })}
+          onPreviewPhoto={openLightbox}
           isSuperAdmin={isSuperAdmin}
         />
       )}
@@ -658,45 +678,77 @@ export default function WholesaleManager() {
         />
       )}
 
-      {/* Global Photo Lightbox */}
-      {lightbox && (
-        <div
-          onClick={() => setLightbox(null)}
-          style={{
-            position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.88)',
-            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20, cursor: 'zoom-out'
-          }}
-        >
+      {/* Global Photo Lightbox (Multi-Page Supported) */}
+      {lightbox && (() => {
+        const photos = lightbox.photos || []
+        const idx = Math.min(lightbox.index || 0, Math.max(0, photos.length - 1))
+        const currentUrl = photos[idx] || ''
+        return (
           <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', maxWidth: 960, marginBottom: 10, color: '#fff', gap: 10 }}
+            onClick={() => setLightbox(null)}
+            style={{
+              position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.88)',
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20, cursor: 'zoom-out'
+            }}
           >
-            <div>
-              <span style={{ fontWeight: 700 }}>{lightbox.title || 'Attached Photo'}</span>
-              <span style={{ marginLeft: 10, fontSize: '0.74rem', opacity: 0.7 }}>
-                (Image par click karein ya Esc dabayein — fauran band ho jayega)
-              </span>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', maxWidth: 960, marginBottom: 10, color: '#fff', gap: 10, flexWrap: 'wrap' }}
+            >
+              <div>
+                <span style={{ fontWeight: 700 }}>{lightbox.title || 'Attached Photo'}</span>
+                {photos.length > 1 && (
+                  <span style={{ marginLeft: 10, fontSize: '0.78rem', padding: '2px 8px', borderRadius: 6, background: 'rgba(139,92,246,0.35)', fontWeight: 800 }}>
+                    Page {idx + 1} / {photos.length}
+                  </span>
+                )}
+                <span style={{ marginLeft: 10, fontSize: '0.74rem', opacity: 0.7 }}>
+                  (Esc se band • {photos.length > 1 ? '◀ ▶ Arrow keys se page switch' : 'Image par click karein'})
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                {photos.length > 1 && (
+                  <>
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={idx <= 0} onClick={() => setLightbox((p) => ({ ...p, index: Math.max(0, idx - 1) }))}>◀ Prev</button>
+                    {photos.map((_, pIdx) => (
+                      <button
+                        key={pIdx}
+                        type="button"
+                        className={`btn btn-sm ${pIdx === idx ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => setLightbox((p) => ({ ...p, index: pIdx }))}
+                      >
+                        Pg {pIdx + 1}
+                      </button>
+                    ))}
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={idx >= photos.length - 1} onClick={() => setLightbox((p) => ({ ...p, index: Math.min(photos.length - 1, idx + 1) }))}>Next ▶</button>
+                  </>
+                )}
+                <a
+                  href={currentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  ↗ Open Original
+                </a>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLightbox(null)}>✕ Close</button>
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <a
-                href={lightbox.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-secondary btn-sm"
-              >
-                ↗ Open Original
-              </a>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLightbox(null)}>✕ Close</button>
-            </div>
+            <img
+              src={currentUrl}
+              alt={lightbox.title || 'Attachment'}
+              onClick={(e) => {
+                if (photos.length > 1) {
+                  e.stopPropagation()
+                  setLightbox((p) => ({ ...p, index: (idx + 1) % photos.length }))
+                }
+              }}
+              title={photos.length > 1 ? 'Click for next page' : 'Click to close'}
+              style={{ maxWidth: '94vw', maxHeight: '82vh', objectFit: 'contain', borderRadius: 10, border: '1px solid rgba(255,255,255,0.2)', cursor: photos.length > 1 ? 'pointer' : 'zoom-out' }}
+            />
           </div>
-          <img
-            src={lightbox.url}
-            alt={lightbox.title || 'Attachment'}
-            title="Click to close"
-            style={{ maxWidth: '94vw', maxHeight: '82vh', objectFit: 'contain', borderRadius: 10, border: '1px solid rgba(255,255,255,0.2)', cursor: 'zoom-out' }}
-          />
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

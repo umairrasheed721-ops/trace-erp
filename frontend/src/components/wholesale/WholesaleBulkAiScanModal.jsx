@@ -21,7 +21,24 @@ function countSameLenDigitDiff(a, b) {
 
 export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, onClose, onApplyCorrection, onOpenNewParty }) {
   const mc = data?.math_check || {}
-  const photo = data?.photo_url || data?.previewUrl || ''
+  const allPhotos = useMemo(() => {
+    const out = []
+    const seen = new Set()
+    const rawList = Array.isArray(data?.all_photos) && data.all_photos.length > 0
+      ? data.all_photos
+      : [data?.photo_url || data?.previewUrl, ...(Array.isArray(data?.extra_photos) ? data.extra_photos : [])]
+    for (const u of rawList) {
+      const s = String(u || '').trim()
+      if (s && !seen.has(s)) {
+        seen.add(s)
+        out.push(s)
+      }
+    }
+    return out
+  }, [data])
+  const [activePageIdx, setActivePageIdx] = useState(0)
+  const [photoZoom, setPhotoZoom] = useState(false)
+  const photo = allPhotos[Math.min(activePageIdx, Math.max(0, allPhotos.length - 1))] || ''
 
   const [billNumber, setBillNumber] = useState(() => data?.bill_number || '')
   const [billDate, setBillDate] = useState(() => data?.bill_date || data?.detected_date || '')
@@ -50,6 +67,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     const raw = Array.isArray(mc.line_checks) ? mc.line_checks : []
     return raw.map((l, idx) => ({
       id: `ln_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      page_no: Math.max(1, Math.floor(Number(l.page_no) || 1)),
       label: l.label || `Line ${idx + 1}`,
       qty: l.qty ?? '',
       rate: l.rate ?? '',
@@ -85,6 +103,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       sumWritten += w
       return {
         line_no: idx + 1,
+        page_no: Math.max(1, Math.floor(Number(l.page_no) || 1)),
         id: l.id,
         label: l.label,
         qty: hasQtyRate ? q : null,
@@ -229,6 +248,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       ...prev,
       {
         id: `ln_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        page_no: activePageIdx + 1,
         label: `Line ${prev.length + 1}`,
         qty: 1,
         rate: '',
@@ -309,8 +329,52 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
 
         <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(260px, 38%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
           {photo && (
-            <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: '72vh', position: 'sticky', top: 0 }}>
-              <img src={photo} alt="Bill Parchi" style={{ width: '100%', display: 'block', objectFit: 'contain' }} />
+            <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: '72vh', position: 'sticky', top: 0, display: 'flex', flexDirection: 'column', background: '#0f172a' }}>
+              <div style={{ padding: '6px 10px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {allPhotos.length > 1 ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 7px', fontSize: '0.7rem' }} disabled={activePageIdx <= 0} onClick={() => setActivePageIdx((i) => Math.max(0, i - 1))}>◀ Prev</button>
+                    {allPhotos.map((_, pIdx) => (
+                      <button
+                        key={pIdx}
+                        type="button"
+                        onClick={() => setActivePageIdx(pIdx)}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: 5,
+                          fontSize: '0.7rem',
+                          fontWeight: activePageIdx === pIdx ? 800 : 600,
+                          cursor: 'pointer',
+                          border: activePageIdx === pIdx ? '1px solid #8b5cf6' : '1px solid var(--border)',
+                          background: activePageIdx === pIdx ? '#8b5cf6' : 'var(--bg-card)',
+                          color: activePageIdx === pIdx ? '#fff' : 'var(--text-secondary)'
+                        }}
+                      >
+                        Pg {pIdx + 1}
+                      </button>
+                    ))}
+                    <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 7px', fontSize: '0.7rem' }} disabled={activePageIdx >= allPhotos.length - 1} onClick={() => setActivePageIdx((i) => Math.min(allPhotos.length - 1, i + 1))}>Next ▶</button>
+                  </div>
+                ) : (
+                  <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)' }}>📄 Page 1 of 1</span>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '2px 7px', fontSize: '0.7rem' }}
+                  onClick={() => setPhotoZoom((z) => !z)}
+                >
+                  {photoZoom ? '🔍 Fit' : '🔍 Zoom'}
+                </button>
+              </div>
+              <div style={{ overflow: 'auto', maxHeight: '64vh' }}>
+                <img
+                  src={photo}
+                  alt={`Bill Parchi Page ${activePageIdx + 1}`}
+                  onClick={() => setPhotoZoom((z) => !z)}
+                  style={{ width: photoZoom ? '160%' : '100%', display: 'block', objectFit: 'contain', cursor: photoZoom ? 'zoom-out' : 'zoom-in', transition: 'width 0.15s ease' }}
+                />
+              </div>
             </div>
           )}
 
@@ -523,14 +587,39 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                             : '3px solid transparent'
                         return (
                           <React.Fragment key={ev.id}>
-                          <tr style={{ borderTop: '1px solid var(--border)', borderLeft: leftBorder, background: rowBg }}>
+                          <tr
+                            onClick={() => {
+                              const targetIdx = Math.max(0, Math.min(allPhotos.length - 1, (Number(rawLine.page_no) || 1) - 1))
+                              if (allPhotos.length > 1) setActivePageIdx(targetIdx)
+                            }}
+                            style={{ borderTop: '1px solid var(--border)', borderLeft: leftBorder, background: rowBg, cursor: allPhotos.length > 1 ? 'pointer' : undefined }}
+                          >
                             <td style={{ padding: '6px 8px' }}>
-                              <input
-                                className="form-input"
-                                style={{ padding: '4px 6px', fontSize: '0.77rem' }}
-                                value={rawLine.label}
-                                onChange={(e) => updateLine(ev.id, 'label', e.target.value)}
-                              />
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                {(allPhotos.length > 1 || (rawLine.page_no && rawLine.page_no > 1)) && (
+                                  <span
+                                    style={{
+                                      fontSize: '0.64rem',
+                                      fontWeight: 800,
+                                      padding: '1px 5px',
+                                      borderRadius: 4,
+                                      background: (rawLine.page_no || 1) === activePageIdx + 1 ? 'rgba(139,92,246,0.2)' : 'var(--bg-elevated)',
+                                      color: (rawLine.page_no || 1) === activePageIdx + 1 ? '#a78bfa' : 'var(--text-muted)',
+                                      border: '1px solid var(--border)',
+                                      flexShrink: 0
+                                    }}
+                                    title={`Page ${rawLine.page_no || 1} — click to view photo`}
+                                  >
+                                    P{rawLine.page_no || 1}
+                                  </span>
+                                )}
+                                <input
+                                  className="form-input"
+                                  style={{ padding: '4px 6px', fontSize: '0.77rem' }}
+                                  value={rawLine.label}
+                                  onChange={(e) => updateLine(ev.id, 'label', e.target.value)}
+                                />
+                              </div>
                             </td>
                             <td style={{ padding: '6px 6px' }}>
                               <input
@@ -828,6 +917,7 @@ export default function WholesaleBulkAiScanModal({
   const [reviewStep, setReviewStep] = useState('series') // 'series' | 'party' | 'math' | 'terms' | 'all'
   const [singleView, setSingleView] = useState(true)
   const [focusIndex, setFocusIndex] = useState(0)
+  const [selectedUids, setSelectedUids] = useState([])
   const showSeries = reviewStep === 'all' || reviewStep === 'series'
   const showParty = reviewStep === 'all' || reviewStep === 'party'
   const showMath = reviewStep === 'all' || reviewStep === 'math'
@@ -835,6 +925,157 @@ export default function WholesaleBulkAiScanModal({
 
   const safeFocusIndex = rows.length > 0 ? Math.min(focusIndex, rows.length - 1) : 0
   const focusedRow = rows[safeFocusIndex] || null
+
+  const toggleSelectUid = (uid) => {
+    setSelectedUids((prev) => (prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid]))
+  }
+
+  const duplicateBillGroups = useMemo(() => {
+    const byNum = new Map()
+    for (const r of rows) {
+      if (r.status !== 'ready') continue
+      const num = String(r.bill_number || '').trim().toUpperCase()
+      if (!num) continue
+      if (!byNum.has(num)) byNum.set(num, [])
+      byNum.get(num).push(r)
+    }
+    return Array.from(byNum.entries())
+      .filter(([, list]) => list.length >= 2)
+      .map(([billNo, list]) => ({ billNo, uids: list.map((x) => x.uid), count: list.length }))
+  }, [rows])
+
+  const mergeRowsAsSingleBill = (uidsToMerge) => {
+    const uidSet = new Set(uidsToMerge)
+    const ordered = rows.filter((r) => uidSet.has(r.uid) && r.status === 'ready')
+    if (ordered.length < 2) {
+      addToast('Merge karne ke liye kam az kam 2 ready pages select karein', 'warning')
+      return
+    }
+    const first = ordered[0]
+    const last = ordered[ordered.length - 1]
+
+    const isCarryForwardLine = (line, prevPageCumulatives) => {
+      const lbl = String(line?.label || '').trim()
+      if (/\b(b\/?f|c\/?f|brought\s*forward|carried\s*forward|pichla\s*total|sabqa\s*total|page\s*\d+\s*total|sub\s*total|carry\s*forward)\b/i.test(lbl)) {
+        return true
+      }
+      const q = Number(line?.qty)
+      const rate = Number(line?.rate)
+      const amt = Math.round(Number(line?.written_amount ?? line?.expected_amount ?? 0))
+      if ((!Number.isFinite(q) || q <= 0) && (!Number.isFinite(rate) || rate <= 0) && amt > 0 && prevPageCumulatives.has(amt)) {
+        return true
+      }
+      return false
+    }
+
+    const combinedLines = []
+    const prevCumulatives = new Set()
+    let runningSum = 0
+    ordered.forEach((pageRow, pIdx) => {
+      const pageNo = pIdx + 1
+      const pageMc = pageRow.math_check || {}
+      const pageLines = Array.isArray(pageMc.line_checks) ? pageLinesSafe(pageMc.line_checks) : []
+      let pageSum = 0
+      for (const ln of pageLines) {
+        if (pageNo > 1 && isCarryForwardLine(ln, prevCumulatives)) continue
+        const q = Number(ln.qty)
+        const rt = Number(ln.rate)
+        const expected = Number.isFinite(q) && q > 0 && Number.isFinite(rt) && rt > 0 ? Math.round(q * rt * 100) / 100 : (Number(ln.expected_amount ?? ln.written_amount) || 0)
+        pageSum += expected
+        combinedLines.push({ ...ln, page_no: pageNo })
+      }
+      runningSum += pageSum
+      if (pageSum > 0) prevCumulatives.add(Math.round(pageSum))
+      if (runningSum > 0) prevCumulatives.add(Math.round(runningSum))
+      const pageWrittenTotal = Math.round(Number(pageMc.written_new_bill_total) || 0)
+      if (pageWrittenTotal > 0) prevCumulatives.add(pageWrittenTotal)
+    })
+
+    function pageLinesSafe(arr) {
+      return Array.isArray(arr) ? arr : []
+    }
+
+    const lastMc = last.math_check || {}
+    const extra = Math.max(0, Number(lastMc.extra_charges_detected) || 0)
+    const disc = Math.max(0, Number(lastMc.discount_less_detected) || 0)
+    const ret = Math.max(0, Number(lastMc.return_less_detected) || 0)
+    const prevBal = Math.max(0, Number(lastMc.previous_balance_detected) || 0)
+    const sumCalc = Math.round(combinedLines.reduce((acc, l) => {
+      const q = Number(l.qty)
+      const rt = Number(l.rate)
+      const exp = Number.isFinite(q) && q > 0 && Number.isFinite(rt) && rt > 0 ? q * rt : (Number(l.expected_amount ?? l.written_amount) || 0)
+      return acc + exp
+    }, 0) * 100) / 100
+    const newBillTotal = Math.max(0, Math.round((sumCalc + extra - disc - ret) * 100) / 100)
+    const writtenTotal = Number(lastMc.written_new_bill_total) > 0 ? Number(lastMc.written_new_bill_total) : newBillTotal
+    const mismatches = combinedLines
+      .filter((l) => l.line_ok === false)
+      .map((l, idx) => `${l.label || `Line ${idx + 1}`}`)
+    const mathOk = mismatches.length === 0 && newBillTotal > 0 && (writtenTotal <= 0 || Math.abs(newBillTotal - writtenTotal) <= 1)
+
+    const allPhotoUrls = ordered.map((x) => x.photo_url).filter(Boolean)
+    const allPreviews = ordered.map((x) => x.photo_url || x.previewUrl).filter(Boolean)
+    const primaryPhoto = allPhotoUrls[0] || first.photo_url || ''
+    const extraPhotos = allPhotoUrls.slice(1)
+
+    const pickFirstNonEmpty = (fn) => ordered.map(fn).find((v) => String(v || '').trim()) || ''
+    const mergedBillNo = pickFirstNonEmpty((x) => x.bill_number)
+    const mergedPartyId = pickFirstNonEmpty((x) => x.party_id)
+    const mergedPartyRaw = pickFirstNonEmpty((x) => x.party_name_raw)
+    const mergedMatchedName = pickFirstNonEmpty((x) => x.matched_party_name)
+    const mergedPhone = pickFirstNonEmpty((x) => x.phone)
+    const mergedTerms = ordered.find((x) => x.payment_terms === 'credit')?.payment_terms || first.payment_terms
+
+    const mergedRow = {
+      ...first,
+      bill_number: mergedBillNo,
+      party_id: mergedPartyId,
+      party_name_raw: mergedPartyRaw,
+      matched_party_name: mergedMatchedName,
+      phone: mergedPhone,
+      payment_terms: mergedTerms,
+      photo_url: primaryPhoto,
+      extra_photos: extraPhotos,
+      all_previews: allPreviews,
+      page_count: ordered.length,
+      fileName: `${ordered.length} Pages Merged (${ordered.map((x) => x.fileName).join(', ')})`,
+      total_amount: String(newBillTotal > 0 ? newBillTotal : (Number(last.total_amount) || '')),
+      math_ok: mathOk,
+      math_summary: `${mathOk ? '✅' : '⚠️'} ${ordered.length} Pages Merged (${combinedLines.length} lines = Rs. ${Math.round(sumCalc).toLocaleString('en-US')})`,
+      math_check: {
+        ...lastMc,
+        line_checks: combinedLines,
+        sum_line_totals: sumCalc,
+        calculated_new_bill_total: newBillTotal,
+        written_new_bill_total: writtenTotal,
+        extra_charges_detected: extra,
+        discount_less_detected: disc,
+        return_less_detected: ret,
+        previous_balance_detected: prevBal,
+        math_ok: mathOk,
+        math_summary: `${ordered.length} Pages Merged (${combinedLines.length} lines = Rs. ${Math.round(sumCalc).toLocaleString('en-US')})`
+      }
+    }
+
+    setRows((prev) => {
+      const next = []
+      let inserted = false
+      for (const r of prev) {
+        if (uidSet.has(r.uid)) {
+          if (!inserted) {
+            next.push(mergedRow)
+            inserted = true
+          }
+        } else {
+          next.push(r)
+        }
+      }
+      return next
+    })
+    setSelectedUids([])
+    setFocusIndex(0)
+    addToast(`🔗 ${ordered.length} pages merge ho kar 1 Multi-Page Bill #${mergedBillNo || '—'} ban gaya!`, 'success')
+  }
 
   const handleApplyBatchDate = (targetDate = batchDate) => {
     if (!targetDate) return
@@ -981,6 +1222,7 @@ export default function WholesaleBulkAiScanModal({
           paid_online: Number(row.math_check?.online_paid_detected) || 0,
           paid_online_ref: row.math_check?.online_ref_detected || '',
           photo_url: row.photo_url,
+          extra_photos: Array.isArray(row.extra_photos) ? row.extra_photos : [],
           notes: row.notes || ''
         }
       })
@@ -1014,6 +1256,7 @@ export default function WholesaleBulkAiScanModal({
           total_amount: Math.max(0, Number(row.total_amount) || 0),
           is_hold: true,
           photo_url: row.photo_url || '',
+          extra_photos: Array.isArray(row.extra_photos) ? row.extra_photos : [],
           notes: row.notes || 'Hold from Bulk AI Scan'
         }
       })
@@ -1161,6 +1404,19 @@ export default function WholesaleBulkAiScanModal({
               {isScanning ? `🤖 Scanning (${counts.scanning} left)...` : !dateConfirmed ? '🔒 Pehle Date Confirm Karein' : `📸 Select Photos (${fmtDate(batchDate)})`}
             </button>
 
+            {selectedUids.length >= 2 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => mergeRowsAsSingleBill(selectedUids)}
+                disabled={isScanning || approvingAll}
+                style={{ background: '#0284c7', borderColor: '#0284c7', fontWeight: 800 }}
+                title="Selected pages ko 1 Multi-Page Bill mein combine karein"
+              >
+                🔗 Merge Selected as 1 Bill ({selectedUids.length})
+              </button>
+            )}
+
             {readyMathOkRows.length > 0 && (
               <button
                 type="button"
@@ -1205,6 +1461,24 @@ export default function WholesaleBulkAiScanModal({
             <span style={{ color: '#f59e0b', fontWeight: 700 }}>📝 Ready for Review: {counts.ready}</span>
             {counts.mismatch > 0 && <span style={{ color: 'var(--red)', fontWeight: 700 }}>🚨 Math Mismatch: {counts.mismatch}</span>}
             <span style={{ color: 'var(--green)', fontWeight: 700 }}>✅ Approved & Saved: {counts.saved}</span>
+          </div>
+        )}
+
+        {/* Duplicate Bill # Multi-Page Auto-Suggest Banner */}
+        {duplicateBillGroups.length > 0 && (
+          <div style={{ padding: '8px 20px', borderBottom: '1px solid rgba(2,132,199,0.35)', background: 'rgba(2,132,199,0.1)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '0.76rem' }}>
+            <span style={{ fontWeight: 800, color: '#38bdf8' }}>🔗 Multi-Page Bill Detected (Same Bill #):</span>
+            {duplicateBillGroups.map((g) => (
+              <button
+                key={g.billNo}
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ padding: '3px 10px', fontSize: '0.72rem', background: '#0284c7', borderColor: '#0284c7', fontWeight: 700 }}
+                onClick={() => mergeRowsAsSingleBill(g.uids)}
+              >
+                🔗 Merge #{g.billNo} ({g.count} Pages → 1 Bill)
+              </button>
+            ))}
           </div>
         )}
 
@@ -1414,7 +1688,7 @@ export default function WholesaleBulkAiScanModal({
                     <img
                       src={r.photo_url || r.previewUrl}
                       alt={r.fileName}
-                      onClick={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`)}
+                      onClick={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`, r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean))}
                       style={{ width: '100%', maxHeight: '58vh', objectFit: 'contain', borderRadius: 8, cursor: 'zoom-in', display: 'block', margin: '0 auto' }}
                       title="Click kar ke full screen zoom karein"
                     />
@@ -1458,8 +1732,23 @@ export default function WholesaleBulkAiScanModal({
                       <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>
                         Bill {safeFocusIndex + 1} of {rows.length} • {r.fileName}
                       </div>
-                      <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
-                        {r.status === 'scanning' ? '🤖 AI Scan ho raha hai...' : r.status === 'queued' ? '⏳ Queue mein...' : `Parchi #${r.bill_number || '—'}`}
+                      <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span>{r.status === 'scanning' ? '🤖 AI Scan ho raha hai...' : r.status === 'queued' ? '⏳ Queue mein...' : `Parchi #${r.bill_number || '—'}`}</span>
+                        {(r.extra_photos?.length > 0 || r.page_count > 1) && (
+                          <span style={{ fontSize: '0.7rem', padding: '2px 7px', borderRadius: 6, background: 'rgba(2,132,199,0.18)', color: '#38bdf8', fontWeight: 800 }}>
+                            📄 {(r.extra_photos?.length || 0) + 1} Pages
+                          </span>
+                        )}
+                        {r.status === 'ready' && (
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', fontWeight: 700, color: selectedUids.includes(r.uid) ? '#38bdf8' : 'var(--text-secondary)', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={selectedUids.includes(r.uid)}
+                              onChange={() => toggleSelectUid(r.uid)}
+                            />
+                            Select to Merge
+                          </label>
+                        )}
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -1613,6 +1902,8 @@ export default function WholesaleBulkAiScanModal({
                                 notes: r.notes,
                                 party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
                                 photo_url: r.photo_url,
+                                extra_photos: r.extra_photos || [],
+                                all_photos: r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean),
                                 previewUrl: r.previewUrl,
                                 math_check: r.math_check
                               })}
@@ -1739,6 +2030,7 @@ export default function WholesaleBulkAiScanModal({
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-elevated)', zIndex: 2 }}>
                 <tr style={{ fontSize: '0.71rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                  <th style={{ padding: '10px 8px', width: 32 }}>🔗</th>
                   <th style={{ padding: '10px 10px' }}>Photo</th>
                   {showSeries && <th style={{ padding: '10px 10px', width: showSeries && reviewStep === 'series' ? 210 : 95 }}>Bill # & Date</th>}
                   {showTerms && <th style={{ padding: '10px 10px', width: 115 }}>Terms</th>}
@@ -1769,18 +2061,39 @@ export default function WholesaleBulkAiScanModal({
                       style={{
                         borderTop: '1px solid var(--border)',
                         fontSize: '0.8rem',
-                        background: isSaved ? 'rgba(34,197,94,0.06)' : r.status === 'ready' && !r.math_ok ? 'rgba(239,68,68,0.05)' : 'transparent',
+                        background: selectedUids.includes(r.uid)
+                          ? 'rgba(2,132,199,0.1)'
+                          : isSaved ? 'rgba(34,197,94,0.06)' : r.status === 'ready' && !r.math_ok ? 'rgba(239,68,68,0.05)' : 'transparent',
                         opacity: isSaved ? 0.72 : 1
                       }}
                     >
+                      {/* Merge Select Checkbox */}
+                      <td style={{ padding: '8px 8px', verticalAlign: 'middle' }}>
+                        {r.status === 'ready' && (
+                          <input
+                            type="checkbox"
+                            checked={selectedUids.includes(r.uid)}
+                            onChange={() => toggleSelectUid(r.uid)}
+                            title="Multi-page bill merge ke liye select karein"
+                          />
+                        )}
+                      </td>
+
                       {/* Thumbnail */}
                       <td style={{ padding: '8px 10px' }}>
-                        <img
-                          src={r.photo_url || r.previewUrl}
-                          alt={r.fileName}
-                          onClick={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`)}
-                          style={{ width: 46, height: 56, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border-bright)', cursor: 'zoom-in', display: 'block' }}
-                        />
+                        <div style={{ position: 'relative', display: 'inline-block' }}>
+                          <img
+                            src={r.photo_url || r.previewUrl}
+                            alt={r.fileName}
+                            onClick={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`, r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean))}
+                            style={{ width: 46, height: 56, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border-bright)', cursor: 'zoom-in', display: 'block' }}
+                          />
+                          {(r.extra_photos?.length > 0 || r.page_count > 1) && (
+                            <span style={{ position: 'absolute', bottom: 2, right: 2, background: '#0284c7', color: '#fff', fontSize: '0.6rem', fontWeight: 800, padding: '1px 4px', borderRadius: 4 }}>
+                              {(r.extra_photos?.length || 0) + 1}p
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Bill # */}
@@ -1947,6 +2260,8 @@ export default function WholesaleBulkAiScanModal({
                                   notes: r.notes,
                                   party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
                                   photo_url: r.photo_url,
+                                  extra_photos: r.extra_photos || [],
+                                  all_photos: r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean),
                                   previewUrl: r.previewUrl,
                                   math_check: r.math_check
                                 })}
