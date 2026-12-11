@@ -385,5 +385,22 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #18 (multi-page) failed:', e.message);
     }
+  },
+
+  // 19. Persist Bill Breakdown Payment/Return/Discount/Extra Charges for Lossless Re-Edit
+  (db) => {
+    try {
+      const billCols = db.prepare('PRAGMA table_info(wholesale_bills)').all();
+      const hasCol = (n) => billCols.some((c) => c.name === n);
+      if (!hasCol('extra_charges')) db.exec('ALTER TABLE wholesale_bills ADD COLUMN extra_charges REAL NOT NULL DEFAULT 0');
+      if (!hasCol('discount_amount')) db.exec('ALTER TABLE wholesale_bills ADD COLUMN discount_amount REAL NOT NULL DEFAULT 0');
+      if (!hasCol('return_amount')) db.exec('ALTER TABLE wholesale_bills ADD COLUMN return_amount REAL NOT NULL DEFAULT 0');
+      if (!hasCol('paid_cash')) db.exec('ALTER TABLE wholesale_bills ADD COLUMN paid_cash REAL NOT NULL DEFAULT 0');
+      if (!hasCol('paid_online')) db.exec('ALTER TABLE wholesale_bills ADD COLUMN paid_online REAL NOT NULL DEFAULT 0');
+      if (!hasCol('paid_online_ref')) db.exec("ALTER TABLE wholesale_bills ADD COLUMN paid_online_ref TEXT DEFAULT ''");
+      console.log('✅ [Wholesale Migration #19] Verified extra_charges, discount_amount, return_amount, paid_cash, paid_online, paid_online_ref.');
+    } catch (e) {
+      console.error('Wholesale Migration #19 (bill financial breakdown) failed:', e.message);
+    }
   }
 ];

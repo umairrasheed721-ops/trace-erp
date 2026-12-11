@@ -897,6 +897,66 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                   <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', borderColor: computed.minusMismatch ? 'var(--red)' : undefined }} value={writtenBaqaya} onChange={(e) => setWrittenBaqaya(e.target.value)} />
                 </div>
               </div>
+              {/* 1-Click Full Payment Quickies */}
+              {computed.netAfterReturn > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
+                  <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)' }}>⚡ Payment Quickies:</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.69rem', padding: '2px 8px', color: 'var(--green)', borderColor: 'rgba(34,197,94,0.4)', fontWeight: 700 }}
+                    onClick={() => {
+                      setCashPaid(computed.netAfterReturn)
+                      setOnlinePaid(0)
+                      setWrittenBaqaya(0)
+                    }}
+                  >
+                    💵 Full Cash ({fmtRs(computed.netAfterReturn)})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.69rem', padding: '2px 8px', color: '#38bdf8', borderColor: 'rgba(56,189,248,0.4)', fontWeight: 700 }}
+                    onClick={() => {
+                      setOnlinePaid(computed.netAfterReturn)
+                      setCashPaid(0)
+                      setWrittenBaqaya(0)
+                    }}
+                  >
+                    🏦 Full Online ({fmtRs(computed.netAfterReturn)})
+                  </button>
+                  {['M', 'MR', 'MA', 'MH'].map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{
+                        fontSize: '0.68rem',
+                        padding: '2px 7px',
+                        fontWeight: 700,
+                        borderColor: onlineRef === code ? '#8b5cf6' : undefined,
+                        background: onlineRef === code ? 'rgba(139,92,246,0.16)' : undefined
+                      }}
+                      onClick={() => setOnlineRef(code)}
+                    >
+                      {code}
+                    </button>
+                  ))}
+                  {(computed.cPaid > 0 || computed.oPaid > 0) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: '0.68rem', padding: '2px 7px', color: 'var(--text-muted)' }}
+                      onClick={() => {
+                        setCashPaid(0)
+                        setOnlinePaid(0)
+                      }}
+                    >
+                      🧹 Clear Paid
+                    </button>
+                  )}
+                </div>
+              )}
               {(computed.cPaid > 0 || computed.oPaid > 0) && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: computed.remainingAfterPayment <= 0 ? 'var(--green)' : '#f59e0b', fontWeight: 700 }}>
                   <span>Remaining Baqaya (Bill − Cash − Online):</span>
@@ -1292,6 +1352,8 @@ export default function WholesaleBulkAiScanModal({
           update_party_phone: true,
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
           total_amount: Math.max(0, Number(row.total_amount) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0))),
+          extra_charges: Number(row.math_check?.extra_charges_detected) || 0,
+          discount_amount: Number(row.discount_amount ?? row.math_check?.discount_less_detected) || 0,
           return_amount: Number(row.return_amount ?? row.math_check?.return_less_detected) || 0,
           paid_cash: Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0,
           paid_online: Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0,

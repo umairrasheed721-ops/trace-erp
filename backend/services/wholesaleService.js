@@ -972,13 +972,17 @@ function createBill(payload, actor = '') {
     partySnapshot = 'Cancelled / Void Bill';
   }
 
+  const extraCharges = isVoid ? 0 : Math.max(0, Number(payload.extra_charges) || 0);
+  const discountAmount = isVoid ? 0 : Math.max(0, Number(payload.discount_amount) || 0);
+  const paidOnlineRef = String(payload.paid_online_ref || '').trim();
   const extraPhotosJson = JSON.stringify(parseExtraPhotos(payload.extra_photos));
   const res = db.prepare(`
     INSERT INTO wholesale_bills (
       bill_date, bill_number, bill_category, payment_terms, party_id,
-      party_snapshot_name, customer_phone, total_amount, is_void, is_hold, photo_url, extra_photos, notes, created_by
+      party_snapshot_name, customer_phone, total_amount, extra_charges, discount_amount, return_amount,
+      paid_cash, paid_online, paid_online_ref, is_void, is_hold, photo_url, extra_photos, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     billDate,
     billNumber,
@@ -988,6 +992,12 @@ function createBill(payload, actor = '') {
     partySnapshot,
     customerPhone,
     Math.round(amount * 100) / 100,
+    Math.round(extraCharges * 100) / 100,
+    Math.round(discountAmount * 100) / 100,
+    Math.round(returnAmount * 100) / 100,
+    Math.round(paidCash * 100) / 100,
+    Math.round(paidOnline * 100) / 100,
+    paidOnlineRef,
     isVoid,
     isHold,
     String(payload.photo_url || '').trim(),
@@ -1088,9 +1098,9 @@ function updateBill(id, payload, actor = '') {
   const amount = isVoid
     ? 0
     : (payload.total_amount !== undefined ? Math.max(0, Number(payload.total_amount) || 0) : Number(existing.total_amount));
-  const returnAmount = isVoid ? 0 : Math.max(0, Number(payload.return_amount) || 0);
-  let paidCash = Math.max(0, Number(payload.paid_cash) || 0);
-  let paidOnline = Math.max(0, Number(payload.paid_online) || 0);
+  const returnAmount = isVoid ? 0 : (payload.return_amount !== undefined ? Math.max(0, Number(payload.return_amount) || 0) : Number(existing.return_amount || 0));
+  let paidCash = payload.paid_cash !== undefined ? Math.max(0, Number(payload.paid_cash) || 0) : Number(existing.paid_cash || 0);
+  let paidOnline = payload.paid_online !== undefined ? Math.max(0, Number(payload.paid_online) || 0) : Number(existing.paid_online || 0);
   if (!isVoid && !isHold && (!Number.isFinite(amount) || amount <= 0)) {
     throw new Error('Valid amount enter karein');
   }
@@ -1124,13 +1134,18 @@ function updateBill(id, payload, actor = '') {
     syncPartyPhoneIfProvided(party, customerPhone, Boolean(payload.update_party_phone), actor);
   }
 
+  const extraCharges = isVoid ? 0 : (payload.extra_charges !== undefined ? Math.max(0, Number(payload.extra_charges) || 0) : Number(existing.extra_charges || 0));
+  const discountAmount = isVoid ? 0 : (payload.discount_amount !== undefined ? Math.max(0, Number(payload.discount_amount) || 0) : Number(existing.discount_amount || 0));
+  const paidOnlineRef = payload.paid_online_ref !== undefined ? String(payload.paid_online_ref || '').trim() : String(existing.paid_online_ref || '');
   const nextExtraPhotosJson = payload.extra_photos !== undefined
     ? JSON.stringify(parseExtraPhotos(payload.extra_photos))
     : (existing.extra_photos || '[]');
   db.prepare(`
     UPDATE wholesale_bills
     SET bill_date = ?, bill_number = ?, bill_category = ?, payment_terms = ?,
-        party_id = ?, party_snapshot_name = ?, customer_phone = ?, total_amount = ?, is_void = ?, is_hold = ?, photo_url = ?, extra_photos = ?,
+        party_id = ?, party_snapshot_name = ?, customer_phone = ?, total_amount = ?,
+        extra_charges = ?, discount_amount = ?, return_amount = ?, paid_cash = ?, paid_online = ?, paid_online_ref = ?,
+        is_void = ?, is_hold = ?, photo_url = ?, extra_photos = ?,
         notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -1142,6 +1157,12 @@ function updateBill(id, payload, actor = '') {
     partySnapshot,
     customerPhone,
     Math.round(amount * 100) / 100,
+    Math.round(extraCharges * 100) / 100,
+    Math.round(discountAmount * 100) / 100,
+    Math.round(returnAmount * 100) / 100,
+    Math.round(paidCash * 100) / 100,
+    Math.round(paidOnline * 100) / 100,
+    paidOnlineRef,
     isVoid,
     isHold,
     String(payload.photo_url ?? existing.photo_url).trim(),
@@ -1191,14 +1212,18 @@ function updateBill(id, payload, actor = '') {
     const onlineRef = String(payload.paid_online_ref || '').trim();
     if (paidCash > 0) {
       const dupCash = db.prepare(`SELECT id FROM wholesale_daybook WHERE entry_date = ? AND party_id = ? AND direction = 'in' AND payment_mode = 'cash' AND reference_no = ? LIMIT 1`).get(billDate, partyId, `Bill #${billNumber}`);
-      if (!dupCash) {
+      if (dupCash) {
+        db.prepare(`UPDATE wholesale_daybook SET amount = ? WHERE id = ?`).run(Math.round(paidCash * 100) / 100, dupCash.id);
+      } else {
         createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'cash', amount: paidCash, party_id: partyId, reference_no: `Bill #${billNumber}`, description: `Bill #${billNumber} — Cash Paid` }, actor);
       }
     }
     if (paidOnline > 0) {
       const refVal = onlineRef || `Bill #${billNumber}`;
       const dupOnline = db.prepare(`SELECT id FROM wholesale_daybook WHERE entry_date = ? AND party_id = ? AND direction = 'in' AND payment_mode = 'online' AND (reference_no = ? OR description LIKE ?) LIMIT 1`).get(billDate, partyId, refVal, `Bill #${billNumber}%`);
-      if (!dupOnline) {
+      if (dupOnline) {
+        db.prepare(`UPDATE wholesale_daybook SET amount = ?, reference_no = ?, description = ? WHERE id = ?`).run(Math.round(paidOnline * 100) / 100, refVal, `Bill #${billNumber} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}`, dupOnline.id);
+      } else {
         createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'online', amount: paidOnline, party_id: partyId, reference_no: refVal, description: `Bill #${billNumber} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}` }, actor);
       }
     }

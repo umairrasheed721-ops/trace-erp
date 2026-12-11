@@ -156,6 +156,12 @@ export default function WholesaleBillBookTab({
       is_hold: Boolean(b.is_hold),
       math_check: {
         line_checks: items,
+        extra_charges_detected: Number(b.extra_charges) || 0,
+        discount_less_detected: Number(b.discount_amount) || 0,
+        return_less_detected: Number(b.return_amount) || 0,
+        cash_paid_detected: Number(b.paid_cash) || 0,
+        online_paid_detected: Number(b.paid_online) || 0,
+        online_ref_detected: b.paid_online_ref || '',
         written_new_bill_total: Number(b.total_amount) || 0,
         calculated_new_bill_total: Number(b.total_amount) || 0
       }
@@ -180,6 +186,8 @@ export default function WholesaleBillBookTab({
           party_snapshot_name: !headerFields.party_id ? (headerFields.party_name_raw || '') : '',
           customer_phone: headerFields.phone || '',
           total_amount: Number(newTotal) || 0,
+          extra_charges: Number(updatedMc?.extra_charges_detected) || 0,
+          discount_amount: Number(updatedMc?.discount_less_detected) || 0,
           return_amount: retAmt,
           paid_cash: pCash,
           paid_online: pOnline,
