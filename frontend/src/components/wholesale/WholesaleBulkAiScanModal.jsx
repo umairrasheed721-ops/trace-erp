@@ -824,7 +824,7 @@ export default function WholesaleBulkAiScanModal({
   const [isScanning, setIsScanning] = useState(false)
   const [approvingAll, setApprovingAll] = useState(false)
   const [batchDate, setBatchDate] = useState(selectedDate)
-  const [lockBatchDate, setLockBatchDate] = useState(true)
+  const [dateConfirmed, setDateConfirmed] = useState(false)
   const [reviewStep, setReviewStep] = useState('series') // 'series' | 'party' | 'math' | 'terms' | 'all'
   const [singleView, setSingleView] = useState(true)
   const [focusIndex, setFocusIndex] = useState(0)
@@ -884,7 +884,7 @@ export default function WholesaleBulkAiScanModal({
           const matchedPartyObj = suggested_bill?.party_id
             ? eligibleParties.find((x) => String(x.id) === String(suggested_bill.party_id))
             : null
-          const resolvedBillDate = lockBatchDate ? (batchDate || selectedDate) : (suggested_bill?.bill_date || batchDate || selectedDate)
+          const resolvedBillDate = batchDate || selectedDate
           updateRow(item.uid, {
             status: 'ready',
             photo_url: photo_url || '',
@@ -1147,11 +1147,18 @@ export default function WholesaleBulkAiScanModal({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isScanning || approvingAll}
-              style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
+              onClick={() => {
+                if (!dateConfirmed || !batchDate) {
+                  addToast('⚠️ Sabse pehle Batch Date select kar ke Confirm karein!', 'warning')
+                  return
+                }
+                fileInputRef.current?.click()
+              }}
+              disabled={isScanning || approvingAll || !dateConfirmed || !batchDate}
+              title={!dateConfirmed ? 'Pehle Batch Date confirm karein' : 'Isi ek date ke 20 tak bills select karein'}
+              style={{ background: !dateConfirmed ? 'var(--bg-elevated)' : 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: !dateConfirmed ? 'var(--border)' : '#6366f1', color: !dateConfirmed ? 'var(--text-muted)' : '#fff' }}
             >
-              {isScanning ? `🤖 Scanning (${counts.scanning} left)...` : '📸 Select Multiple Bill Photos (Up to 20)'}
+              {isScanning ? `🤖 Scanning (${counts.scanning} left)...` : !dateConfirmed ? '🔒 Pehle Date Confirm Karein' : `📸 Select Photos (${fmtDate(batchDate)})`}
             </button>
 
             {readyMathOkRows.length > 0 && (
@@ -1204,7 +1211,7 @@ export default function WholesaleBulkAiScanModal({
         {/* Batch Date Confirmation & 4-Step Focused Review Wizard */}
         <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: 'rgba(139,92,246,0.05)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-primary)' }}>📅 Batch Date:</span>
+            <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-primary)' }}>📅 Batch Date (1 Go):</span>
             <input
               type="date"
               className="form-input"
@@ -1213,15 +1220,29 @@ export default function WholesaleBulkAiScanModal({
               onChange={(e) => {
                 const nextDate = e.target.value
                 setBatchDate(nextDate)
-                if (lockBatchDate && nextDate) {
+                if (nextDate && rows.length > 0) {
                   handleApplyBatchDate(nextDate)
                 }
               }}
             />
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', color: 'var(--text-secondary)', cursor: 'pointer' }} title="ON rakhne par AI scan ki gayi sabhi nayi parchiyan isi Batch Date par lock hongi">
-              <input type="checkbox" checked={lockBatchDate} onChange={(e) => setLockBatchDate(e.target.checked)} />
-              Lock for AI Scan
-            </label>
+            {!dateConfirmed ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ fontSize: '0.72rem', padding: '4px 10px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800 }}
+                disabled={!batchDate}
+                onClick={() => {
+                  setDateConfirmed(true)
+                  addToast(`✅ Batch Date ${fmtDate(batchDate)} confirm ho gayi — ab photos select karein`, 'success')
+                }}
+              >
+                ✅ Confirm Date
+              </button>
+            ) : (
+              <span style={{ fontSize: '0.72rem', padding: '3px 8px', borderRadius: 6, background: 'rgba(22,163,74,0.14)', color: 'var(--green)', fontWeight: 800, border: '1px solid rgba(22,163,74,0.35)' }}>
+                🔒 Locked: {fmtDate(batchDate)}
+              </span>
+            )}
             {rows.length > 0 && (
               <button
                 type="button"
@@ -1230,7 +1251,7 @@ export default function WholesaleBulkAiScanModal({
                 onClick={() => handleApplyBatchDate(batchDate)}
                 title="Queue ki sabhi unapproved bills par ye date apply karein"
               >
-                📅 Apply Date to All ({rows.filter((r) => r.status !== 'saved' && r.status !== 'held').length})
+                📅 Sync Date to All ({rows.filter((r) => r.status !== 'saved' && r.status !== 'held').length})
               </button>
             )}
           </div>
@@ -1308,23 +1329,57 @@ export default function WholesaleBulkAiScanModal({
         {/* Staging Table */}
         <div style={{ flex: 1, overflowY: 'auto' }}>
           {rows.length === 0 ? (
-            <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-muted)' }}>
-              <div style={{ fontSize: '2.4rem', marginBottom: 10 }}>📚</div>
-              <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)' }}>
-                10–20 Handwritten Bills Ek Sath Scan Karein
+            !dateConfirmed ? (
+              <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--text-muted)', maxWidth: 500, margin: '0 auto' }}>
+                <div style={{ fontSize: '2.5rem', marginBottom: 10 }}>📅</div>
+                <div style={{ fontWeight: 800, fontSize: '1.08rem', color: 'var(--text-primary)' }}>
+                  Step 1 (Compulsory): Sabse Pehle Bill Date Select Karein
+                </div>
+                <p style={{ fontSize: '0.82rem', margin: '8px auto 18px' }}>
+                  Ek go mein sirf <strong>ek hi date</strong> ke bills scan honge. Neeche date confirm karein, phir photos select karein.
+                </p>
+                <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 12, padding: 18, borderRadius: 12, border: '1px solid var(--border-bright)', background: 'var(--bg-card)', minWidth: 300 }}>
+                  <input
+                    type="date"
+                    className="form-input"
+                    style={{ fontSize: '1rem', fontWeight: 800, textAlign: 'center', padding: '8px 12px' }}
+                    value={batchDate}
+                    onChange={(e) => setBatchDate(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!batchDate}
+                    onClick={() => {
+                      if (!batchDate) return
+                      setDateConfirmed(true)
+                      setTimeout(() => fileInputRef.current?.click(), 50)
+                    }}
+                    style={{ background: 'linear-gradient(135deg, #16a34a, #15803d)', borderColor: '#16a34a', fontWeight: 800 }}
+                  >
+                    ✅ Confirm {batchDate ? fmtDate(batchDate) : 'Date'} & Choose Photos 📸
+                  </button>
+                </div>
               </div>
-              <p style={{ fontSize: '0.82rem', maxWidth: 460, margin: '8px auto 18px' }}>
-                Upar <strong>"📸 Select Multiple Bill Photos"</strong> par click kar ke aaj ki bill book ki photos select karein. Har bill ka math aur party match ho kar neeche list aa jayegi.
-              </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => fileInputRef.current?.click()}
-                style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
-              >
-                📸 Choose Bill Photos
-              </button>
-            </div>
+            ) : (
+              <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: '2.4rem', marginBottom: 10 }}>📚</div>
+                <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)' }}>
+                  {fmtDate(batchDate)} ke 10–20 Handwritten Bills Ek Sath Scan Karein
+                </div>
+                <p style={{ fontSize: '0.82rem', maxWidth: 460, margin: '8px auto 18px' }}>
+                  Sabhi selected photos automatic <strong>{fmtDate(batchDate)}</strong> par lock hongi.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => fileInputRef.current?.click()}
+                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
+                >
+                  📸 Choose Bill Photos ({fmtDate(batchDate)})
+                </button>
+              </div>
+            )
           ) : singleView && focusedRow ? (() => {
             const r = focusedRow
             const isBusy = r.status === 'queued' || r.status === 'scanning' || r.status === 'saving'
@@ -1442,15 +1497,15 @@ export default function WholesaleBulkAiScanModal({
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
-                          Bill Date
+                          Bill Date (Locked to Batch)
                         </label>
                         <input
                           type="date"
                           className="form-input"
-                          style={{ padding: '9px 10px', fontSize: '0.9rem', fontWeight: 700 }}
+                          style={{ padding: '9px 10px', fontSize: '0.9rem', fontWeight: 700, opacity: 0.85 }}
                           value={r.bill_date || batchDate}
-                          disabled={isBusy || isSaved}
-                          onChange={(e) => updateRow(r.uid, { bill_date: e.target.value })}
+                          disabled
+                          title="Top Batch Date se ek go mein sabki date control hoti hai"
                         />
                       </div>
                     </div>
