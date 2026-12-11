@@ -927,16 +927,31 @@ function createBill(payload, actor = '') {
       throw new Error(`Duplicate Block: Sale Bill #${billNumber} pehle se ${dup.bill_date} par (${tag}) maujood hai — dobara save nahi ho sakta!`);
     }
   }
-  const paymentTerms = isVoid ? 'cash' : (payload.payment_terms === 'cash' ? 'cash' : 'credit');
+  const requestedTerms = isVoid ? 'cash' : (payload.payment_terms === 'cash' ? 'cash' : 'credit');
   const amount = isVoid ? 0 : Math.max(0, Number(payload.total_amount) || 0);
+  const returnAmount = isVoid ? 0 : Math.max(0, Number(payload.return_amount) || 0);
+  let paidCash = Math.max(0, Number(payload.paid_cash) || 0);
+  let paidOnline = Math.max(0, Number(payload.paid_online) || 0);
 
   if (!isVoid && !isHold && (!Number.isFinite(amount) || amount <= 0)) {
     throw new Error('Bill amount 0 se bari honi chahiye');
   }
 
   const partyId = payload.party_id ? Number(payload.party_id) : null;
-  if (!isVoid && !isHold && paymentTerms === 'credit' && !partyId) {
+  if (!isVoid && !isHold && requestedTerms === 'credit' && !partyId) {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
+  }
+
+  // If a profiled party has a Maal Wapsi (return_amount > 0) or partial payment with standing balance,
+  // record the Sale in Khata ('credit') + linked Sale Return (-return_amount) + Day Book IN (paidCash+paidOnline)
+  // so that Returns, Paid Amount, and Running Balance (RB) all reflect accurately in the party ledger.
+  const hasLedgerSplit = !isVoid && !isHold && Boolean(partyId) && category === 'sale' && (
+    returnAmount > 0 ||
+    ((paidCash > 0 || paidOnline > 0) && (amount - paidCash - paidOnline > 1))
+  );
+  const paymentTerms = hasLedgerSplit ? 'credit' : requestedTerms;
+  if (hasLedgerSplit && requestedTerms === 'cash' && paidCash === 0 && paidOnline === 0 && amount > returnAmount) {
+    paidCash = Math.round((amount - returnAmount) * 100) / 100;
   }
 
   const customerPhone = String(payload.customer_phone ?? payload.phone ?? '').trim();
@@ -986,9 +1001,33 @@ function createBill(payload, actor = '') {
     saveBillLineItems(newId, payload.line_items);
   }
 
+  // ↩️ Linked Maal Wapsi / Sale Return: post as sale_return in Party Ledger so RB reflects return
+  if (!isVoid && !isHold && partyId && category === 'sale' && returnAmount > 0) {
+    const retBillNo = `${billNumber}-RET`;
+    const dupRet = db.prepare(`SELECT id FROM wholesale_bills WHERE bill_category = 'sale_return' AND UPPER(TRIM(bill_number)) = UPPER(?) LIMIT 1`).get(retBillNo);
+    if (!dupRet) {
+      db.prepare(`
+        INSERT INTO wholesale_bills (
+          bill_date, bill_number, bill_category, payment_terms, party_id,
+          party_snapshot_name, customer_phone, total_amount, is_void, is_hold, photo_url, extra_photos, notes, created_by
+        )
+        VALUES (?, ?, 'sale_return', 'credit', ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
+      `).run(
+        billDate,
+        retBillNo,
+        partyId,
+        partySnapshot,
+        customerPhone,
+        Math.round(returnAmount * 100) / 100,
+        String(payload.photo_url || '').trim(),
+        extraPhotosJson,
+        `Maal Wapsi / R-B (Bill #${billNumber})`,
+        actor
+      );
+    }
+  }
+
   // 💵 Split Payment: Credit bill par jo Cash / Online wahin mila, usay Day Book IN mein post karo (party khata minus hoga)
-  const paidCash = Math.max(0, Number(payload.paid_cash) || 0);
-  const paidOnline = Math.max(0, Number(payload.paid_online) || 0);
   if (!isVoid && !isHold && partyId && paymentTerms === 'credit' && category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
     if (paidCash + paidOnline > amount + 1) {
       throw new Error('Cash + Online payment bill total se zyada nahi ho sakti');

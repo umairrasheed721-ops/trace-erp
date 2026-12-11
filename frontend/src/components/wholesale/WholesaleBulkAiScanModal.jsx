@@ -119,8 +119,15 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     const ret = Math.max(0, Number(returnLess) || 0)
     const prev = Math.max(0, Number(prevBalance) || 0)
     const parchiTotal = Math.max(0, Number(writtenOnBill) || 0)
-    const baseSum = evaluatedLines.length > 0 ? sumCalculated : (Number(mc.written_new_bill_total || mc.calculated_new_bill_total) || 0)
-    const newBillTotal = Math.max(0, Math.round((baseSum + extra - disc - ret) * 100) / 100)
+    const nonReturnSum = evaluatedLines.reduce((acc, ev) => {
+      const isReturnLine = ret > 0 && /\b(wapsi|return)\b|واپسی/i.test(String(ev.label || ''))
+      return isReturnLine ? acc : acc + (Number(ev.expected_amount) || 0)
+    }, 0)
+    const hasSplitReturnLine = ret > 0 && nonReturnSum < sumCalculated - 1
+    const baseSum = evaluatedLines.length > 0 ? (hasSplitReturnLine ? nonReturnSum : sumCalculated) : (Number(mc.written_new_bill_total || mc.calculated_new_bill_total) || 0)
+    const grossSaleTotal = Math.max(0, Math.round((baseSum + extra - disc) * 100) / 100)
+    const newBillTotal = hasSplitReturnLine ? grossSaleTotal : Math.max(0, Math.round((baseSum + extra - disc - ret) * 100) / 100)
+    const netAfterReturn = Math.round((grossSaleTotal - ret) * 100) / 100
     const grandTotal = Math.round((newBillTotal + prev) * 100) / 100
 
     const totalDiff = Math.round((newBillTotal - parchiTotal) * 100) / 100
@@ -128,7 +135,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     const cPaid = Math.max(0, Number(cashPaid) || 0)
     const oPaid = Math.max(0, Number(onlinePaid) || 0)
     const wBaqaya = Math.max(0, Number(writtenBaqaya) || 0)
-    const remainingAfterPayment = Math.round((newBillTotal - cPaid - oPaid) * 100) / 100
+    const remainingAfterPayment = Math.round((netAfterReturn - cPaid - oPaid) * 100) / 100
     const minusMismatch = (cPaid > 0 || oPaid > 0) && wBaqaya > 0 && Math.abs(remainingAfterPayment - wBaqaya) > 1
     let suspectCount = 0
     const linesWithSuspects = evaluatedLines.map((ev) => {
@@ -213,6 +220,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       wBaqaya,
       remainingAfterPayment,
       minusMismatch,
+      grossSaleTotal,
+      netAfterReturn,
       newBillTotal,
       grandTotal,
       mathOk,
@@ -283,8 +292,9 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       math_summary: computed.mathSummary
     }
     const selectedPartyObj = eligibleParties.find((p) => String(p.id) === String(partyId)) || null
+    const saveSaleAmount = computed.ret > 0 ? computed.grossSaleTotal : computed.newBillTotal
     if (onApplyCorrection) {
-      onApplyCorrection(updatedMathCheck, computed.newBillTotal, {
+      onApplyCorrection(updatedMathCheck, saveSaleAmount, {
         bill_number: billNumber.trim(),
         bill_date: billDate,
         payment_terms: paymentTerms,
@@ -292,6 +302,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         matched_party_name: selectedPartyObj ? selectedPartyObj.name : '',
         party_name_raw: partyNameRaw.trim(),
         phone: phone.trim(),
+        gross_sale_total: computed.grossSaleTotal,
+        return_amount: computed.ret,
         paid_cash: computed.cPaid,
         paid_online: computed.oPaid,
         paid_online_ref: onlineRef.trim(),
@@ -1155,9 +1167,10 @@ export default function WholesaleBulkAiScanModal({
           const resolvedBillDate = batchDate || selectedDate
           const cPaid = Math.max(0, Number(math_check?.cash_paid_detected) || 0)
           const oPaid = Math.max(0, Number(math_check?.online_paid_detected) || 0)
+          const retAmt = Math.max(0, Number(math_check?.return_less_detected) || 0)
           const wBaqaya = Math.max(0, Number(math_check?.written_balance_after_payment) || 0)
           const billTot = Number(suggested_bill?.total_amount) || 0
-          const hasStandingBal = (cPaid > 0 || oPaid > 0) && (wBaqaya > 0 || (billTot > 0 && billTot - cPaid - oPaid > 1))
+          const hasStandingBal = retAmt > 0 || ((cPaid > 0 || oPaid > 0) && (wBaqaya > 0 || (billTot > 0 && billTot - retAmt - cPaid - oPaid > 1)))
           updateRow(item.uid, {
             status: 'ready',
             photo_url: photo_url || '',
@@ -1172,6 +1185,7 @@ export default function WholesaleBulkAiScanModal({
             phone: suggested_bill?.phone || matchedPartyObj?.phone || '',
             city: suggested_bill?.city || '',
             total_amount: suggested_bill?.total_amount > 0 ? String(suggested_bill.total_amount) : '',
+            return_amount: retAmt,
             paid_cash: cPaid,
             paid_online: oPaid,
             paid_online_ref: math_check?.online_ref_detected || '',
@@ -1253,6 +1267,7 @@ export default function WholesaleBulkAiScanModal({
           update_party_phone: true,
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
           total_amount: Number(row.total_amount),
+          return_amount: Number(row.return_amount ?? row.math_check?.return_less_detected) || 0,
           paid_cash: Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0,
           paid_online: Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0,
           paid_online_ref: row.paid_online_ref ?? row.math_check?.online_ref_detected ?? '',
@@ -1957,18 +1972,20 @@ export default function WholesaleBulkAiScanModal({
                   {/* Step 4: Cash / Credit & Approve */}
                   {showTerms && (() => {
                     const totAmt = Math.max(0, Number(r.total_amount) || 0)
+                    const retAmt = Math.max(0, Number(r.return_amount ?? r.math_check?.return_less_detected) || 0)
                     const pCash = Math.max(0, Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0)
                     const pOnline = Math.max(0, Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0)
                     const pRef = r.paid_online_ref ?? r.math_check?.online_ref_detected ?? ''
-                    const standingBal = Math.max(0, Math.round((totAmt - pCash - pOnline) * 100) / 100)
-                    const hasPartialStanding = (pCash > 0 || pOnline > 0) && standingBal > 1
+                    const standingBal = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
+                    const hasPartialStanding = (pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(standingBal) > 1
                     const updatePartialPayment = (patch) => {
+                      const nextRet = Math.max(0, Number(patch.return_amount ?? retAmt) || 0)
                       const nextCash = Math.max(0, Number(patch.paid_cash ?? pCash) || 0)
                       const nextOnline = Math.max(0, Number(patch.paid_online ?? pOnline) || 0)
-                      const nextStanding = totAmt - nextCash - nextOnline
+                      const nextStanding = totAmt - nextRet - nextCash - nextOnline
                       updateRow(r.uid, {
                         ...patch,
-                        ...( (nextCash > 0 || nextOnline > 0) && nextStanding > 1 ? { payment_terms: 'credit' } : {} )
+                        ...(nextRet > 0 || ((nextCash > 0 || nextOnline > 0) && Math.abs(nextStanding) > 1) ? { payment_terms: 'credit' } : {})
                       })
                     }
                     return (
@@ -1980,8 +1997,12 @@ export default function WholesaleBulkAiScanModal({
                         <div>Bill Total: <strong>{fmtRs(totAmt)}</strong></div>
                       </div>
 
-                      {/* Partial Payment & Standing Baqaya */}
-                      <div style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'grid', gridTemplateColumns: '1fr 1fr 0.9fr', gap: 8 }}>
+                      {/* Return + Partial Payment & Standing Baqaya */}
+                      <div style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 0.85fr', gap: 8 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--red)', marginBottom: 3 }}>↩️ Wapsi (Ret)</label>
+                          <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700, color: retAmt > 0 ? 'var(--red)' : undefined }} value={retAmt || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ return_amount: e.target.value })} />
+                        </div>
                         <div>
                           <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>💵 Cash Paid</label>
                           <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }} value={pCash || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ paid_cash: e.target.value })} />
@@ -1998,7 +2019,7 @@ export default function WholesaleBulkAiScanModal({
 
                       {hasPartialStanding && (
                         <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', fontSize: '0.76rem', fontWeight: 700, color: '#d97706' }}>
-                          ⏳ Standing Baqaya: <strong>{fmtRs(standingBal)}</strong> (Bill {fmtRs(totAmt)} − Paid {fmtRs(pCash + pOnline)}) • Credit par approve karne se payment Day Book IN aur baqaya Khata LENE mein post hoga.
+                          ⏳ Net Ledger / RB Impact: <strong>{standingBal >= 0 ? `${fmtRs(standingBal)} LENE` : `${fmtRs(Math.abs(standingBal))} MINUS (Wapsi > Sale)`}</strong> • Sale {fmtRs(totAmt)}{retAmt > 0 ? ` − Wapsi ${fmtRs(retAmt)}` : ''}{(pCash + pOnline) > 0 ? ` − Paid ${fmtRs(pCash + pOnline)}` : ''} sab Khata & RB mein post hoga.
                         </div>
                       )}
                       <div>
@@ -2434,7 +2455,8 @@ export default function WholesaleBulkAiScanModal({
             if (breakdownData.row_uid) {
               const pCash = Number(headerFields.paid_cash) || 0
               const pOnline = Number(headerFields.paid_online) || 0
-              const hasStanding = (pCash > 0 || pOnline > 0) && (Number(newTotal) - pCash - pOnline > 1)
+              const retAmt = Number(headerFields.return_amount) || 0
+              const hasStanding = retAmt > 0 || ((pCash > 0 || pOnline > 0) && (Number(newTotal) - retAmt - pCash - pOnline > 1))
               updateRow(breakdownData.row_uid, {
                 bill_number: headerFields.bill_number,
                 bill_date: headerFields.bill_date,
@@ -2444,6 +2466,7 @@ export default function WholesaleBulkAiScanModal({
                 party_name_raw: headerFields.party_name_raw,
                 phone: headerFields.phone || '',
                 notes: headerFields.notes,
+                return_amount: retAmt,
                 paid_cash: pCash,
                 paid_online: pOnline,
                 paid_online_ref: headerFields.paid_online_ref || '',
