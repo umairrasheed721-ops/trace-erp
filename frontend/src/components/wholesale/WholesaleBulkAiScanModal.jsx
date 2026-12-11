@@ -126,7 +126,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     const hasSplitReturnLine = ret > 0 && nonReturnSum < sumCalculated - 1
     const baseSum = evaluatedLines.length > 0 ? (hasSplitReturnLine ? nonReturnSum : sumCalculated) : (Number(mc.written_new_bill_total || mc.calculated_new_bill_total) || 0)
     const grossSaleTotal = Math.max(0, Math.round((baseSum + extra - disc) * 100) / 100)
-    const newBillTotal = hasSplitReturnLine ? grossSaleTotal : Math.max(0, Math.round((baseSum + extra - disc - ret) * 100) / 100)
+    const newBillTotal = grossSaleTotal
     const netAfterReturn = Math.round((grossSaleTotal - ret) * 100) / 100
     const grandTotal = Math.round((newBillTotal + prev) * 100) / 100
 
@@ -185,17 +185,17 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       )
     }
 
-    const mathOk = mismatches.length === 0 && newBillTotal > 0
+    const mathOk = mismatches.length === 0 && (grossSaleTotal > 0 || ret > 0)
 
     let mathSummary = ''
     if (mismatches.length > 0) {
       mathSummary = mismatches.join(' | ')
-    } else if (newBillTotal > 0) {
+    } else if (grossSaleTotal > 0 || ret > 0) {
       const parts = []
       if (evaluatedLines.length > 0) parts.push(`${evaluatedLines.length} lines = Rs. ${fmtNumLocal(baseSum)}`)
       if (extra > 0) parts.push(`+ Add Rs. ${fmtNumLocal(extra)}`)
       if (disc > 0) parts.push(`− Disc Rs. ${fmtNumLocal(disc)}`)
-      if (ret > 0) parts.push(`− Wapsi Rs. ${fmtNumLocal(ret)}`)
+      if (ret > 0) parts.push(`| ↩️ Wapsi Rs. ${fmtNumLocal(ret)} (Net ${netAfterReturn >= 0 ? `Rs. ${fmtNumLocal(netAfterReturn)}` : `−Rs. ${fmtNumLocal(Math.abs(netAfterReturn))} Payable`})`)
       if (prev > 0) parts.push(`(P-B Rs. ${fmtNumLocal(prev)} alag)`)
       mathSummary = `✅ Calculation 100% Verified${parts.length ? `: ${parts.join(' ')}` : ''}`
     } else {
@@ -853,9 +853,19 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 2, fontSize: '0.94rem' }}>
-                <span style={{ fontWeight: 800 }}>✅ Aaj Ka Corrected Bill Total:</span>
-                <strong style={{ color: 'var(--green)', fontSize: '1.02rem' }}>{fmtRs(computed.newBillTotal)}</strong>
+                <span style={{ fontWeight: 800 }}>✅ Aaj Ka Sale Bill Total:</span>
+                <strong style={{ color: 'var(--green)', fontSize: '1.02rem' }}>{fmtRs(computed.grossSaleTotal)}</strong>
               </div>
+              {computed.ret > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', fontWeight: 700, color: computed.netAfterReturn < 0 ? 'var(--red)' : '#d97706' }}>
+                  <span>📊 Net Ledger Impact (Sale {fmtRs(computed.grossSaleTotal)} − Wapsi {fmtRs(computed.ret)}):</span>
+                  <span>
+                    {computed.netAfterReturn >= 0
+                      ? fmtRs(computed.netAfterReturn)
+                      : `−${fmtRs(Math.abs(computed.netAfterReturn))} (Payable / Credit)`}
+                  </span>
+                </div>
+              )}
               {computed.prev > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
                   <span>Parchi Grand Total (Corrected + P-B):</span>
@@ -921,10 +931,10 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 type="button"
                 className="btn btn-primary"
                 onClick={handleApply}
-                disabled={computed.newBillTotal <= 0}
+                disabled={computed.grossSaleTotal <= 0 && computed.ret <= 0}
                 style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
               >
-                ✅ Apply Changes ({fmtRs(computed.newBillTotal)})
+                ✅ Apply Changes ({fmtRs(computed.grossSaleTotal)}{computed.ret > 0 ? ` − Wapsi ${fmtRs(computed.ret)}` : ''})
               </button>
             )}
           </div>
