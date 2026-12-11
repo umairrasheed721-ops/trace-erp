@@ -1263,6 +1263,18 @@ export default function WholesaleBulkAiScanModal({
       return false
     }
 
+    const totAmt = Math.max(0, Number(row.total_amount) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0)))
+    const retAmt = Number(row.return_amount ?? row.math_check?.return_less_detected) || 0
+    const pCash = Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0
+    const pOnline = Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0
+    const outstanding = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
+    if (row.payment_terms === 'cash' && (pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(outstanding) > 1) {
+      if (!silent) {
+        addToast(`⏳ Bill #${row.bill_number} ka payable (${fmtRs(Math.abs(outstanding))}) abhi clear nahi hai — Hold Queue mein shift kiya gaya`, 'warning')
+      }
+      return handleHoldRow(row, true)
+    }
+
     updateRow(row.uid, { status: 'saving', error: '' })
     try {
       await wsFetch('/bills', {
@@ -1302,6 +1314,18 @@ export default function WholesaleBulkAiScanModal({
 
   const handleHoldRow = async (row, silent = false) => {
     const billNo = String(row.bill_number || '').trim() || `HOLD-${Date.now().toString().slice(-4)}`
+    const totAmt = Math.max(0, Number(row.total_amount) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0)))
+    const retAmt = Number(row.return_amount ?? row.math_check?.return_less_detected) || 0
+    const pCash = Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0
+    const pOnline = Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0
+    const outstanding = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
+    if (row.payment_terms === 'cash' && (pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(outstanding) > 1) {
+      if (!silent) {
+        addToast(`⏳ Bill #${row.bill_number} ka payable (${fmtRs(Math.abs(outstanding))}) abhi clear nahi hai — Hold Queue mein shift kiya gaya`, 'warning')
+      }
+      return handleHoldRow(row, true)
+    }
+
     updateRow(row.uid, { status: 'saving', error: '' })
     try {
       await wsFetch('/bills', {
@@ -1361,14 +1385,18 @@ export default function WholesaleBulkAiScanModal({
     onClose()
   }
 
-  const readyMathOkRows = rows.filter(
-    (r) =>
-      r.status === 'ready' &&
-      r.math_ok &&
-      r.bill_number.trim() &&
-      Number(r.total_amount) > 0 &&
-      (r.payment_terms === 'cash' || Boolean(r.party_id))
-  )
+  const readyMathOkRows = rows.filter((r) => {
+    if (r.status !== 'ready' || !r.math_ok || !r.bill_number.trim() || !(Number(r.total_amount) > 0)) return false
+    if (r.payment_terms !== 'cash' && !r.party_id) return false
+    if (r.payment_terms === 'cash') {
+      const totAmt = Math.max(0, Number(r.total_amount) - (r.discount_already_deducted ? 0 : (Number(r.discount_amount) || 0)))
+      const retAmt = Number(r.return_amount ?? r.math_check?.return_less_detected) || 0
+      const pCash = Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0
+      const pOnline = Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0
+      if ((pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(totAmt - retAmt - pCash - pOnline) > 1) return false
+    }
+    return true
+  })
 
   const handleApproveAllOk = async () => {
     if (readyMathOkRows.length === 0) return

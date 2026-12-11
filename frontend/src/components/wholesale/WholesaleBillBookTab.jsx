@@ -109,6 +109,22 @@ export default function WholesaleBillBookTab({
     }
   }
 
+  const handleMoveToHold = async (b) => {
+    if (!b?.id) return
+    if (!window.confirm(`Kya aap Bill #${b.bill_number} ko wapas ⏳ HOLD par shift karna chahte hain?`)) return
+    try {
+      await wsFetch(`/bills/${b.id}`, {
+        method: 'PUT',
+        token,
+        body: { is_hold: true, is_void: false }
+      })
+      addToast(`⏳ Bill #${b.bill_number} Hold Queue mein shift ho gaya`, 'info')
+      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
   const handleDeleteBill = async (b) => {
     if (!b?.id) return
     if (!window.confirm(`Kya aap Bill #${b.bill_number} (${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}) ko permanently delete karna chahte hain?`)) return
@@ -499,6 +515,16 @@ export default function WholesaleBillBookTab({
                       >
                         ✏️ Edit
                       </button>
+                      {s.status !== 'hold' && (
+                        <button
+                          type="button"
+                          onClick={() => handleMoveToHold(b)}
+                          title="Payable clear nahi hai? Hold par shift karein"
+                          style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.14)', color: '#d97706', cursor: 'pointer', fontWeight: 700 }}
+                        >
+                          ⏳ Hold
+                        </button>
+                      )}
                       {isSuperAdmin && (
                         <button
                           type="button"
