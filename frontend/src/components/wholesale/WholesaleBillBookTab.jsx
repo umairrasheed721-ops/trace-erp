@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { fmtRs, fmtDate, wsFetch, uploadCompressedPhoto } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
+import { PartyLedgerModal } from './WholesalePartiesTab'
 
 export default function WholesaleBillBookTab({
   parties = [],
@@ -35,6 +36,7 @@ export default function WholesaleBillBookTab({
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [holdingGap, setHoldingGap] = useState(null) // { bill_no, party_id, notes }
   const [editingBill, setEditingBill] = useState(null)
+  const [ledgerPartyId, setLedgerPartyId] = useState(null)
 
   const loadTracker = useCallback(async (f = fromNo, t = toNo) => {
     setLoading(true)
@@ -465,6 +467,16 @@ export default function WholesaleBillBookTab({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: st.color }}>
                     <span>#{s.bill_no}</span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {b?.party_id && (
+                        <button
+                          type="button"
+                          onClick={() => setLedgerPartyId(b.party_id)}
+                          title={`${b.party_name || 'Party'} ka Khata / Ledger dekhein`}
+                          style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: '0.78rem', lineHeight: 1 }}
+                        >
+                          📒
+                        </button>
+                      )}
                       {b?.photo_url && onPreviewPhoto && (
                         <button
                           type="button"
@@ -480,7 +492,17 @@ export default function WholesaleBillBookTab({
                   </div>
                   {b ? (
                     <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${b.party_name} • ${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}`}>
-                      {b.party_name || 'Walk-in'}
+                      {b.party_id ? (
+                        <span
+                          onClick={() => setLedgerPartyId(b.party_id)}
+                          style={{ cursor: 'pointer', textDecoration: 'underline', fontWeight: 700, color: 'var(--text-primary)' }}
+                          title="Click kar ke Khata / Ledger kholein"
+                        >
+                          {b.party_name || 'Walk-in'}
+                        </span>
+                      ) : (
+                        b.party_name || 'Walk-in'
+                      )}
                       <div style={{ color: 'var(--text-muted)' }}>{fmtDate(b.bill_date)} • {b.total_amount > 0 ? fmtRs(b.total_amount) : s.status.toUpperCase()}</div>
                     </div>
                   ) : (
@@ -714,6 +736,16 @@ export default function WholesaleBillBookTab({
             })
             setEditingBill(null)
           } : null}
+        />
+      )}
+
+      {ledgerPartyId && (
+        <PartyLedgerModal
+          partyId={ledgerPartyId}
+          token={token}
+          addToast={addToast}
+          onClose={() => setLedgerPartyId(null)}
+          onPreviewPhoto={onPreviewPhoto}
         />
       )}
     </div>

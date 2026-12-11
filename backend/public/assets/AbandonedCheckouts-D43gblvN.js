@@ -1,4 +1,4 @@
-import{a as _e,u as ke,r as l,j as t}from"./index-DS7N0N2m.js";import{C as je}from"./CustomerHistoryModal-B_4ytALI.js";const g={REMINDER:`Assalam-o-Alaikum {{customer_name}}, aapka {{store_name}} cart checkout par wapas aapka intezar kar raha hai. Kya aapko order complete karne mein koi dushwari pesh aa rahi hai?
+import{a as _e,u as ke,r as l,j as t}from"./index-CjvgLZ0u.js";import{C as je}from"./CustomerHistoryModal-BNX6pdai.js";const g={REMINDER:`Assalam-o-Alaikum {{customer_name}}, aapka {{store_name}} cart checkout par wapas aapka intezar kar raha hai. Kya aapko order complete karne mein koi dushwari pesh aa rahi hai?
 
 Complete link: {{checkout_url}}`,DISCOUNT:`Assalam-o-Alaikum {{customer_name}}! Aap ke {{store_name}} cart par Special Discount activate kar diya gaya hai.
 
