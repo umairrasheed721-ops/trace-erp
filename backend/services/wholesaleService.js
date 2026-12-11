@@ -864,6 +864,20 @@ function createBill(payload, actor = '') {
   const category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : 'sale';
+
+  // Hard-block duplicate shop Sale Bill # across all dates (Void/Hold/Final) so khata kabhi double na ho
+  if (category === 'sale') {
+    const dup = db.prepare(`
+      SELECT id, bill_date, COALESCE(is_void, 0) AS is_void, COALESCE(is_hold, 0) AS is_hold
+      FROM wholesale_bills
+      WHERE bill_category = 'sale' AND UPPER(TRIM(bill_number)) = UPPER(?)
+      LIMIT 1
+    `).get(billNumber);
+    if (dup) {
+      const tag = Number(dup.is_void) === 1 ? 'VOID' : Number(dup.is_hold) === 1 ? 'HOLD' : 'Saved';
+      throw new Error(`Duplicate Block: Sale Bill #${billNumber} pehle se ${dup.bill_date} par (${tag}) maujood hai — dobara save nahi ho sakta!`);
+    }
+  }
   const paymentTerms = isVoid ? 'cash' : (payload.payment_terms === 'cash' ? 'cash' : 'credit');
   const amount = isVoid ? 0 : Math.max(0, Number(payload.total_amount) || 0);
 
