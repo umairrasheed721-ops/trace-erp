@@ -1178,9 +1178,10 @@ export default function WholesaleBulkAiScanModal({
           const cPaid = Math.max(0, Number(math_check?.cash_paid_detected) || 0)
           const oPaid = Math.max(0, Number(math_check?.online_paid_detected) || 0)
           const retAmt = Math.max(0, Number(math_check?.return_less_detected) || 0)
+          const discAmt = Math.max(0, Number(math_check?.discount_less_detected) || 0)
           const wBaqaya = Math.max(0, Number(math_check?.written_balance_after_payment) || 0)
           const billTot = Number(suggested_bill?.total_amount) || 0
-          const hasStandingBal = retAmt > 0 || ((cPaid > 0 || oPaid > 0) && (wBaqaya > 0 || (billTot > 0 && billTot - retAmt - cPaid - oPaid > 1)))
+          const hasStandingBal = retAmt > 0 || ((cPaid > 0 || oPaid > 0) && (wBaqaya > 0 || (billTot > 0 && billTot - discAmt - retAmt - cPaid - oPaid > 1)))
           updateRow(item.uid, {
             status: 'ready',
             photo_url: photo_url || '',
@@ -1195,6 +1196,8 @@ export default function WholesaleBulkAiScanModal({
             phone: suggested_bill?.phone || matchedPartyObj?.phone || '',
             city: suggested_bill?.city || '',
             total_amount: suggested_bill?.total_amount > 0 ? String(suggested_bill.total_amount) : '',
+            discount_amount: discAmt,
+            discount_already_deducted: false,
             return_amount: retAmt,
             paid_cash: cPaid,
             paid_online: oPaid,
@@ -1276,7 +1279,7 @@ export default function WholesaleBulkAiScanModal({
           customer_phone: row.phone || '',
           update_party_phone: true,
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
-          total_amount: Number(row.total_amount),
+          total_amount: Math.max(0, Number(row.total_amount) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0))),
           return_amount: Number(row.return_amount ?? row.math_check?.return_less_detected) || 0,
           paid_cash: Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0,
           paid_online: Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0,
@@ -1925,27 +1928,31 @@ export default function WholesaleBulkAiScanModal({
                   {/* Step 3: Totals & Math */}
                   {showMath && (() => {
                     const totAmt = Math.max(0, Number(r.total_amount) || 0)
+                    const discAmt = r.discount_already_deducted ? 0 : Math.max(0, Number(r.discount_amount ?? r.math_check?.discount_less_detected) || 0)
                     const retAmt = Math.max(0, Number(r.return_amount ?? r.math_check?.return_less_detected) || 0)
                     const pCash = Math.max(0, Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0)
                     const pOnline = Math.max(0, Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0)
                     const pRef = r.paid_online_ref ?? r.math_check?.online_ref_detected ?? ''
-                    const outstanding = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
+                    const outstanding = Math.round((totAmt - discAmt - retAmt - pCash - pOnline) * 100) / 100
+                    const rawDiffWithoutDisc = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
                     const updateStep3Payment = (patch) => {
                       const nextTot = Math.max(0, Number(patch.total_amount ?? totAmt) || 0)
+                      const nextDisc = Math.max(0, Number(patch.discount_amount ?? discAmt) || 0)
                       const nextRet = Math.max(0, Number(patch.return_amount ?? retAmt) || 0)
                       const nextCash = Math.max(0, Number(patch.paid_cash ?? pCash) || 0)
                       const nextOnline = Math.max(0, Number(patch.paid_online ?? pOnline) || 0)
-                      const nextOut = nextTot - nextRet - nextCash - nextOnline
+                      const nextOut = nextTot - nextDisc - nextRet - nextCash - nextOnline
                       updateRow(r.uid, {
                         ...patch,
-                        ...(nextRet > 0 || ((nextCash > 0 || nextOnline > 0) && Math.abs(nextOut) > 1) ? { payment_terms: 'credit' } : {})
+                        discount_already_deducted: false,
+                        ...(nextRet > 0 || ((nextCash > 0 || nextOnline > 0) && Math.abs(nextOut) > 1) ? { payment_terms: 'credit' } : nextOut === 0 && (nextCash > 0 || nextOnline > 0) ? { payment_terms: 'cash' } : {})
                       })
                     }
                     return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.85fr 0.85fr', gap: 8 }}>
                         <div>
-                          <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                          <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
                             🧾 Bill Amount (Rs)
                           </label>
                           <input
@@ -1953,22 +1960,38 @@ export default function WholesaleBulkAiScanModal({
                             min="0"
                             step="any"
                             className="form-input"
-                            style={{ padding: '8px 10px', fontSize: '1.08rem', fontWeight: 800 }}
+                            style={{ padding: '8px 10px', fontSize: '1.05rem', fontWeight: 800 }}
                             value={r.total_amount}
                             disabled={isBusy || isSaved}
                             onChange={(e) => updateStep3Payment({ total_amount: e.target.value })}
                           />
                         </div>
                         <div>
-                          <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--red)', marginBottom: 4 }}>
-                            ↩️ Return / Wapsi (Rs)
+                          <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: '#d97706', marginBottom: 4 }}>
+                            🏷️ Discount (Rs)
                           </label>
                           <input
                             type="number"
                             min="0"
                             step="any"
                             className="form-input"
-                            style={{ padding: '8px 10px', fontSize: '1.08rem', fontWeight: 800, color: retAmt > 0 ? 'var(--red)' : undefined }}
+                            style={{ padding: '8px 10px', fontSize: '1.05rem', fontWeight: 800, color: discAmt > 0 ? '#d97706' : undefined }}
+                            value={discAmt || ''}
+                            placeholder="0"
+                            disabled={isBusy || isSaved}
+                            onChange={(e) => updateStep3Payment({ discount_amount: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--red)', marginBottom: 4 }}>
+                            ↩️ Return / Wapsi
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            className="form-input"
+                            style={{ padding: '8px 10px', fontSize: '1.05rem', fontWeight: 800, color: retAmt > 0 ? 'var(--red)' : undefined }}
                             value={retAmt || ''}
                             placeholder="0"
                             disabled={isBusy || isSaved}
@@ -2035,7 +2058,7 @@ export default function WholesaleBulkAiScanModal({
                         background: outstanding === 0 ? 'rgba(34,197,94,0.1)' : outstanding > 0 ? 'rgba(245,158,11,0.12)' : 'rgba(239,68,68,0.1)'
                       }}>
                         <span style={{ fontSize: '0.78rem', fontWeight: 800, color: outstanding === 0 ? 'var(--green)' : outstanding > 0 ? '#d97706' : 'var(--red)' }}>
-                          ⏳ Outstanding (Bill − Return − Paid):
+                          ⏳ Outstanding (Bill{discAmt > 0 ? ' − Disc' : ''}{retAmt > 0 ? ' − Return' : ''} − Paid):
                         </span>
                         <strong style={{ fontSize: '1.02rem', color: outstanding === 0 ? 'var(--green)' : outstanding > 0 ? '#d97706' : 'var(--red)' }}>
                           {outstanding === 0
@@ -2045,6 +2068,41 @@ export default function WholesaleBulkAiScanModal({
                               : `−${fmtRs(Math.abs(outstanding))} PAYABLE`}
                         </strong>
                       </div>
+
+                      {/* 1-Click Quickies when there is a difference / mismatch */}
+                      {!isBusy && !isSaved && rawDiffWithoutDisc > 1 && (pCash > 0 || pOnline > 0) && (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)' }}>⚡ Quick Fix:</span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ fontSize: '0.71rem', padding: '3px 9px', borderColor: 'rgba(245,158,11,0.5)', color: '#d97706', fontWeight: 700 }}
+                            onClick={() => updateRow(r.uid, {
+                              discount_amount: rawDiffWithoutDisc,
+                              discount_already_deducted: false,
+                              payment_terms: 'cash',
+                              math_ok: true,
+                              math_summary: `✅ Net Sale ${fmtRs(totAmt - rawDiffWithoutDisc)} (Disc ${fmtRs(rawDiffWithoutDisc)}) • Paid ${fmtRs(pCash + pOnline)} = Rs. 0 NIL`
+                            })}
+                          >
+                            🏷️ Mark {fmtRs(rawDiffWithoutDisc)} Discount (NIL)
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ fontSize: '0.71rem', padding: '3px 9px', borderColor: 'rgba(139,92,246,0.5)', color: '#a78bfa', fontWeight: 700 }}
+                            onClick={() => updateRow(r.uid, {
+                              discount_amount: 0,
+                              discount_already_deducted: false,
+                              payment_terms: 'credit',
+                              math_ok: true,
+                              math_summary: `✅ Sale ${fmtRs(totAmt)} − Paid ${fmtRs(pCash + pOnline)} = ${fmtRs(rawDiffWithoutDisc)} Outstanding (Credit)`
+                            })}
+                          >
+                            ⏳ Keep {fmtRs(rawDiffWithoutDisc)} Outstanding (Credit)
+                          </button>
+                        </div>
+                      )}
 
                       {(r.status === 'ready' || r.status === 'saving' || r.status === 'saved') && (
                         <div style={{ padding: 10, borderRadius: 8, border: `1px solid ${r.math_ok ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)'}`, background: r.math_ok ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)' }}>
@@ -2583,6 +2641,8 @@ export default function WholesaleBulkAiScanModal({
                 party_name_raw: headerFields.party_name_raw,
                 phone: headerFields.phone || '',
                 notes: headerFields.notes,
+                discount_amount: Number(updatedMc.discount_less_detected) || 0,
+                discount_already_deducted: true,
                 return_amount: retAmt,
                 paid_cash: pCash,
                 paid_online: pOnline,
