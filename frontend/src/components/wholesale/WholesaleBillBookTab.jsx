@@ -746,6 +746,8 @@ export default function WholesaleBillBookTab({
           addToast={addToast}
           onClose={() => setLedgerPartyId(null)}
           onPreviewPhoto={onPreviewPhoto}
+          isSuperAdmin={isSuperAdmin}
+          onChanged={() => Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])}
         />
       )}
     </div>

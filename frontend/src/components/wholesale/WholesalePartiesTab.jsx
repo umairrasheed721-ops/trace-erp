@@ -270,11 +270,30 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
   )
 }
 
-export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewPhoto }) {
+export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewPhoto, isSuperAdmin = false, onChanged = null }) {
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const [ledger, setLedger] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [deletingUid, setDeletingUid] = useState('')
+
+  const handleDeleteLedgerEntry = async (r) => {
+    if (!r?.id || !isSuperAdmin) return
+    const isBill = r.source === 'bill'
+    const label = `${r.type_label}${r.ref_no ? ` #${r.ref_no}` : ''}`
+    if (!window.confirm(`Kya aap "${label}" (${fmtDate(r.tx_date)}) ko permanently delete karna chahte hain?`)) return
+    setDeletingUid(r.uid)
+    try {
+      await wsFetch(isBill ? `/bills/${r.id}` : `/daybook/${r.id}`, { method: 'DELETE', token })
+      addToast(`🗑️ ${label} delete ho gaya!`, 'success')
+      await loadLedger()
+      if (onChanged) await onChanged()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setDeletingUid('')
+    }
+  }
 
   const loadLedger = async () => {
     setLoading(true)
@@ -478,6 +497,7 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                   <th style={{ padding: '10px 14px', textAlign: 'right' }}>Credit (-Jama/Stock)</th>
                   <th style={{ padding: '10px 14px', textAlign: 'right' }}>Running Balance</th>
                   <th style={{ padding: '10px 14px', textAlign: 'center' }}>Photo</th>
+                  {isSuperAdmin && <th style={{ padding: '10px 14px', textAlign: 'center' }}>Del</th>}
                 </tr>
               </thead>
               <tbody>
@@ -489,11 +509,12 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                     {formatBalanceBadge(ledger.brought_forward).text}
                   </td>
                   <td />
+                  {isSuperAdmin && <td />}
                 </tr>
 
                 {ledger.entries.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <td colSpan={isSuperAdmin ? 9 : 8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
                       Is period mein koi bill ya payment record nahi hai.
                     </td>
                   </tr>
@@ -526,6 +547,29 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                             </button>
                           ) : '—'}
                         </td>
+                        {isSuperAdmin && (() => {
+                          const canDeleteNonDaybook =
+                            r.source === 'bill' ||
+                            (r.source === 'daybook' && (/^Bill #/i.test(String(r.ref_no || '')) || /^Bill #\S+\s+—/i.test(String(r.description || ''))))
+                          return (
+                            <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                              {canDeleteNonDaybook ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={deletingUid === r.uid}
+                                  style={{ color: 'var(--red)' }}
+                                  onClick={() => handleDeleteLedgerEntry(r)}
+                                  title={r.source === 'bill' ? 'Super Admin: Delete Bill' : 'Super Admin: Delete Bill-Generated Payment'}
+                                >
+                                  {deletingUid === r.uid ? '...' : '🗑️'}
+                                </button>
+                              ) : (
+                                <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }} title="Day Book entry — Day Book tab se delete karein">DB</span>
+                              )}
+                            </td>
+                          )
+                        })()}
                       </tr>
                     )
                   })
@@ -964,6 +1008,8 @@ export default function WholesalePartiesTab({
           addToast={addToast}
           onClose={() => setLedgerPartyId(null)}
           onPreviewPhoto={onPreviewPhoto}
+          isSuperAdmin={isSuperAdmin}
+          onChanged={onRefresh}
         />
       )}
 
