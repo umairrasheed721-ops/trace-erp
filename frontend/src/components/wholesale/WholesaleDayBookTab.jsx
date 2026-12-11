@@ -264,8 +264,8 @@ export default function WholesaleDayBookTab({
 
   return (
     <div onPaste={handlePaste}>
-      {/* Summary Totals Strip (Super Admin Only) */}
-      {isSuperAdmin && (
+      {/* Summary Totals Strip (Super Admin & Manager) */}
+      {(isAdmin || isSuperAdmin) && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, marginBottom: 16 }}>
           <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🟢 CASH IN (VASOOLI)</div>
