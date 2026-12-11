@@ -546,6 +546,11 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                   {computed.suspectCount > 0
                     ? `🟠 Neeche ${computed.suspectCount} suspect line(s) Amber highlight ki gayi hain jahan 1-digit farq se Rs. ${fmtNumLocal(Math.abs(computed.totalDiff))} ka difference aa sakta hai.`
                     : `ℹ️ Koi single-line 1-digit match nahi mila — har line parchi se milayein ya agar parchi ka total khud ghalat jama hua hai to "Use Formula" dabayein.`}
+                  {computed.remainingAfterPayment > 1 && (
+                    <span style={{ color: '#f59e0b', marginLeft: 8 }}>
+                      (⏳ Standing Baqaya — Khate mein LENE rahega)
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -843,6 +848,11 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
                   <span>Parchi Grand Total (Corrected + P-B):</span>
                   <span>{fmtRs(computed.grandTotal)}</span>
+                  {computed.remainingAfterPayment > 1 && (
+                    <span style={{ color: '#f59e0b', marginLeft: 8 }}>
+                      (⏳ Standing Baqaya — Khate mein LENE rahega)
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -869,6 +879,11 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: computed.remainingAfterPayment <= 0 ? 'var(--green)' : '#f59e0b', fontWeight: 700 }}>
                   <span>Remaining Baqaya (Bill − Cash − Online):</span>
                   <span>{fmtRs(Math.max(0, computed.remainingAfterPayment))}</span>
+                  {computed.remainingAfterPayment > 1 && (
+                    <span style={{ color: '#f59e0b', marginLeft: 8 }}>
+                      (⏳ Standing Baqaya — Khate mein LENE rahega)
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -1138,13 +1153,18 @@ export default function WholesaleBulkAiScanModal({
             ? eligibleParties.find((x) => String(x.id) === String(suggested_bill.party_id))
             : null
           const resolvedBillDate = batchDate || selectedDate
+          const cPaid = Math.max(0, Number(math_check?.cash_paid_detected) || 0)
+          const oPaid = Math.max(0, Number(math_check?.online_paid_detected) || 0)
+          const wBaqaya = Math.max(0, Number(math_check?.written_balance_after_payment) || 0)
+          const billTot = Number(suggested_bill?.total_amount) || 0
+          const hasStandingBal = (cPaid > 0 || oPaid > 0) && (wBaqaya > 0 || (billTot > 0 && billTot - cPaid - oPaid > 1))
           updateRow(item.uid, {
             status: 'ready',
             photo_url: photo_url || '',
             bill_number: suggested_bill?.bill_number || '',
             bill_date: resolvedBillDate,
             detected_date: suggested_bill?.bill_date || '',
-            payment_terms: suggested_bill?.payment_terms === 'cash' ? 'cash' : 'credit',
+            payment_terms: hasStandingBal ? 'credit' : (suggested_bill?.payment_terms === 'cash' ? 'cash' : 'credit'),
             party_id: suggested_bill?.party_id ? String(suggested_bill.party_id) : '',
             party_name_raw: suggested_bill?.party_name_raw || '',
             matched_party_name: suggested_bill?.matched_party_name || '',
@@ -1152,6 +1172,9 @@ export default function WholesaleBulkAiScanModal({
             phone: suggested_bill?.phone || matchedPartyObj?.phone || '',
             city: suggested_bill?.city || '',
             total_amount: suggested_bill?.total_amount > 0 ? String(suggested_bill.total_amount) : '',
+            paid_cash: cPaid,
+            paid_online: oPaid,
+            paid_online_ref: math_check?.online_ref_detected || '',
             notes: suggested_bill?.notes || '',
             math_ok: Boolean(math_check?.math_ok),
             math_summary: math_check?.math_summary || '',
@@ -1230,9 +1253,9 @@ export default function WholesaleBulkAiScanModal({
           update_party_phone: true,
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
           total_amount: Number(row.total_amount),
-          paid_cash: Number(row.math_check?.cash_paid_detected) || 0,
-          paid_online: Number(row.math_check?.online_paid_detected) || 0,
-          paid_online_ref: row.math_check?.online_ref_detected || '',
+          paid_cash: Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0,
+          paid_online: Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0,
+          paid_online_ref: row.paid_online_ref ?? row.math_check?.online_ref_detected ?? '',
           photo_url: row.photo_url,
           extra_photos: Array.isArray(row.extra_photos) ? row.extra_photos : [],
           notes: row.notes || ''
@@ -1932,14 +1955,52 @@ export default function WholesaleBulkAiScanModal({
                   )}
 
                   {/* Step 4: Cash / Credit & Approve */}
-                  {showTerms && (
+                  {showTerms && (() => {
+                    const totAmt = Math.max(0, Number(r.total_amount) || 0)
+                    const pCash = Math.max(0, Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0)
+                    const pOnline = Math.max(0, Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0)
+                    const pRef = r.paid_online_ref ?? r.math_check?.online_ref_detected ?? ''
+                    const standingBal = Math.max(0, Math.round((totAmt - pCash - pOnline) * 100) / 100)
+                    const hasPartialStanding = (pCash > 0 || pOnline > 0) && standingBal > 1
+                    const updatePartialPayment = (patch) => {
+                      const nextCash = Math.max(0, Number(patch.paid_cash ?? pCash) || 0)
+                      const nextOnline = Math.max(0, Number(patch.paid_online ?? pOnline) || 0)
+                      const nextStanding = totAmt - nextCash - nextOnline
+                      updateRow(r.uid, {
+                        ...patch,
+                        ...( (nextCash > 0 || nextOnline > 0) && nextStanding > 1 ? { payment_terms: 'credit' } : {} )
+                      })
+                    }
+                    return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                       <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', fontSize: '0.8rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                         <div>Bill #: <strong>{r.bill_number || '—'}</strong></div>
                         <div>Date: <strong>{fmtDate(r.bill_date || batchDate)}</strong></div>
                         <div>Party: <strong>{rowParty ? rowParty.name : (r.party_name_raw || 'Walk-in Cash')}</strong></div>
-                        <div>Amount: <strong>{fmtRs(r.total_amount)}</strong></div>
+                        <div>Bill Total: <strong>{fmtRs(totAmt)}</strong></div>
                       </div>
+
+                      {/* Partial Payment & Standing Baqaya */}
+                      <div style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'grid', gridTemplateColumns: '1fr 1fr 0.9fr', gap: 8 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>💵 Cash Paid</label>
+                          <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }} value={pCash || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ paid_cash: e.target.value })} />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>🏦 Online Paid</label>
+                          <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }} value={pOnline || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ paid_online: e.target.value })} />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>Online Ref</label>
+                          <input className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem' }} value={pRef} placeholder="M/MR/MA" disabled={isBusy || isSaved} onChange={(e) => updateRow(r.uid, { paid_online_ref: e.target.value })} />
+                        </div>
+                      </div>
+
+                      {hasPartialStanding && (
+                        <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', fontSize: '0.76rem', fontWeight: 700, color: '#d97706' }}>
+                          ⏳ Standing Baqaya: <strong>{fmtRs(standingBal)}</strong> (Bill {fmtRs(totAmt)} − Paid {fmtRs(pCash + pOnline)}) • Credit par approve karne se payment Day Book IN aur baqaya Khata LENE mein post hoga.
+                        </div>
+                      )}
                       <div>
                         <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
                           Cash / Credit Terms
@@ -2019,7 +2080,8 @@ export default function WholesaleBulkAiScanModal({
                         </div>
                       )}
                     </div>
-                  )}
+                    )
+                  })()}
 
                   {/* Footer Next Action for Steps 1-3 */}
                   {reviewStep !== 'terms' && reviewStep !== 'all' && (
@@ -2370,15 +2432,21 @@ export default function WholesaleBulkAiScanModal({
           onOpenNewParty={onOpenNewParty}
           onApplyCorrection={(updatedMc, newTotal, headerFields) => {
             if (breakdownData.row_uid) {
+              const pCash = Number(headerFields.paid_cash) || 0
+              const pOnline = Number(headerFields.paid_online) || 0
+              const hasStanding = (pCash > 0 || pOnline > 0) && (Number(newTotal) - pCash - pOnline > 1)
               updateRow(breakdownData.row_uid, {
                 bill_number: headerFields.bill_number,
                 bill_date: headerFields.bill_date,
-                payment_terms: headerFields.payment_terms,
+                payment_terms: hasStanding ? 'credit' : headerFields.payment_terms,
                 party_id: headerFields.party_id,
                 matched_party_name: headerFields.matched_party_name,
                 party_name_raw: headerFields.party_name_raw,
                 phone: headerFields.phone || '',
                 notes: headerFields.notes,
+                paid_cash: pCash,
+                paid_online: pOnline,
+                paid_online_ref: headerFields.paid_online_ref || '',
                 total_amount: String(newTotal),
                 math_ok: updatedMc.math_ok,
                 math_summary: updatedMc.math_summary,
