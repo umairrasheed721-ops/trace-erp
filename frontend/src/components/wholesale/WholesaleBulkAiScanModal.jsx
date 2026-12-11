@@ -1214,6 +1214,41 @@ export default function WholesaleBulkAiScanModal({
     setRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)))
   }
 
+  const openBreakdownForRow = (r) => {
+    const baseMc = r.math_check || {}
+    const mergedMc = {
+      ...baseMc,
+      discount_less_detected: r.discount_already_deducted
+        ? 0
+        : (r.discount_amount !== undefined ? (Number(r.discount_amount) || 0) : (Number(baseMc.discount_less_detected) || 0)),
+      return_less_detected: r.return_amount !== undefined ? (Number(r.return_amount) || 0) : (Number(baseMc.return_less_detected) || 0),
+      cash_paid_detected: r.paid_cash !== undefined ? (Number(r.paid_cash) || 0) : (Number(baseMc.cash_paid_detected) || 0),
+      online_paid_detected: r.paid_online !== undefined ? (Number(r.paid_online) || 0) : (Number(baseMc.online_paid_detected) || 0),
+      online_ref_detected: r.paid_online_ref !== undefined ? r.paid_online_ref : (baseMc.online_ref_detected || ''),
+      written_new_bill_total: r.total_amount !== undefined && r.total_amount !== ''
+        ? (Number(r.total_amount) || 0)
+        : (Number(baseMc.written_new_bill_total) || 0)
+    }
+    setBreakdownData({
+      row_uid: r.uid,
+      bill_number: r.bill_number,
+      bill_date: r.bill_date,
+      detected_date: r.detected_date,
+      payment_terms: r.payment_terms,
+      party_id: r.party_id,
+      party_name_raw: r.party_name_raw,
+      phone: r.phone || '',
+      city: r.city || '',
+      notes: r.notes,
+      party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
+      photo_url: r.photo_url,
+      extra_photos: r.extra_photos || [],
+      all_photos: r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean),
+      previewUrl: r.previewUrl,
+      math_check: mergedMc
+    })
+  }
+
   const processQueue = async (newItems) => {
     setIsScanning(true)
     const concurrency = 2
@@ -2203,24 +2238,7 @@ export default function WholesaleBulkAiScanModal({
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              onClick={() => setBreakdownData({
-                                row_uid: r.uid,
-                                bill_number: r.bill_number,
-                                bill_date: r.bill_date,
-                                detected_date: r.detected_date,
-                                payment_terms: r.payment_terms,
-                                party_id: r.party_id,
-                                party_name_raw: r.party_name_raw,
-                                phone: r.phone || '',
-                                city: r.city || '',
-                                notes: r.notes,
-                                party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
-                                photo_url: r.photo_url,
-                                extra_photos: r.extra_photos || [],
-                                all_photos: r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean),
-                                previewUrl: r.previewUrl,
-                                math_check: r.math_check
-                              })}
+                              onClick={() => openBreakdownForRow(r)}
                             >
                               🔍 Open Full Breakdown
                             </button>
@@ -2607,24 +2625,7 @@ export default function WholesaleBulkAiScanModal({
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <button
                                 type="button"
-                                onClick={() => setBreakdownData({
-                                  row_uid: r.uid,
-                                  bill_number: r.bill_number,
-                                  bill_date: r.bill_date,
-                                  detected_date: r.detected_date,
-                                  payment_terms: r.payment_terms,
-                                  party_id: r.party_id,
-                                  party_name_raw: r.party_name_raw,
-                                  phone: r.phone || '',
-                                  city: r.city || '',
-                                  notes: r.notes,
-                                  party_label: r.matched_party_name || r.party_name_raw || 'Walk-in Cash',
-                                  photo_url: r.photo_url,
-                                  extra_photos: r.extra_photos || [],
-                                  all_photos: r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean),
-                                  previewUrl: r.previewUrl,
-                                  math_check: r.math_check
-                                })}
+                                onClick={() => openBreakdownForRow(r)}
                                 title="Click kar ke Bill #, Date, Party, Cash/Credit aur Qty/Price review & edit karein"
                                 style={{
                                   display: 'inline-flex',
