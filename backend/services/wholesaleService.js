@@ -1081,13 +1081,16 @@ function updateBill(id, payload, actor = '') {
   const category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : existing.bill_category;
-  const paymentTerms = payload.payment_terms
+  const requestedTerms = payload.payment_terms
     ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
     : existing.payment_terms;
 
   const amount = isVoid
     ? 0
     : (payload.total_amount !== undefined ? Math.max(0, Number(payload.total_amount) || 0) : Number(existing.total_amount));
+  const returnAmount = isVoid ? 0 : Math.max(0, Number(payload.return_amount) || 0);
+  let paidCash = Math.max(0, Number(payload.paid_cash) || 0);
+  let paidOnline = Math.max(0, Number(payload.paid_online) || 0);
   if (!isVoid && !isHold && (!Number.isFinite(amount) || amount <= 0)) {
     throw new Error('Valid amount enter karein');
   }
@@ -1096,8 +1099,17 @@ function updateBill(id, payload, actor = '') {
     ? (payload.party_id ? Number(payload.party_id) : null)
     : existing.party_id;
 
-  if (!isVoid && !isHold && paymentTerms === 'credit' && !partyId) {
+  if (!isVoid && !isHold && requestedTerms === 'credit' && !partyId) {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
+  }
+
+  const hasLedgerSplit = !isVoid && !isHold && Boolean(partyId) && category === 'sale' && (
+    returnAmount > 0 ||
+    ((paidCash > 0 || paidOnline > 0) && (amount - paidCash - paidOnline > 1))
+  );
+  const paymentTerms = hasLedgerSplit ? 'credit' : requestedTerms;
+  if (hasLedgerSplit && requestedTerms === 'cash' && paidCash === 0 && paidOnline === 0 && amount > returnAmount) {
+    paidCash = Math.round((amount - returnAmount) * 100) / 100;
   }
 
   const customerPhone = (payload.customer_phone !== undefined || payload.phone !== undefined)
@@ -1140,6 +1152,56 @@ function updateBill(id, payload, actor = '') {
 
   if (Array.isArray(payload.line_items)) {
     saveBillLineItems(billId, payload.line_items);
+  }
+
+  // ↩️ Upsert linked Maal Wapsi / Sale Return if return_amount > 0
+  if (!isVoid && !isHold && partyId && category === 'sale' && returnAmount > 0) {
+    const retBillNo = `${billNumber}-RET`;
+    const existingRet = db.prepare(`SELECT id FROM wholesale_bills WHERE bill_category = 'sale_return' AND UPPER(TRIM(bill_number)) = UPPER(?) LIMIT 1`).get(retBillNo);
+    if (existingRet) {
+      db.prepare(`
+        UPDATE wholesale_bills
+        SET bill_date = ?, party_id = ?, party_snapshot_name = ?, total_amount = ?, updated_at = datetime('now', '+5 hours')
+        WHERE id = ?
+      `).run(billDate, partyId, partySnapshot, Math.round(returnAmount * 100) / 100, existingRet.id);
+    } else {
+      db.prepare(`
+        INSERT INTO wholesale_bills (
+          bill_date, bill_number, bill_category, payment_terms, party_id,
+          party_snapshot_name, customer_phone, total_amount, is_void, is_hold, photo_url, extra_photos, notes, created_by
+        )
+        VALUES (?, ?, 'sale_return', 'credit', ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
+      `).run(
+        billDate,
+        retBillNo,
+        partyId,
+        partySnapshot,
+        customerPhone,
+        Math.round(returnAmount * 100) / 100,
+        String(payload.photo_url ?? existing.photo_url).trim(),
+        nextExtraPhotosJson,
+        `Maal Wapsi / R-B (Bill #${billNumber})`,
+        actor
+      );
+    }
+  }
+
+  // 💵 Post Split Cash / Online Paid into Day Book IN if provided and not already posted
+  if (!isVoid && !isHold && partyId && paymentTerms === 'credit' && category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
+    const onlineRef = String(payload.paid_online_ref || '').trim();
+    if (paidCash > 0) {
+      const dupCash = db.prepare(`SELECT id FROM wholesale_daybook WHERE entry_date = ? AND party_id = ? AND direction = 'in' AND payment_mode = 'cash' AND reference_no = ? LIMIT 1`).get(billDate, partyId, `Bill #${billNumber}`);
+      if (!dupCash) {
+        createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'cash', amount: paidCash, party_id: partyId, reference_no: `Bill #${billNumber}`, description: `Bill #${billNumber} — Cash Paid` }, actor);
+      }
+    }
+    if (paidOnline > 0) {
+      const refVal = onlineRef || `Bill #${billNumber}`;
+      const dupOnline = db.prepare(`SELECT id FROM wholesale_daybook WHERE entry_date = ? AND party_id = ? AND direction = 'in' AND payment_mode = 'online' AND (reference_no = ? OR description LIKE ?) LIMIT 1`).get(billDate, partyId, refVal, `Bill #${billNumber}%`);
+      if (!dupOnline) {
+        createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'online', amount: paidOnline, party_id: partyId, reference_no: refVal, description: `Bill #${billNumber} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}` }, actor);
+      }
+    }
   }
 
   const updated = db.prepare(`

@@ -148,6 +148,10 @@ export default function WholesaleBillBookTab({
 
   const handleSaveEditedBill = async (updatedMc, newTotal, headerFields) => {
     if (!editingBill?.bill_id) return
+    const pCash = Number(headerFields.paid_cash) || 0
+    const pOnline = Number(headerFields.paid_online) || 0
+    const retAmt = Number(headerFields.return_amount) || 0
+    const canFinalizeHold = editingBill.is_hold && Number(newTotal) > 0 && (headerFields.party_id || headerFields.payment_terms === 'cash')
     try {
       await wsFetch(`/bills/${editingBill.bill_id}`, {
         method: 'PUT',
@@ -160,15 +164,24 @@ export default function WholesaleBillBookTab({
           party_snapshot_name: !headerFields.party_id ? (headerFields.party_name_raw || '') : '',
           customer_phone: headerFields.phone || '',
           total_amount: Number(newTotal) || 0,
+          return_amount: retAmt,
+          paid_cash: pCash,
+          paid_online: pOnline,
+          paid_online_ref: headerFields.paid_online_ref || '',
           notes: headerFields.notes ?? '',
           line_items: Array.isArray(updatedMc?.line_checks) ? updatedMc.line_checks : [],
           photo_url: editingBill.photo_url || '',
           extra_photos: editingBill.extra_photos || [],
           is_void: false,
-          is_hold: editingBill.is_hold
+          is_hold: canFinalizeHold ? false : editingBill.is_hold
         }
       })
-      addToast(`✅ Bill #${headerFields.bill_number || editingBill.bill_number} update ho gaya!`, 'success')
+      addToast(
+        canFinalizeHold
+          ? `✅ Bill #${headerFields.bill_number || editingBill.bill_number} finalized aur Ledger mein post ho gaya!`
+          : `✅ Bill #${headerFields.bill_number || editingBill.bill_number} & Ledger update ho gaya!`,
+        'success'
+      )
       setEditingBill(null)
       await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
     } catch (err) {
