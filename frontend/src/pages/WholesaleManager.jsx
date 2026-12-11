@@ -615,6 +615,7 @@ export default function WholesaleManager() {
             defaultType: type,
             onCreated
           })}
+          isAdmin={isAdmin}
           isSuperAdmin={isSuperAdmin}
         />
       )}

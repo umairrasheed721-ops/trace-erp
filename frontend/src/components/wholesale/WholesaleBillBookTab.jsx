@@ -11,6 +11,7 @@ export default function WholesaleBillBookTab({
   onRefreshAll,
   onPreviewPhoto,
   onOpenNewParty,
+  isAdmin = false,
   isSuperAdmin = false
 }) {
   const [data, setData] = useState(null)
@@ -328,26 +329,26 @@ export default function WholesaleBillBookTab({
                         >
                           ✅ Finalize & Post
                         </button>
+                        {(isAdmin || isSuperAdmin) && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => openEditModal(b)}
+                            title="Edit Bill"
+                          >
+                            ✏️
+                          </button>
+                        )}
                         {isSuperAdmin && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => openEditModal(b)}
-                              title="Super Admin: Edit Bill"
-                            >
-                              ✏️
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              style={{ color: 'var(--red)' }}
-                              onClick={() => handleDeleteBill(b)}
-                              title="Super Admin: Delete Bill"
-                            >
-                              🗑️
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ color: 'var(--red)' }}
+                            onClick={() => handleDeleteBill(b)}
+                            title="Super Admin: Delete Bill"
+                          >
+                            🗑️
+                          </button>
                         )}
                       </div>
                     </td>
@@ -475,24 +476,26 @@ export default function WholesaleBillBookTab({
                       ✅ Finalize
                     </button>
                   )}
-                  {isSuperAdmin && b && (
+                  {(isAdmin || isSuperAdmin) && b && (
                     <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
                       <button
                         type="button"
                         onClick={() => openEditModal(b)}
-                        title="Super Admin: Edit Bill"
+                        title="Edit Bill"
                         style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: 700 }}
                       >
                         ✏️ Edit
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteBill(b)}
-                        title="Super Admin: Delete Bill (dubara scan ke liye)"
-                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', cursor: 'pointer', fontWeight: 700 }}
-                      >
-                        🗑️ Del
-                      </button>
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBill(b)}
+                          title="Super Admin: Delete Bill (dubara scan ke liye)"
+                          style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', cursor: 'pointer', fontWeight: 700 }}
+                        >
+                          🗑️ Del
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -655,7 +658,7 @@ export default function WholesaleBillBookTab({
           onClose={() => setEditingBill(null)}
           onOpenNewParty={onOpenNewParty}
           onApplyCorrection={handleSaveEditedBill}
-          onDeleteBill={async () => {
+          onDeleteBill={isSuperAdmin ? async () => {
             await handleDeleteBill({
               id: editingBill.bill_id,
               bill_number: editingBill.bill_number,
@@ -663,7 +666,7 @@ export default function WholesaleBillBookTab({
               total_amount: editingBill.math_check?.written_new_bill_total || 0
             })
             setEditingBill(null)
-          }}
+          } : null}
         />
       )}
     </div>
