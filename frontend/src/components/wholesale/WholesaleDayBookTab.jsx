@@ -8,6 +8,7 @@ import {
 } from './wholesaleHelpers'
 import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
+import { WholesaleZoomableImage } from './WholesalePhotoViewer'
 
 export default function WholesaleDayBookTab({
   selectedDate,
@@ -444,14 +445,12 @@ export default function WholesaleDayBookTab({
                 )}
               </div>
             </div>
-            <div style={{ maxHeight: '68vh', overflow: 'auto', borderRadius: 8, border: '1px solid var(--border)' }}>
-              <img
-                src={activeSheet.photo_url}
-                alt="Physical Day Book Register"
-                style={{ width: '100%', display: 'block', cursor: 'zoom-in' }}
-                onClick={() => onPreviewPhoto(activeSheet.photo_url, `Register ${fmtDate(selectedDate)}`)}
-              />
-            </div>
+            <WholesaleZoomableImage
+              src={activeSheet.photo_url}
+              alt="Physical Day Book Register"
+              maxHeight="68vh"
+              onOpenFullscreen={() => onPreviewPhoto(activeSheet.photo_url, `Register ${fmtDate(selectedDate)}`, sheets.map((s) => s.photo_url))}
+            />
           </div>
         )}
 

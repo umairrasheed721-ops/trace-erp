@@ -7,6 +7,7 @@ import {
   compressImageToBase64
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
+import { WholesaleZoomableImage } from './WholesalePhotoViewer'
 
 export default function WholesaleDayBookAiModal({
   selectedDate,
@@ -384,21 +385,14 @@ export default function WholesaleDayBookAiModal({
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: photoUrl ? 'minmax(260px, 34%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
               {photoUrl && (
-                <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', position: 'sticky', top: 0 }}>
-                  <div style={{ padding: '6px 10px', background: 'var(--bg-elevated)', fontSize: '0.73rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontWeight: 700 }}>📖 Register Page</span>
-                    {onPreviewPhoto && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ padding: '2px 7px', fontSize: '0.68rem' }}
-                        onClick={() => onPreviewPhoto(photoUrl, `Day Book Page — ${fmtDate(entryDate)}`)}
-                      >
-                        🔍 Zoom
-                      </button>
-                    )}
-                  </div>
-                  <img src={photoUrl} alt="Register Page" style={{ width: '100%', display: 'block', maxHeight: '68vh', objectFit: 'contain' }} />
+                <div style={{ position: 'sticky', top: 0 }}>
+                  <WholesaleZoomableImage
+                    src={photoUrl}
+                    alt="Register Page"
+                    maxHeight="68vh"
+                    headerLeft={<span style={{ fontWeight: 700, fontSize: '0.73rem' }}>📖 Register Page</span>}
+                    onOpenFullscreen={onPreviewPhoto ? () => onPreviewPhoto(photoUrl, `Day Book Page — ${fmtDate(entryDate)}`) : null}
+                  />
                 </div>
               )}
 

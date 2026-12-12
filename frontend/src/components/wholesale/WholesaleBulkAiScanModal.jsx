@@ -7,6 +7,7 @@ import {
   compressImageToBase64
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
+import { WholesaleZoomableImage } from './WholesalePhotoViewer'
 
 function countSameLenDigitDiff(a, b) {
   const sa = String(Math.round(Number(a) || 0))
@@ -37,7 +38,6 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
     return out
   }, [data])
   const [activePageIdx, setActivePageIdx] = useState(0)
-  const [photoZoom, setPhotoZoom] = useState(false)
   const photo = allPhotos[Math.min(activePageIdx, Math.max(0, allPhotos.length - 1))] || ''
 
   const [billNumber, setBillNumber] = useState(() => data?.bill_number || '')
@@ -341,52 +341,41 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
 
         <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(260px, 38%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
           {photo && (
-            <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: '72vh', position: 'sticky', top: 0, display: 'flex', flexDirection: 'column', background: '#0f172a' }}>
-              <div style={{ padding: '6px 10px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                {allPhotos.length > 1 ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                    <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 7px', fontSize: '0.7rem' }} disabled={activePageIdx <= 0} onClick={() => setActivePageIdx((i) => Math.max(0, i - 1))}>◀ Prev</button>
-                    {allPhotos.map((_, pIdx) => (
-                      <button
-                        key={pIdx}
-                        type="button"
-                        onClick={() => setActivePageIdx(pIdx)}
-                        style={{
-                          padding: '2px 8px',
-                          borderRadius: 5,
-                          fontSize: '0.7rem',
-                          fontWeight: activePageIdx === pIdx ? 800 : 600,
-                          cursor: 'pointer',
-                          border: activePageIdx === pIdx ? '1px solid #8b5cf6' : '1px solid var(--border)',
-                          background: activePageIdx === pIdx ? '#8b5cf6' : 'var(--bg-card)',
-                          color: activePageIdx === pIdx ? '#fff' : 'var(--text-secondary)'
-                        }}
-                      >
-                        Pg {pIdx + 1}
-                      </button>
-                    ))}
-                    <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 7px', fontSize: '0.7rem' }} disabled={activePageIdx >= allPhotos.length - 1} onClick={() => setActivePageIdx((i) => Math.min(allPhotos.length - 1, i + 1))}>Next ▶</button>
-                  </div>
-                ) : (
-                  <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)' }}>📄 Page 1 of 1</span>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ padding: '2px 7px', fontSize: '0.7rem' }}
-                  onClick={() => setPhotoZoom((z) => !z)}
-                >
-                  {photoZoom ? '🔍 Fit' : '🔍 Zoom'}
-                </button>
-              </div>
-              <div style={{ overflow: 'auto', maxHeight: '64vh' }}>
-                <img
-                  src={photo}
-                  alt={`Bill Parchi Page ${activePageIdx + 1}`}
-                  onClick={() => setPhotoZoom((z) => !z)}
-                  style={{ width: photoZoom ? '160%' : '100%', display: 'block', objectFit: 'contain', cursor: photoZoom ? 'zoom-out' : 'zoom-in', transition: 'width 0.15s ease' }}
-                />
-              </div>
+            <div style={{ position: 'sticky', top: 0 }}>
+              <WholesaleZoomableImage
+                src={photo}
+                alt={`Bill Parchi Page ${activePageIdx + 1}`}
+                maxHeight="66vh"
+                headerLeft={
+                  allPhotos.length > 1 ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 7px', fontSize: '0.7rem' }} disabled={activePageIdx <= 0} onClick={() => setActivePageIdx((i) => Math.max(0, i - 1))}>◀</button>
+                      {allPhotos.map((_, pIdx) => (
+                        <button
+                          key={pIdx}
+                          type="button"
+                          onClick={() => setActivePageIdx(pIdx)}
+                          style={{
+                            padding: '2px 7px',
+                            borderRadius: 5,
+                            fontSize: '0.68rem',
+                            fontWeight: activePageIdx === pIdx ? 800 : 600,
+                            cursor: 'pointer',
+                            border: activePageIdx === pIdx ? '1px solid #8b5cf6' : '1px solid var(--border)',
+                            background: activePageIdx === pIdx ? '#8b5cf6' : 'var(--bg-card)',
+                            color: activePageIdx === pIdx ? '#fff' : 'var(--text-secondary)'
+                          }}
+                        >
+                          Pg {pIdx + 1}
+                        </button>
+                      ))}
+                      <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 7px', fontSize: '0.7rem' }} disabled={activePageIdx >= allPhotos.length - 1} onClick={() => setActivePageIdx((i) => Math.min(allPhotos.length - 1, i + 1))}>▶</button>
+                    </div>
+                  ) : (
+                    <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)' }}>📄 Page 1/1</span>
+                  )
+                }
+              />
             </div>
           )}
 
@@ -1872,15 +1861,13 @@ export default function WholesaleBulkAiScanModal({
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(320px, 1.15fr) 1fr', gap: 18, padding: 18, alignItems: 'start' }}>
                 {/* Left: Large Readable Bill Photo + Strip */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ background: '#0f172a', borderRadius: 12, border: '1px solid var(--border)', padding: 8, textAlign: 'center' }}>
-                    <img
-                      src={r.photo_url || r.previewUrl}
-                      alt={r.fileName}
-                      onClick={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`, r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean))}
-                      style={{ width: '100%', maxHeight: '58vh', objectFit: 'contain', borderRadius: 8, cursor: 'zoom-in', display: 'block', margin: '0 auto' }}
-                      title="Click kar ke full screen zoom karein"
-                    />
-                  </div>
+                  <WholesaleZoomableImage
+                    src={r.photo_url || r.previewUrl}
+                    alt={r.fileName}
+                    maxHeight="58vh"
+                    headerLeft={<span style={{ fontSize: '0.72rem', fontWeight: 700 }}>📄 Bill #{r.bill_number || r.fileName}</span>}
+                    onOpenFullscreen={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`, r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean))}
+                  />
                   {/* Mini Bill Strip */}
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {rows.map((item, i) => {
