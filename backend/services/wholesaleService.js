@@ -2817,12 +2817,21 @@ PHYSICAL REGISTER LAYOUT & STRICT HORIZONTAL ROW-ALIGNMENT RULES (CRITICAL — Z
    - NEVER MERGE TWO ADJACENT LINES' URDU NAMES into one entry (never output "Name1 — Name2")! If Line 1 has amount 200000 + ref MA + Urdu name on Line 1, and Line 2 below has amount 40000 + ref H + Urdu name on Line 2, keep Line 1's Urdu name ONLY on row_no 1 and Line 2's Urdu name ONLY on row_no 2. Merging two lines shifts every subsequent row by 1 line — verify before outputting that each party_name_raw sits on the exact same horizontal ruled line as its amount!
 3. URDU HANDWRITING MATCHING:
    - Names in "تفصیل آمدن" and "تفصیل خرچ" are mostly handwritten in Urdu Nastaliq/Shikasta while database names are in Roman Urdu / English (e.g. "الجنت ٹریڈ سینٹر" = "Al-Jannat Trade Centre", "ضمیر صاحب" / "ناصر صاحب" = "Zameer Panorama" / "Nasir SHB", "اربن سٹون" = "Urban Stone", "سٹائلش" = "Stylish (wahcantt)", "حاکم ٹانڈہ" = "Al-Hakim", "سٹار کلب" = "Star Club Panorama", "توکل" = "Tawakal Trader", "نعمان" = "Numan Malik", "سہارا" = "Sahara Tex"). Phonetically transliterate Urdu script AND check the Learned Dictionary above so matched_party_id is accurate on the first go. Put ONLY that single line's handwritten name in "party_name_raw".
-4. MODE & REFERENCE ("صفحہ" COLUMN):
-   - If "صفحہ" column on that line is EMPTY/blank, set "payment_mode": "cash" and "reference_no": "".
-   - If "صفحہ" column has ANY account/bank/vendor reference code (e.g. "MA", "H", "MR", "MH", "JH", "Mi", "RDF", "توکل", "نعمان", "سہارا", "K-Tex", "SW", "AR", "CYAN", "TSH"), set "payment_mode": "online" and put that exact code in "reference_no".
+4. MODE & REFERENCE ("صفحہ" COLUMN) — CRITICAL IN vs OUT MIRROR LOGIC:
+   - RIGHT PAGE ("in" / تفصیل آمدن):
+     * "تفصیل آمدن" (Main Head) = CUSTOMER / Source Party or 4-digit Cash Bill # (match "matched_party_id" to customer/cash_customer/both).
+     * "صفحہ" (Reference) = Bank/Personal Account ("MA", "H", "MR", "MH", "JH", "Mi") OR Vendor Account ("RDF", "S-W", "توکل", "نعمان", "سہارا", "K-Tex") where the customer deposited/transferred the money.
+   - LEFT PAGE ("out" / تفصیل خرچ):
+     * "تفصیل خرچ" (Main Head) = VENDOR / SUPPLIER Ledger Name (e.g. "RDF", "S-W", "RDR", "توکل", "نعمان", "سہارا") OR Shop/Cash Expense ("کیش دیا", "صدقہ", "فیکٹری", "دکان خرچہ", "چائے", "مزدوری", "کرایہ").
+     * ALWAYS match "matched_party_id" on OUT entries to the VENDOR/SUPPLIER ("vendor" or "both") written in "تفصیل خرچ" — NEVER match it to the customer written in "صفحہ"! For shop expenses ("صدقہ", "فیکٹری", "دکان خرچہ", "کیش دیا"), set "matched_party_id": null and put the expense label in "description".
+     * "صفحہ" (Reference on OUT side) = WHICH CUSTOMER / PARTY arranged or transferred that online payment to this Vendor (often the exact same party/bill # that was Main Head on the IN side, e.g. "برینڈ ہب", "لوگ ان", "سموک", "4567").
+     * Put that exact Urdu/English/number string from "صفحہ" into "reference_no" AND into "cross_party_name_raw" (and if it matches a customer in Existing Parties, set "cross_party_id" to that customer's ID, else null).
+   - PAYMENT MODE RULE:
+     * If "صفحہ" column on that line is EMPTY/blank, set "payment_mode": "cash", "reference_no": "", "cross_party_name_raw": "", "cross_party_id": null.
+     * If "صفحہ" column has ANY text/code/party/bill #, set "payment_mode": "online" and put that exact text in "reference_no".
    - Only use "discount" if Kassar/Rebate/Chhoot/Discount is explicitly written.
    - If "تفصیل" has a 4-digit Cash Bill # (like "4682", "4702", "4705"), set matched_party_id: null and put "Bill #4702" in "description".
-   - For Shop Expenses (Chai, Mazdoori, Bilty, Kiraya, دکان خرچ), set matched_party_id: null and put clear label in "description".
+   - For Shop Expenses (Chai, Mazdoori, Bilty, Kiraya, دکان خرچ, صدقہ, فیکٹری, کیش دیا), set matched_party_id: null and put clear label in "description".
 5. STRICT PHYSICAL REGISTER SEQUENCE:
    - First output ALL RIGHT PAGE ("in" / تفصیل آمدن) entries strictly from TOP Line #1 down to BOTTOM Line #N (row_no: 1, 2, 3...).
    - Then output ALL LEFT PAGE ("out" / تفصیل خرچ) entries strictly from TOP Line #1 down to BOTTOM Line #M (row_no: 1, 2, 3...).
@@ -2841,6 +2850,8 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
       "payment_mode": "cash" or "online" or "discount",
       "party_name_raw": "single-line handwritten party/source name on THIS exact horizontal line or ''",
       "matched_party_id": number or null,
+      "cross_party_name_raw": "for OUT online lines: handwritten customer/bill ref in صفحہ column who sent payment, else ''",
+      "cross_party_id": number or null,
       "description": "short Urdu/English note, Bill #, or expense detail"
     }
   ],
@@ -2902,6 +2913,16 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
         aliasByKey: learnedAliases.byKey
       });
       const mp = resolved.party;
+      const crossRaw = String(e?.cross_party_name_raw || (direction === 'out' ? e?.reference_no : '') || '').trim();
+      const crossResolved = crossRaw || e?.cross_party_id
+        ? resolveAiMatchedParty({
+            matchedPartyId: e?.cross_party_id,
+            partyNameRaw: crossRaw,
+            partyMap,
+            aliasByKey: learnedAliases.byKey
+          })
+        : { party: null, learned: false };
+      const cp = crossResolved.party;
       if (direction === 'in') calcIn += amount;
       else calcOut += amount;
       return {
@@ -2912,12 +2933,116 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
         party_name_raw: String(e?.party_name_raw || '').trim(),
         matched_party_name: mp ? mp.name : '',
         learned_match: resolved.learned,
+        cross_party_id: cp ? String(cp.id) : '',
+        cross_party_name_raw: crossRaw,
+        cross_party_name: cp ? cp.name : '',
         amount: String(amount),
         reference_no: String(e?.reference_no || '').trim(),
-        description: String(e?.description || '').trim()
+        description: String(e?.description || '').trim(),
+        cross_check: null
       };
     })
     .filter(Boolean);
+
+  // Automatic IN <-> OUT Cross-Checking for OUT entries with Customer/Bill Reference in صفحہ
+  const inEntries = entries.filter((x) => x.direction === 'in');
+  const outEntries = entries.filter((x) => x.direction === 'out');
+  const usedInUids = new Set();
+  let crossMatchedCount = 0;
+  let crossIssueCount = 0;
+
+  const normToken = (s) => normalizeAiAliasKey(s).replace(/[^a-z0-9\u0600-\u06FF]/g, '');
+  const extractDigits = (s) => {
+    const m = String(s || '').match(/\b(\d{3,6})\b/);
+    return m ? m[1] : '';
+  };
+
+  for (const outRow of outEntries) {
+    const refText = outRow.cross_party_name_raw || outRow.reference_no;
+    if (!refText || outRow.payment_mode !== 'online') continue;
+
+    const outVendorNorm = normToken(outRow.matched_party_name || outRow.party_name_raw);
+    const outRefNorm = normToken(refText);
+    const outRefDigits = extractDigits(refText);
+    const outAmt = Number(outRow.amount) || 0;
+
+    // Score candidate IN entries
+    let bestIn = null;
+    let bestScore = 0;
+    for (const inRow of inEntries) {
+      if (usedInUids.has(inRow.uid)) continue;
+      let score = 0;
+      const inPartyNorm = normToken(inRow.matched_party_name || inRow.party_name_raw);
+      const inRawNorm = normToken(inRow.party_name_raw);
+      const inDescDigits = extractDigits(`${inRow.description} ${inRow.party_name_raw}`);
+      const inRefNorm = normToken(inRow.reference_no);
+
+      if (outRow.cross_party_id && inRow.party_id && outRow.cross_party_id === inRow.party_id) {
+        score += 50;
+      } else if (outRefDigits && inDescDigits && outRefDigits === inDescDigits) {
+        score += 45;
+      } else if (outRefNorm && (inRawNorm === outRefNorm || inPartyNorm.includes(outRefNorm) || outRefNorm.includes(inRawNorm))) {
+        score += 40;
+      }
+
+      if (score === 0) continue;
+
+      if (inRefNorm && outVendorNorm && (outVendorNorm.includes(inRefNorm) || inRefNorm.includes(outVendorNorm))) {
+        score += 25;
+      }
+      const inAmt = Number(inRow.amount) || 0;
+      if (Math.abs(inAmt - outAmt) <= 1) {
+        score += 25;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestIn = inRow;
+      }
+    }
+
+    if (bestIn) {
+      usedInUids.add(bestIn.uid);
+      const inAmt = Number(bestIn.amount) || 0;
+      const inLabel = bestIn.matched_party_name || bestIn.party_name_raw || bestIn.description || refText;
+      if (Math.abs(inAmt - outAmt) <= 1) {
+        outRow.cross_check = {
+          status: 'matched',
+          matched_uid: bestIn.uid,
+          label: `✅ Cross-Checked: IN "${inLabel}" (Rs. ${fmtNum(inAmt)})`
+        };
+        bestIn.cross_check = {
+          status: 'matched',
+          matched_uid: outRow.uid,
+          label: `✅ Cross-Checked: OUT "${outRow.matched_party_name || outRow.party_name_raw}"`
+        };
+        crossMatchedCount += 1;
+      } else {
+        outRow.cross_check = {
+          status: 'amount_mismatch',
+          matched_uid: bestIn.uid,
+          label: `⚠️ Amount Farq: OUT Rs. ${fmtNum(outAmt)} vs IN "${inLabel}" Rs. ${fmtNum(inAmt)}`
+        };
+        bestIn.cross_check = {
+          status: 'amount_mismatch',
+          matched_uid: outRow.uid,
+          label: `⚠️ Amount Farq: IN Rs. ${fmtNum(inAmt)} vs OUT "${outRow.matched_party_name || outRow.party_name_raw}" Rs. ${fmtNum(outAmt)}`
+        };
+        crossIssueCount += 1;
+      }
+    } else if (inEntries.length > 0) {
+      const partyLabel = outRow.cross_party_name || refText;
+      outRow.cross_check = {
+        status: 'unmatched',
+        matched_uid: null,
+        label: `🔍 IN Side Par Missing: "${partyLabel}" ki matching IN entry is page par nahi mili`
+      };
+      crossIssueCount += 1;
+    }
+  }
+
+  const crossCheckSummary = (crossMatchedCount > 0 || crossIssueCount > 0)
+    ? `🔗 Cross-Check: ${crossMatchedCount} Matched${crossIssueCount > 0 ? ` | ⚠️ ${crossIssueCount} Issue/Missing` : ''}`
+    : '';
 
   calcIn = Math.round(calcIn * 100) / 100;
   calcOut = Math.round(calcOut * 100) / 100;
@@ -2944,7 +3069,10 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
     math_ok: mismatches.length === 0 && entries.length > 0,
     math_summary: mismatches.length > 0
       ? mismatches.join(' | ')
-      : `✅ ${entries.length} Entries Detected (IN: Rs. ${fmtNum(calcIn)} | OUT: Rs. ${fmtNum(calcOut)})`,
+      : `✅ ${entries.length} Entries Detected (IN: Rs. ${fmtNum(calcIn)} | OUT: Rs. ${fmtNum(calcOut)})${crossCheckSummary ? ` • ${crossCheckSummary}` : ''}`,
+    cross_check_summary: crossCheckSummary,
+    cross_matched_count: crossMatchedCount,
+    cross_issue_count: crossIssueCount,
     entries
   };
 }
@@ -2952,7 +3080,7 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
 const NON_PARTY_ALIAS_STOPWORDS = new Set([
   'walk-in', 'walk in', 'walkin', 'cash', 'general', 'shop kharch', 'kharch',
   'dukan kharch', 'expense', 'shop expense', 'chai', 'tea', 'mazdoori', 'kiraya',
-  'دکان خرچ', 'دوکان خرچ', 'خرچ', 'چائے', 'مزدوری', 'کرایہ', 'نقد'
+  'دکان خرچ', 'دوکان خرچ', 'دکان خرچہ', 'دوکان خرچہ', 'خرچ', 'چائے', 'مزدوری', 'کرایہ', 'نقد', 'صدقہ', 'فیکٹری', 'کیش دیا'
 ]);
 
 function normalizeAiAliasKey(raw) {

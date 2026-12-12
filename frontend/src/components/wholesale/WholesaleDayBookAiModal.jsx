@@ -27,6 +27,7 @@ export default function WholesaleDayBookAiModal({
   const [entryDate, setEntryDate] = useState(selectedDate)
   const [writtenIn, setWrittenIn] = useState(0)
   const [writtenOut, setWrittenOut] = useState(0)
+  const [crossCheckSummary, setCrossCheckSummary] = useState('')
   const [attachAsSheet, setAttachAsSheet] = useState(!initialSheet)
   const [entries, setEntries] = useState([])
   const [reviewMode, setReviewMode] = useState('step') // 'step' | 'list'
@@ -51,14 +52,22 @@ export default function WholesaleDayBookAiModal({
       if (d.detected_date) setEntryDate(d.detected_date)
       setWrittenIn(Number(d.written_total_in) || 0)
       setWrittenOut(Number(d.written_total_out) || 0)
+      setCrossCheckSummary(d.cross_check_summary || '')
       const batchBase = ((existingSheets?.length || 0) + 1) * 1000
       setEntries(
         (d.entries || []).map((e, idx) => {
           const ref = String(e.reference_no || '').trim()
+          const crossPartyName = String(e.cross_party_name || '').trim()
           const desc = String(e.description || '').trim()
-          const mergedDesc = ref && !desc.toLowerCase().includes(ref.toLowerCase())
-            ? (desc ? `${ref} — ${desc}` : ref)
-            : desc
+          let mergedDesc = desc
+          if (e.direction === 'out' && crossPartyName) {
+            const refTag = ref && ref !== crossPartyName ? `Via ${crossPartyName} (${ref})` : `Via ${crossPartyName}`
+            mergedDesc = desc && !desc.toLowerCase().includes(crossPartyName.toLowerCase())
+              ? `${refTag} — ${desc}`
+              : (desc || refTag)
+          } else if (ref && !desc.toLowerCase().includes(ref.toLowerCase())) {
+            mergedDesc = desc ? `${ref} — ${desc}` : ref
+          }
           return {
             ...e,
             seq_no: batchBase + idx + 1,
@@ -420,6 +429,11 @@ export default function WholesaleDayBookAiModal({
                           </span>
                           {isSaved && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--green)', background: 'rgba(34,197,94,0.12)', padding: '2px 8px', borderRadius: 6 }}>✅ Saved</span>}
                           {row.status === 'error' && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--red)' }}>⚠️ {row.error}</span>}
+                          {crossCheckSummary && (
+                            <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#6366f1', background: 'rgba(99,102,241,0.1)', padding: '2px 8px', borderRadius: 6 }}>
+                              {crossCheckSummary}
+                            </span>
+                          )}
                         </div>
                         <div style={{ display: 'flex', gap: 6 }}>
                           <button type="button" className="btn btn-secondary btn-sm" disabled={safeIdx === 0} onClick={() => setStepIdx((i) => Math.max(0, i - 1))}>⬅️ Prev</button>
@@ -448,9 +462,38 @@ export default function WholesaleDayBookAiModal({
                           <input type="number" className="form-input" value={row.amount} disabled={isSaved} onChange={(e) => updateEntry(row.uid, { amount: e.target.value })} style={{ fontWeight: 700 }} />
                         </div>
                         <div>
-                          <label className="form-label" style={{ fontSize: '0.72rem' }}>Reference / Account (صفحہ)</label>
-                          <input className="form-input" value={row.reference_no || ''} disabled={isSaved} placeholder="e.g. MA, H, MR, Tawakkal" onChange={(e) => updateEntry(row.uid, { reference_no: e.target.value })} />
+                          <label className="form-label" style={{ fontSize: '0.72rem' }}>
+                            {row.direction === 'out' ? 'Lagwaya By / Ref (صفحہ)' : 'Reference / Account (صفحہ)'}
+                          </label>
+                          <input className="form-input" value={row.reference_no || ''} disabled={isSaved} placeholder={row.direction === 'out' ? 'e.g. Brand Hub, Smoke, 4567' : 'e.g. MA, H, MR, RDF'} onChange={(e) => updateEntry(row.uid, { reference_no: e.target.value })} />
+                          {row.direction === 'out' && (row.cross_party_name || row.cross_party_name_raw) && (
+                            <div style={{ marginTop: 4, fontSize: '0.7rem', fontWeight: 700, color: '#0ea5e9' }}>
+                              👤 Lagwaya by: {row.cross_party_name || row.cross_party_name_raw}
+                            </div>
+                          )}
                         </div>
+                        {row.cross_check && (
+                          <div style={{
+                            gridColumn: '1 / -1',
+                            padding: '6px 10px',
+                            borderRadius: 8,
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            background: row.cross_check.status === 'matched'
+                              ? 'rgba(34,197,94,0.12)'
+                              : row.cross_check.status === 'amount_mismatch'
+                                ? 'rgba(239,68,68,0.12)'
+                                : 'rgba(245,158,11,0.12)',
+                            color: row.cross_check.status === 'matched'
+                              ? 'var(--green)'
+                              : row.cross_check.status === 'amount_mismatch'
+                                ? 'var(--red)'
+                                : '#d97706',
+                            border: `1px solid ${row.cross_check.status === 'matched' ? 'rgba(34,197,94,0.3)' : row.cross_check.status === 'amount_mismatch' ? 'rgba(239,68,68,0.3)' : 'rgba(245,158,11,0.3)'}`
+                          }}>
+                            {row.cross_check.label}
+                          </div>
+                        )}
                         <div style={{ gridColumn: '1 / -1' }}>
                           <label className="form-label" style={{ fontSize: '0.72rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -752,6 +795,21 @@ export default function WholesaleDayBookAiModal({
                                   disabled={isSaved || isSaving}
                                   onChange={(e) => updateEntry(r.uid, { description: e.target.value })}
                                 />
+                                {r.direction === 'out' && (r.cross_party_name || r.cross_party_name_raw) && (
+                                  <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#0ea5e9', marginTop: 2 }}>
+                                    👤 Lagwaya: {r.cross_party_name || r.cross_party_name_raw}
+                                  </div>
+                                )}
+                                {r.cross_check && (
+                                  <div style={{
+                                    fontSize: '0.67rem',
+                                    fontWeight: 700,
+                                    marginTop: 2,
+                                    color: r.cross_check.status === 'matched' ? 'var(--green)' : r.cross_check.status === 'amount_mismatch' ? 'var(--red)' : '#d97706'
+                                  }}>
+                                    {r.cross_check.label}
+                                  </div>
+                                )}
                                 {r.error && (
                                   <div style={{ color: 'var(--red)', fontSize: '0.68rem', fontWeight: 700, marginTop: 2 }}>{r.error}</div>
                                 )}
