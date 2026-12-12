@@ -80,6 +80,55 @@ export default function WholesaleDayBookTab({
     return direction === 'in' ? current - amt : current + amt
   }, [selectedPartyObj, amount, direction])
 
+  const { entryCounts, lineRankById } = useMemo(() => {
+    const counts = {
+      inTotal: 0,
+      outTotal: 0,
+      cashIn: 0,
+      onlineIn: 0,
+      cashOut: 0,
+      onlineOut: 0,
+      cashTotal: 0,
+      onlineTotal: 0,
+      discountTotal: 0,
+      crossTotal: 0,
+      partyTotal: 0,
+      generalTotal: 0,
+      verifiedTotal: 0,
+      pendingTotal: 0
+    }
+    const rankMap = new Map()
+    let inLine = 0
+    let outLine = 0
+    for (const e of entries) {
+      const isOut = e.direction === 'out'
+      if (isOut) {
+        counts.outTotal += 1
+        outLine += 1
+        rankMap.set(e.id, { dir: 'OUT', lineNo: outLine })
+        if (e.payment_mode === 'cash') counts.cashOut += 1
+        else if (e.payment_mode === 'online' || e.payment_mode === 'cross') counts.onlineOut += 1
+      } else {
+        counts.inTotal += 1
+        inLine += 1
+        rankMap.set(e.id, { dir: 'IN', lineNo: inLine })
+        if (e.payment_mode === 'cash') counts.cashIn += 1
+        else if (e.payment_mode === 'online' || e.payment_mode === 'cross') counts.onlineIn += 1
+      }
+      if (e.payment_mode === 'cash') counts.cashTotal += 1
+      else if (e.payment_mode === 'online') counts.onlineTotal += 1
+      else if (e.payment_mode === 'discount') counts.discountTotal += 1
+      else if (e.payment_mode === 'cross') counts.crossTotal += 1
+
+      if (e.party_id) counts.partyTotal += 1
+      else counts.generalTotal += 1
+
+      if (e.verified_by) counts.verifiedTotal += 1
+      else counts.pendingTotal += 1
+    }
+    return { entryCounts: counts, lineRankById: rankMap }
+  }, [entries])
+
   const filteredEntries = useMemo(() => {
     const list = entries.filter((e) => {
       if (dirFilter !== 'all' && e.direction !== dirFilter) return false
@@ -100,6 +149,24 @@ export default function WholesaleDayBookTab({
     })
     return sortOrder === 'desc' ? [...list].reverse() : list
   }, [entries, dirFilter, modeFilter, partyTypeFilter, verifyFilter, sortOrder, search])
+
+  const filteredStats = useMemo(() => {
+    let inCount = 0
+    let outCount = 0
+    let inSum = 0
+    let outSum = 0
+    for (const e of filteredEntries) {
+      const amt = Number(e.amount) || 0
+      if (e.direction === 'out') {
+        outCount += 1
+        outSum += amt
+      } else {
+        inCount += 1
+        inSum += amt
+      }
+    }
+    return { inCount, outCount, inSum, outSum }
+  }, [filteredEntries])
 
   const handleUploadRegisterSheet = async (file) => {
     if (!file) return
@@ -269,32 +336,60 @@ export default function WholesaleDayBookTab({
       {(isAdmin || isSuperAdmin) && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, marginBottom: 16 }}>
           <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🟢 CASH IN (VASOOLI)</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🟢 CASH IN (VASOOLI)</span>
+              <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '1px 7px', borderRadius: 10, background: 'rgba(34,197,94,0.14)', color: 'var(--green)' }}>
+                {entryCounts.cashIn} Entries
+              </span>
+            </div>
             <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{fmtRs(totals.cash_in)}</div>
           </div>
           <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(59,130,246,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE IN</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE IN</span>
+              <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '1px 7px', borderRadius: 10, background: 'rgba(59,130,246,0.14)', color: '#3b82f6' }}>
+                {entryCounts.onlineIn} Entries
+              </span>
+            </div>
             <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#3b82f6', marginTop: 4 }}>{fmtRs(totals.online_in)}</div>
           </div>
           <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🔴 CASH OUT (KHARCH/PAID)</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🔴 CASH OUT (KHARCH/PAID)</span>
+              <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '1px 7px', borderRadius: 10, background: 'rgba(239,68,68,0.14)', color: 'var(--red)' }}>
+                {entryCounts.cashOut} Entries
+              </span>
+            </div>
             <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{fmtRs(totals.cash_out)}</div>
           </div>
           <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(249,115,22,0.28)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE OUT</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏦 ONLINE OUT</span>
+              <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '1px 7px', borderRadius: 10, background: 'rgba(249,115,22,0.14)', color: '#f97316' }}>
+                {entryCounts.onlineOut} Entries
+              </span>
+            </div>
             <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#f97316', marginTop: 4 }}>{fmtRs(totals.online_out)}</div>
           </div>
           {(totals.discount_in > 0 || totals.discount_out > 0) && (
             <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(168,85,247,0.3)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏷️ KASSAR / DISCOUNT</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🏷️ KASSAR / DISCOUNT</span>
+                <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '1px 7px', borderRadius: 10, background: 'rgba(168,85,247,0.14)', color: '#a855f7' }}>
+                  {entryCounts.discountTotal} Entries
+                </span>
+              </div>
               <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#a855f7', marginTop: 4 }}>
                 {fmtRs(totals.discount_in + totals.discount_out)}
               </div>
             </div>
           )}
           <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius)', padding: '12px 16px' }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>
-              💵 NET DAYBOOK CASH ({totals.in_count || 0} IN / {totals.out_count || 0} OUT)
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>💵 NET DAYBOOK CASH</span>
+              <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '1px 7px', borderRadius: 10, background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
+                {entries.length} Total ({entryCounts.inTotal} IN / {entryCounts.outTotal} OUT)
+              </span>
             </div>
             <div style={{ fontSize: '1.2rem', fontWeight: 800, color: totals.net_daybook_cash >= 0 ? 'var(--green)' : 'var(--red)', marginTop: 4 }}>
               {fmtRs(totals.net_daybook_cash)}
@@ -659,11 +754,11 @@ export default function WholesaleDayBookTab({
 
           {/* Filter Pills */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {[
                 { id: 'all', label: `All (${entries.length})` },
-                { id: 'in', label: '🟢 IN Only' },
-                { id: 'out', label: '🔴 OUT Only' }
+                { id: 'in', label: `🟢 IN Only (${entryCounts.inTotal})` },
+                { id: 'out', label: `🔴 OUT Only (${entryCounts.outTotal})` }
               ].map((d) => (
                 <button
                   key={d.id}
@@ -678,11 +773,11 @@ export default function WholesaleDayBookTab({
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {[
-                { id: 'all', label: 'All Modes' },
-                { id: 'cash', label: '💵 Cash' },
-                { id: 'online', label: '🏦 Online' },
-                { id: 'discount', label: '🏷️ Kassar' },
-                { id: 'cross', label: '🔄 Cross' }
+                { id: 'all', label: `All Modes (${entries.length})` },
+                { id: 'cash', label: `💵 Cash (${entryCounts.cashTotal})` },
+                { id: 'online', label: `🏦 Online (${entryCounts.onlineTotal})` },
+                { id: 'discount', label: `🏷️ Kassar (${entryCounts.discountTotal})` },
+                { id: 'cross', label: `🔄 Cross (${entryCounts.crossTotal})` }
               ].map((m) => (
                 <button
                   key={m.id}
@@ -694,14 +789,14 @@ export default function WholesaleDayBookTab({
                 </button>
               ))}
               <select className="form-input" value={partyTypeFilter} onChange={(e) => setPartyTypeFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
-                <option value="all">📋 All Entries</option>
-                <option value="party">📒 Party Ledger</option>
-                <option value="general">🏪 Shop Kharch / General</option>
+                <option value="all">📋 All Entries ({entries.length})</option>
+                <option value="party">📒 Party Ledger ({entryCounts.partyTotal})</option>
+                <option value="general">🏪 Shop Kharch / General ({entryCounts.generalTotal})</option>
               </select>
               <select className="form-input" value={verifyFilter} onChange={(e) => setVerifyFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
-                <option value="all">🛡️ All Status</option>
-                <option value="verified">✅ Verified</option>
-                <option value="pending">⏳ Pending</option>
+                <option value="all">🛡️ All Status ({entries.length})</option>
+                <option value="verified">✅ Verified ({entryCounts.verifiedTotal})</option>
+                <option value="pending">⏳ Pending ({entryCounts.pendingTotal})</option>
               </select>
               <button
                 type="button"
@@ -724,10 +819,28 @@ export default function WholesaleDayBookTab({
 
           {/* Day Book Table */}
           <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+            {/* Entry Count & Filtered Totals Bar */}
+            <div style={{ padding: '8px 14px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, fontSize: '0.76rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 800, color: 'var(--text-primary)' }}>
+                  📋 Entries: {filteredEntries.length}{filteredEntries.length !== entries.length ? ` of ${entries.length}` : ''}
+                </span>
+                <span style={{ fontWeight: 700, color: 'var(--green)' }}>
+                  🟢 IN: {filteredStats.inCount} ({fmtRs(filteredStats.inSum)})
+                </span>
+                <span style={{ fontWeight: 700, color: 'var(--red)' }}>
+                  🔴 OUT: {filteredStats.outCount} ({fmtRs(filteredStats.outSum)})
+                </span>
+              </div>
+              <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                ✅ Verified: {entryCounts.verifiedTotal} • ⏳ Pending: {entryCounts.pendingTotal}
+              </span>
+            </div>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                    <th style={{ padding: '10px 10px', width: 58 }}>#</th>
                     <th style={{ padding: '10px 12px' }}>Type</th>
                     <th style={{ padding: '10px 12px' }}>Mode</th>
                     <th style={{ padding: '10px 12px' }}>Party / Head</th>
@@ -742,21 +855,35 @@ export default function WholesaleDayBookTab({
                 <tbody>
                   {filteredEntries.length === 0 ? (
                     <tr>
-                      <td colSpan={9} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
+                      <td colSpan={10} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
                         Is date par koi Day Book IN / OUT entry nahi hai.
                       </td>
                     </tr>
                   ) : (
-                    filteredEntries.map((e) => {
+                    filteredEntries.map((e, idx) => {
+                      const serialNo = sortOrder === 'asc' ? idx + 1 : filteredEntries.length - idx
+                      const regRank = lineRankById.get(e.id)
                       const linkedParty = e.party_id ? partyByIdMap.get(Number(e.party_id)) : null
                       const partyBalBadge = linkedParty ? formatBalanceBadge(linkedParty.net_balance) : null
                       const modeStyle = e.payment_mode === 'online'
                         ? { bg: 'rgba(59,130,246,0.14)', color: '#3b82f6', label: '🏦 ONLINE' }
-                        : e.payment_mode === 'discount'
-                          ? { bg: 'rgba(168,85,247,0.14)', color: '#a855f7', label: '🏷️ KASSAR' }
-                          : { bg: 'var(--bg-elevated)', color: 'var(--text-primary)', label: '💵 CASH' }
+                        : e.payment_mode === 'cross'
+                          ? { bg: 'rgba(14,165,233,0.14)', color: '#0ea5e9', label: '🔄 CROSS' }
+                          : e.payment_mode === 'discount'
+                            ? { bg: 'rgba(168,85,247,0.14)', color: '#a855f7', label: '🏷️ KASSAR' }
+                            : { bg: 'var(--bg-elevated)', color: 'var(--text-primary)', label: '💵 CASH' }
                       return (
                         <tr key={e.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                          <td style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>
+                            <div style={{ fontWeight: 800, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                              {serialNo}
+                            </div>
+                            {regRank && regRank.lineNo !== serialNo && (
+                              <div style={{ fontSize: '0.64rem', fontWeight: 700, color: regRank.dir === 'IN' ? 'var(--green)' : 'var(--red)' }}>
+                                {regRank.dir} #{regRank.lineNo}
+                              </div>
+                            )}
+                          </td>
                           <td style={{ padding: '10px 12px' }}>
                             <span
                               style={{

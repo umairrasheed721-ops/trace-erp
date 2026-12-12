@@ -174,6 +174,24 @@ export default function WholesaleDayBookAiModal({
     return { calcIn, calcOut, readyCount, savedCount, inMismatch, outMismatch }
   }, [entries, writtenIn, writtenOut])
 
+  const aiLineRankMap = useMemo(() => {
+    const map = new Map()
+    let inIdx = 0
+    let outIdx = 0
+    const inTotal = entries.filter((e) => e.direction !== 'out').length
+    const outTotal = entries.filter((e) => e.direction === 'out').length
+    for (const e of entries) {
+      if (e.direction === 'out') {
+        outIdx += 1
+        map.set(e.uid, { dir: 'OUT', lineNo: outIdx, total: outTotal })
+      } else {
+        inIdx += 1
+        map.set(e.uid, { dir: 'IN', lineNo: inIdx, total: inTotal })
+      }
+    }
+    return map
+  }, [entries])
+
   const ensureSheetAttached = async () => {
     if (!attachAsSheet || !photoUrl) return
     const targetDate = entryDate || selectedDate
@@ -417,10 +435,22 @@ export default function WholesaleDayBookAiModal({
                   return (
                     <div style={{ border: '1px solid var(--border-bright)', borderRadius: 12, padding: 16, background: 'var(--bg-surface)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           <span style={{ fontWeight: 800, fontSize: '0.95rem' }}>
                             🔍 Entry {safeIdx + 1} of {entries.length}
                           </span>
+                          {aiLineRankMap.get(row.uid) && (
+                            <span style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              padding: '2px 8px',
+                              borderRadius: 6,
+                              background: row.direction === 'out' ? 'rgba(239,68,68,0.14)' : 'rgba(34,197,94,0.14)',
+                              color: row.direction === 'out' ? 'var(--red)' : 'var(--green)'
+                            }}>
+                              {row.direction === 'out' ? '🔴 OUT' : '🟢 IN'} Line #{aiLineRankMap.get(row.uid).lineNo} / {aiLineRankMap.get(row.uid).total}
+                            </span>
+                          )}
                           {isSaved && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--green)', background: 'rgba(34,197,94,0.12)', padding: '2px 8px', borderRadius: 6 }}>✅ Saved</span>}
                           {row.status === 'error' && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--red)' }}>⚠️ {row.error}</span>}
                           {crossCheckSummary && (
@@ -669,6 +699,7 @@ export default function WholesaleDayBookAiModal({
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                       <thead>
                         <tr style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'left' }}>
+                          <th style={{ padding: '8px 8px', width: 56 }}>#</th>
                           <th style={{ padding: '8px 8px', width: 92 }}>IN / OUT</th>
                           <th style={{ padding: '8px 8px', width: 105 }}>Mode</th>
                           <th style={{ padding: '8px 8px', minWidth: 185 }}>Party / Walk-in</th>
@@ -678,9 +709,10 @@ export default function WholesaleDayBookAiModal({
                         </tr>
                       </thead>
                       <tbody>
-                        {entries.map((r) => {
+                        {entries.map((r, rIdx) => {
                           const isSaved = r.status === 'saved'
                           const isSaving = r.status === 'saving'
+                          const lr = aiLineRankMap.get(r.uid)
                           return (
                             <tr
                               key={r.uid}
@@ -690,6 +722,14 @@ export default function WholesaleDayBookAiModal({
                                 opacity: isSaved ? 0.72 : 1
                               }}
                             >
+                              <td style={{ padding: '6px 8px', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+                                <div style={{ fontWeight: 800, fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{rIdx + 1}</div>
+                                {lr && lr.lineNo !== rIdx + 1 && (
+                                  <div style={{ fontSize: '0.63rem', fontWeight: 700, color: lr.dir === 'IN' ? 'var(--green)' : 'var(--red)' }}>
+                                    {lr.dir} #{lr.lineNo}
+                                  </div>
+                                )}
+                              </td>
                               <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
                                 <select
                                   className="form-select"
