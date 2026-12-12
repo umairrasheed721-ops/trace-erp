@@ -1451,6 +1451,33 @@ function createDayBookEntry(payload, actor = '') {
     learnAiPartyAlias(payload.ai_raw_name, partyId);
   }
 
+  // 🛡️ Bill # Duplicate Guard: agar bill ki Cash/Online payment pehle se auto-post ho chuki hai,
+  // to register / AI entry dobara insert karne ke bajaye usi row ko merge (ref update) karo.
+  if (paymentMode === 'cash' || paymentMode === 'online') {
+    const billMatch = `${description} ${refNo}`.match(/Bill\s*#\s*(\d{3,6})/i);
+    const isAutoRow = /^Bill #\d+ — .* Paid/.test(description);
+    if (billMatch && !isAutoRow) {
+      const existingAuto = db.prepare(`
+        SELECT id, reference_no FROM wholesale_daybook
+        WHERE entry_date = ? AND direction = ? AND ABS(amount - ?) < 0.01
+          AND description LIKE ?
+          AND (? IS NULL OR party_id = ?)
+        LIMIT 1
+      `).get(entryDate, direction, roundedAmt, `Bill #${billMatch[1]} — %Paid%`, partyId, partyId);
+      if (existingAuto) {
+        if (refNo && !/^Bill\s*#/i.test(refNo) && /^Bill #/i.test(String(existingAuto.reference_no || ''))) {
+          db.prepare('UPDATE wholesale_daybook SET reference_no = ? WHERE id = ?').run(refNo, existingAuto.id);
+        }
+        return db.prepare(`
+          SELECT w.*, COALESCE(p.name, '') AS party_name, 1 AS merged_duplicate
+          FROM wholesale_daybook w
+          LEFT JOIN wholesale_parties p ON p.id = w.party_id
+          WHERE w.id = ?
+        `).get(existingAuto.id);
+      }
+    }
+  }
+
   if (paymentMode === 'cross') {
     const fromParty = db.prepare('SELECT name FROM wholesale_parties WHERE id = ?').get(partyId);
     const toParty = db.prepare('SELECT name FROM wholesale_parties WHERE id = ?').get(toPartyId);

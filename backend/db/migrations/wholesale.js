@@ -402,5 +402,43 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #19 (bill financial breakdown) failed:', e.message);
     }
+  },
+
+  // 20. Auto-heal duplicate Day Book rows: register/AI-scanned "Bill #N" entry duplicating the bill's auto-posted "Bill #N — Cash/Online Paid" row
+  (db) => {
+    try {
+      const autoRows = db.prepare(`
+        SELECT id, entry_date, direction, amount, description, reference_no
+        FROM wholesale_daybook
+        WHERE description LIKE 'Bill #% — % Paid%'
+      `).all();
+      let healed = 0;
+      const findDup = db.prepare(`
+        SELECT id, reference_no FROM wholesale_daybook
+        WHERE id != ? AND entry_date = ? AND direction = ? AND ABS(amount - ?) < 0.01
+          AND description NOT LIKE 'Bill #% — % Paid%'
+          AND (party_id IS NULL OR party_id = (SELECT party_id FROM wholesale_daybook WHERE id = ?))
+          AND (description LIKE ? OR reference_no LIKE ?)
+      `);
+      const delStmt = db.prepare('DELETE FROM wholesale_daybook WHERE id = ?');
+      const updRef = db.prepare('UPDATE wholesale_daybook SET reference_no = ? WHERE id = ?');
+      for (const a of autoRows) {
+        const m = String(a.description).match(/Bill #(\d+)/);
+        if (!m) continue;
+        const like = `%Bill #${m[1]}%`;
+        const dups = findDup.all(a.id, a.entry_date, a.direction, a.amount, a.id, like, like);
+        for (const d of dups) {
+          const dupRef = String(d.reference_no || '').trim();
+          if (dupRef && !/^Bill #/i.test(dupRef) && /^Bill #/i.test(String(a.reference_no || ''))) {
+            updRef.run(dupRef, a.id);
+          }
+          delStmt.run(d.id);
+          healed += 1;
+        }
+      }
+      if (healed > 0) console.log(`✅ [Wholesale Migration #20] Auto-healed ${healed} duplicate Bill # Day Book entries.`);
+    } catch (e) {
+      console.error('Wholesale Migration #20 (daybook bill duplicates) failed:', e.message);
+    }
   }
 ];
