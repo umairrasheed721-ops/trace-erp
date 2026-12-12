@@ -555,6 +555,7 @@ export default function WholesaleDayBookTab({
                   <WholesalePartySearchSelect
                     parties={parties}
                     value={partyId}
+                    prioritizeTypes={direction === 'out' && paymentMode !== 'cross' ? ['vendor', 'both'] : ['customer', 'both']}
                     emptyLabel={
                       paymentMode === 'cross'
                         ? '— From Party (Jis ne bheji) —'
@@ -572,6 +573,7 @@ export default function WholesaleDayBookTab({
                     <WholesalePartySearchSelect
                       parties={parties}
                       value={toPartyId}
+                      prioritizeTypes={['vendor', 'both']}
                       emptyLabel="— Select To Party (Vendor / Receiver) —"
                       onChange={(val) => setToPartyId(val)}
                     />
@@ -948,6 +950,7 @@ export default function WholesaleDayBookTab({
                 <WholesalePartySearchSelect
                   parties={parties}
                   value={editingEntry.party_id || ''}
+                  prioritizeTypes={editingEntry.direction === 'out' ? ['vendor', 'both'] : ['customer', 'both']}
                   emptyLabel="— General Cash / Shop Expense —"
                   onChange={(val) => setEditingEntry({ ...editingEntry, party_id: val ? Number(val) : null })}
                 />

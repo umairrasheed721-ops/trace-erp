@@ -114,6 +114,7 @@ export default function WholesalePartySearchSelect({
   disabled = false,
   compact = false,
   showBalance = true,
+  prioritizeTypes = [],
   style = {}
 }) {
   const [open, setOpen] = useState(false)
@@ -132,9 +133,16 @@ export default function WholesalePartySearchSelect({
   )
 
   const results = useMemo(() => {
+    const prioSet = new Set(Array.isArray(prioritizeTypes) ? prioritizeTypes : [])
     const rawQ = query.trim().toLowerCase()
     if (!rawQ) {
-      return parties.slice(0, 120).map((p) => ({ party: p, score: 100, fuzzy: false }))
+      const ordered = prioSet.size > 0
+        ? [
+            ...parties.filter((p) => prioSet.has(p.party_type)),
+            ...parties.filter((p) => !prioSet.has(p.party_type))
+          ]
+        : parties
+      return ordered.slice(0, 120).map((p) => ({ party: p, score: 100, fuzzy: false }))
     }
     const normQ = phoneticNormalize(rawQ)
     const compactQ = normQ.replace(/\s+/g, '')
@@ -142,12 +150,13 @@ export default function WholesalePartySearchSelect({
     for (const p of parties) {
       const sc = scorePartyMatch(p, rawQ, normQ, compactQ)
       if (sc > 0) {
-        scored.push({ party: p, score: sc, fuzzy: sc < 72 })
+        const boost = prioSet.has(p.party_type) ? 15 : 0
+        scored.push({ party: p, score: sc + boost, fuzzy: sc < 72 })
       }
     }
     scored.sort((a, b) => b.score - a.score || (a.party.name || '').localeCompare(b.party.name || ''))
     return scored.slice(0, 60)
-  }, [parties, query])
+  }, [parties, query, prioritizeTypes])
 
   // Total navigable items: optional empty row (index 0 when allowEmpty && !query.trim()) + results
   const showEmptyOption = allowEmpty && !query.trim()

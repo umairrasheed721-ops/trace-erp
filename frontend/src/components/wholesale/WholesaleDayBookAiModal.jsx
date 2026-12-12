@@ -515,6 +515,7 @@ export default function WholesaleDayBookAiModal({
                           <WholesalePartySearchSelect
                             parties={allParties}
                             value={row.party_id || ''}
+                            prioritizeTypes={row.direction === 'out' ? ['vendor', 'both'] : ['customer', 'both']}
                             disabled={isSaved}
                             emptyLabel="— Walk-in / Shop Kharch —"
                             onChange={(val) => updateEntry(row.uid, { party_id: val ? Number(val) : null })}
@@ -684,6 +685,7 @@ export default function WholesaleDayBookAiModal({
                                 <WholesalePartySearchSelect
                                   parties={allParties}
                                   value={r.party_id || ''}
+                                  prioritizeTypes={r.direction === 'out' ? ['vendor', 'both'] : ['customer', 'both']}
                                   disabled={isSaved || isSaving}
                                   compact
                                   emptyLabel="— Walk-in / Shop Kharch —"
