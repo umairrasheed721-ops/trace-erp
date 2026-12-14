@@ -12,6 +12,7 @@ export default function WholesaleBillBookTab({
   addToast,
   onRefreshAll,
   onPreviewPhoto,
+  onOpenDayBook = null,
   onOpenNewParty,
   isAdmin = false,
   isSuperAdmin = false
@@ -966,6 +967,25 @@ export default function WholesaleBillBookTab({
                         <span style={{ padding: '2px 9px', borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border)', fontWeight: 800, color: 'var(--text-primary)' }}>
                           Total: {fmtRs(g.totalAmount)}
                         </span>
+                        {g.date !== 'unassigned' && onOpenDayBook && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenDayBook(g.date)}
+                            title={`${fmtDate(g.date)} ki Day Book open karein`}
+                            style={{
+                              padding: '3px 10px',
+                              borderRadius: 6,
+                              fontSize: '0.71rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              border: '1px solid rgba(14,165,233,0.45)',
+                              background: 'rgba(14,165,233,0.13)',
+                              color: '#0ea5e9'
+                            }}
+                          >
+                            📒 Day Book
+                          </button>
+                        )}
                         {g.date !== 'unassigned' && (() => {
                           const isDateClosed = closedDateSet.has(g.date)
                           return (

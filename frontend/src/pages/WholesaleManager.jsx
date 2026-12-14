@@ -648,6 +648,10 @@ export default function WholesaleManager() {
           addToast={addToast}
           onRefreshAll={refreshAll}
           onPreviewPhoto={openLightbox}
+          onOpenDayBook={(targetDate) => {
+            if (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) setSelectedDate(targetDate)
+            setActiveTab('daybook')
+          }}
           onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
             party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
             defaultType: type,
