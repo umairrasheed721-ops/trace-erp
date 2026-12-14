@@ -43,17 +43,18 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   }, [])
 
   const parties = data?.parties || []
+  const namedDays = useMemo(() => WEEKDAY_OPTIONS.filter((w) => Boolean(w.value)), [])
 
   const dayCounts = useMemo(() => {
     const counts = { flexible: 0 }
-    for (const d of WEEKDAY_OPTIONS) counts[d] = 0
+    for (const d of namedDays) counts[d.value] = 0
     for (const p of parties) {
       const vd = String(p.vasooli_day || '').trim()
       if (vd && counts[vd] !== undefined) counts[vd] += 1
       else counts.flexible += 1
     }
     return counts
-  }, [parties])
+  }, [parties, namedDays])
 
   const filtered = useMemo(() => {
     return parties.filter((p) => {
@@ -408,7 +409,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
         </span>
         {[
           { id: 'all', label: `All Days (${parties.length})` },
-          ...WEEKDAY_OPTIONS.map((d) => ({ id: d, label: `${d} (${dayCounts[d] || 0})` })),
+          ...namedDays.map((d) => ({ id: d.value, label: `${d.value} (${dayCounts[d.value] || 0})` })),
           { id: 'flexible', label: `🔄 Flexible / No Day (${dayCounts.flexible || 0})` }
         ].map((dp) => {
           const isToday = dp.id === data?.today_weekday
@@ -446,7 +447,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
             value={bulkDayValue}
             onChange={(e) => setBulkDayValue(e.target.value)}
           >
-            {WEEKDAY_OPTIONS.map((d) => <option key={d} value={d}>📅 {d}</option>)}
+            {namedDays.map((d) => <option key={d.value} value={d.value}>📅 {d.label}</option>)}
             <option value="__flexible__">🔄 Flexible (Unset)</option>
           </select>
           <button type="button" className="btn btn-primary btn-sm" disabled={savingBulkDay} onClick={handleBulkAssignDay}>
@@ -552,8 +553,11 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                             color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)'
                           }}
                         >
-                          <option value="">Flexible (7d+)</option>
-                          {WEEKDAY_OPTIONS.map((d) => <option key={d} value={d}>📅 {d}</option>)}
+                          {WEEKDAY_OPTIONS.map((d) => (
+                            <option key={d.value || '__flex__'} value={d.value}>
+                              {d.value ? `📅 ${d.label}` : 'Flexible (7d+)'}
+                            </option>
+                          ))}
                         </select>
                       </td>
                       <td style={{ padding: '10px 14px' }}>

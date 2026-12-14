@@ -748,7 +748,7 @@ export default function WholesalePartiesTab({
           </select>
           <select className="form-input" value={dayFilter} onChange={(e) => setDayFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
             <option value="all">📅 All Vasooli Days</option>
-            {WEEKDAY_OPTIONS.map((d) => <option key={d} value={d}>📅 {d}</option>)}
+            {WEEKDAY_OPTIONS.filter((d) => Boolean(d.value)).map((d) => <option key={d.value} value={d.value}>📅 {d.label}</option>)}
             <option value="__flexible__">🔄 Flexible / Unset</option>
           </select>
           <select className="form-input" value={phoneFilter} onChange={(e) => setPhoneFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
