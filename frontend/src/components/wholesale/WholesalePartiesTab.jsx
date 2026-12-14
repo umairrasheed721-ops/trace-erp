@@ -600,6 +600,7 @@ export default function WholesalePartiesTab({
   const [filter, setFilter] = useState('all')
   const [cityFilter, setCityFilter] = useState('all')
   const [managerFilter, setManagerFilter] = useState('all')
+  const [dayFilter, setDayFilter] = useState('all')
   const [phoneFilter, setPhoneFilter] = useState('all')
   const [sortBy, setSortBy] = useState('name')
   const [search, setSearch] = useState('')
@@ -633,7 +634,8 @@ export default function WholesalePartiesTab({
     const mgrSet = new Set()
     for (const p of parties) {
       if (p.city && String(p.city).trim()) citySet.add(String(p.city).trim())
-      if (p.assigned_manager && String(p.assigned_manager).trim()) mgrSet.add(String(p.assigned_manager).trim())
+      const mName = String(p.assigned_manager_name || p.assigned_manager || '').trim()
+      if (mName) mgrSet.add(mName)
     }
     return {
       cities: Array.from(citySet).sort((a, b) => a.localeCompare(b)),
@@ -649,8 +651,12 @@ export default function WholesalePartiesTab({
       if (filter === 'receivable' && !(p.net_balance > 0.01)) return false
       if (filter === 'payable' && !(p.net_balance < -0.01)) return false
       if (cityFilter !== 'all' && String(p.city || '').trim() !== cityFilter) return false
-      if (managerFilter === '__unassigned__' && p.assigned_manager && String(p.assigned_manager).trim()) return false
-      if (managerFilter !== 'all' && managerFilter !== '__unassigned__' && String(p.assigned_manager || '').trim() !== managerFilter) return false
+      const mName = String(p.assigned_manager_name || p.assigned_manager || '').trim()
+      if (managerFilter === '__unassigned__' && mName) return false
+      if (managerFilter !== 'all' && managerFilter !== '__unassigned__' && mName !== managerFilter) return false
+      const vDay = String(p.vasooli_day || '').trim()
+      if (dayFilter === '__flexible__' && vDay) return false
+      if (dayFilter !== 'all' && dayFilter !== '__flexible__' && vDay.toLowerCase() !== dayFilter.toLowerCase()) return false
       if (phoneFilter === 'has' && !(p.phone && String(p.phone).trim())) return false
       if (phoneFilter === 'missing' && p.phone && String(p.phone).trim()) return false
       if (search.trim()) {
@@ -659,7 +665,8 @@ export default function WholesalePartiesTab({
           (p.name || '').toLowerCase().includes(q) ||
           (p.city || '').toLowerCase().includes(q) ||
           (p.phone || '').toLowerCase().includes(q) ||
-          (p.assigned_manager || '').toLowerCase().includes(q)
+          mName.toLowerCase().includes(q) ||
+          vDay.toLowerCase().includes(q)
         )
       }
       return true
@@ -739,6 +746,11 @@ export default function WholesalePartiesTab({
             {managers.map((m) => <option key={m} value={m}>{m}</option>)}
             <option value="__unassigned__">⚠️ Unassigned</option>
           </select>
+          <select className="form-input" value={dayFilter} onChange={(e) => setDayFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+            <option value="all">📅 All Vasooli Days</option>
+            {WEEKDAY_OPTIONS.map((d) => <option key={d} value={d}>📅 {d}</option>)}
+            <option value="__flexible__">🔄 Flexible / Unset</option>
+          </select>
           <select className="form-input" value={phoneFilter} onChange={(e) => setPhoneFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
             <option value="all">📞 All Phones</option>
             <option value="has">✅ Has Phone</option>
@@ -783,7 +795,7 @@ export default function WholesalePartiesTab({
                     <td><strong>${esc(p.name)}</strong></td>
                     <td>${esc(p.city || '—')}</td>
                     <td>${esc(p.phone || '—')}</td>
-                    <td>${esc(p.assigned_manager || '—')}</td>
+                    <td>${esc(p.assigned_manager_name || p.assigned_manager || '—')}</td>
                     <td class="right ${cls}"><strong>${balLabel}</strong></td>
                     <td style="width:120px">☐</td>
                   </tr>
@@ -834,7 +846,7 @@ export default function WholesalePartiesTab({
                     Type: p.party_type || '',
                     City: p.city || '',
                     Phone: p.phone || '',
-                    Manager: p.assigned_manager || '',
+                    Manager: p.assigned_manager_name || p.assigned_manager || '',
                     'Vasooli Day': p.vasooli_day || '',
                     'Balance Amount (Rs)': Math.abs(nb),
                     'Status (LENE/DENE)': nb > 0 ? 'LENE' : nb < 0 ? 'DENE' : 'NIL',

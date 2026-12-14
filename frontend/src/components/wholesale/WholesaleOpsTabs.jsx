@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
+  WEEKDAY_OPTIONS,
   todayPktDate,
   shiftPktDate,
   fmtRs,
@@ -18,8 +19,12 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
+  const [dayFilter, setDayFilter] = useState('all') // 'all' | 'Monday'..'Sunday' | 'flexible'
   const [managerFilter, setManagerFilter] = useState('all')
   const [search, setSearch] = useState('')
+  const [selectedPartyIds, setSelectedPartyIds] = useState(() => new Set())
+  const [bulkDayValue, setBulkDayValue] = useState('Monday')
+  const [savingBulkDay, setSavingBulkDay] = useState(false)
 
   const loadVasooli = async () => {
     setLoading(true)
@@ -39,9 +44,56 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
 
   const parties = data?.parties || []
 
-  const managerGroups = useMemo(() => {
+  const dayCounts = useMemo(() => {
+    const counts = { flexible: 0 }
+    for (const d of WEEKDAY_OPTIONS) counts[d] = 0
+    for (const p of parties) {
+      const vd = String(p.vasooli_day || '').trim()
+      if (vd && counts[vd] !== undefined) counts[vd] += 1
+      else counts.flexible += 1
+    }
+    return counts
+  }, [parties])
+
+  const filtered = useMemo(() => {
+    return parties.filter((p) => {
+      // If a specific weekday/flexible pill is selected, show ALL receivables for that day (don't hide behind today's weekday)
+      if (dayFilter === 'all' && filter === 'due_today' && !p.is_due_today) return false
+      if (filter === 'stuck_15' && (Number(p.days_since_payment) || 0) < 15) return false
+      const vd = String(p.vasooli_day || '').trim()
+      if (dayFilter === 'flexible' && vd) return false
+      if (dayFilter !== 'all' && dayFilter !== 'flexible' && vd.toLowerCase() !== dayFilter.toLowerCase()) return false
+      if (managerFilter === '__unassigned' && String(p.assigned_manager_name || '').trim()) return false
+      if (managerFilter !== 'all' && managerFilter !== '__unassigned' && String(p.assigned_manager_name || '').trim() !== managerFilter) return false
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        return (
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.city || '').toLowerCase().includes(q) ||
+          (p.phone || '').toLowerCase().includes(q) ||
+          (p.assigned_manager_name || '').toLowerCase().includes(q) ||
+          vd.toLowerCase().includes(q)
+        )
+      }
+      return true
+    })
+  }, [parties, filter, dayFilter, managerFilter, search])
+
+  const allManagersList = useMemo(() => {
     const map = new Map()
     for (const p of parties) {
+      const mName = String(p.assigned_manager_name || '').trim()
+      if (!mName) continue
+      if (!map.has(mName)) map.set(mName, { name: mName, count: 0 })
+      map.get(mName).count += 1
+    }
+    return Array.from(map.values())
+  }, [parties])
+
+  // Manager share groups scoped to active Day / Filter so Monday share sends Monday's list!
+  const managerGroups = useMemo(() => {
+    const map = new Map()
+    for (const p of filtered) {
       const mName = String(p.assigned_manager_name || '').trim()
       if (!mName) continue
       if (!map.has(mName)) {
@@ -52,40 +104,69 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
       g.list.push(p)
     }
     return Array.from(map.values())
-  }, [parties])
+  }, [filtered])
 
-  const filtered = useMemo(() => {
-    return parties.filter((p) => {
-      if (filter === 'due_today' && !p.is_due_today) return false
-      if (filter === 'stuck_15' && (Number(p.days_since_payment) || 0) < 15) return false
-      if (managerFilter === '__unassigned' && String(p.assigned_manager_name || '').trim()) return false
-      if (managerFilter !== 'all' && managerFilter !== '__unassigned' && String(p.assigned_manager_name || '').trim() !== managerFilter) return false
-      if (search.trim()) {
-        const q = search.trim().toLowerCase()
-        return (
-          (p.name || '').toLowerCase().includes(q) ||
-          (p.city || '').toLowerCase().includes(q) ||
-          (p.phone || '').toLowerCase().includes(q) ||
-          (p.assigned_manager_name || '').toLowerCase().includes(q)
-        )
+  const handleUpdatePartyVasooliDay = async (partyId, nextDay) => {
+    const prevParties = parties
+    setData((prev) => prev ? {
+      ...prev,
+      parties: (prev.parties || []).map((p) => (p.id === partyId ? { ...p, vasooli_day: nextDay } : p))
+    } : prev)
+    try {
+      await wsFetch(`/parties/${partyId}`, {
+        method: 'PUT',
+        token,
+        body: { vasooli_day: nextDay }
+      })
+      addToast(`📅 Vasooli Day "${nextDay || 'Flexible'}" save ho gaya`, 'success')
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      setData((prev) => (prev ? { ...prev, parties: prevParties } : prev))
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleBulkAssignDay = async () => {
+    const ids = Array.from(selectedPartyIds)
+    if (ids.length === 0) return
+    setSavingBulkDay(true)
+    const targetVal = bulkDayValue === '__flexible__' ? '' : bulkDayValue
+    try {
+      for (const pid of ids) {
+        await wsFetch(`/parties/${pid}`, {
+          method: 'PUT',
+          token,
+          body: { vasooli_day: targetVal }
+        })
       }
-      return true
-    })
-  }, [parties, filter, managerFilter, search])
+      addToast(`✅ ${ids.length} parties ka Vasooli Day "${targetVal || 'Flexible'}" set ho gaya!`, 'success')
+      setSelectedPartyIds(new Set())
+      await loadVasooli()
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSavingBulkDay(false)
+    }
+  }
+
+  const activeDayTitle = dayFilter === 'all' ? 'All Days' : dayFilter === 'flexible' ? 'Flexible / Unset Day' : dayFilter
 
   const handleShareListToManager = async (mgr) => {
     const target = mgr.list
     if (!target || target.length === 0) return
+    const dayTagHdr = dayFilter !== 'all' ? ` (📅 Day: *${activeDayTitle}*)` : ''
     const lines = [
       `Assalam-o-Alaikum *${mgr.name}*,`,
       ``,
-      `⚠️ *TRACE WHOLESALE — Unpaid / Vasooli Follow-up List*`,
+      `⚠️ *TRACE WHOLESALE — Unpaid / Vasooli Follow-up List*${dayTagHdr}`,
       `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())}) • *${target.length} Parties*`,
       `━━━━━━━━━━━━━━━━━━━━`,
       ...target.map((p, i) => {
         const city = p.city ? ` (${p.city})` : ''
         const phone = p.phone ? ` | 📞 ${p.phone}` : ''
-        return `${i + 1}. *${p.name}*${city} — *${fmtRs(p.net_balance)}* [${p.days_since_payment}d]${phone}`
+        const vDay = p.vasooli_day ? `[${p.vasooli_day}]` : `[${p.days_since_payment}d]`
+        return `${i + 1}. *${p.name}*${city} — *${fmtRs(p.net_balance)}* ${vDay}${phone}`
       }),
       `━━━━━━━━━━━━━━━━━━━━`,
       `Baraye meharbani in parties se payment follow-up kar ke update dein. Shukriya!`
@@ -104,13 +185,13 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   }
 
   const handleCopyTeamVasooliList = () => {
-    const targetList = filtered.length > 0 ? filtered : parties
-    if (targetList.length === 0) return addToast('Koi due receivable party nahi hai', 'info')
+    const targetList = filtered
+    if (targetList.length === 0) return addToast('Is filter/day mein koi receivable party nahi hai', 'info')
 
     const total = targetList.reduce((acc, p) => acc + (Number(p.net_balance) || 0), 0)
     const lines = [
-      `📅 *TRACE WHOLESALE — WEEKLY VASOOLI LIST*`,
-      `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())})${isSuperAdmin ? ` | Total Due: *${fmtRs(total)}*` : ` | ${targetList.length} Parties`}`,
+      `📅 *TRACE WHOLESALE — ${dayFilter !== 'all' ? `${activeDayTitle.toUpperCase()} ` : 'WEEKLY '}VASOOLI LIST*`,
+      `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())}) • Day Filter: *${activeDayTitle}*${isSuperAdmin ? ` | Total Due: *${fmtRs(total)}*` : ` | ${targetList.length} Parties`}`,
       `━━━━━━━━━━━━━━━━━━━━`,
       ...targetList.map((p, i) => {
         const dayTag = p.vasooli_day ? `[${p.vasooli_day}]` : `[${p.days_since_payment}d]`
@@ -130,11 +211,13 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
     .replace(/>/g, '&gt;')
 
   const handlePrintVasooliSheet = () => {
-    const targetList = filtered.length > 0 ? filtered : parties
-    if (targetList.length === 0) return addToast('Print karne ke liye koi receivable party nahi hai', 'info')
+    const targetList = filtered
+    if (targetList.length === 0) return addToast('Print karne ke liye is filter/day mein koi receivable party nahi hai', 'info')
     const totalDue = targetList.reduce((acc, p) => acc + (Number(p.net_balance) || 0), 0)
     const todayStr = data?.today_date || todayPktDate()
-    const filterLabel = filter === 'all' ? 'All Receivables' : filter === 'stuck_15' ? 'Stuck 15+ Days' : 'Due Today / Weekly'
+    const filterLabel = dayFilter !== 'all'
+      ? `Day: ${activeDayTitle}`
+      : (filter === 'all' ? 'All Receivables' : filter === 'stuck_15' ? 'Stuck 15+ Days' : 'Due Today / Weekly')
     const mgrLabel = managerFilter === 'all' ? 'All Managers' : managerFilter === '__unassigned' ? 'Unassigned' : managerFilter
 
     const rowsHtml = targetList.map((p, idx) => `
@@ -143,8 +226,8 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
         <td><strong>${escapeHtml(p.name)}</strong></td>
         <td>${escapeHtml(p.city || '—')}</td>
         <td>${escapeHtml(p.phone || '—')}</td>
-        <td>${escapeHtml(p.assigned_manager || '—')}</td>
-        <td>${escapeHtml(p.vasooli_day || '—')} (${Number(p.days_since_payment) || 0}d)</td>
+        <td>${escapeHtml(p.assigned_manager_name || p.assigned_manager || '—')}</td>
+        <td>${escapeHtml(p.vasooli_day || 'Flexible')} (${Number(p.days_since_payment) || 0}d)</td>
         <td class="right dr"><strong>${fmtRs(p.net_balance)}</strong></td>
         <td style="width:110px"></td>
         <td style="width:115px">☐</td>
@@ -189,8 +272,8 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   }
 
   const handleExportVasooliExcel = async () => {
-    const targetList = filtered.length > 0 ? filtered : parties
-    if (targetList.length === 0) return addToast('Export karne ke liye koi receivable party nahi hai', 'info')
+    const targetList = filtered
+    if (targetList.length === 0) return addToast('Export karne ke liye is filter/day mein koi receivable party nahi hai', 'info')
     try {
       const XLSX = await import('xlsx')
       const todayStr = data?.today_date || todayPktDate()
@@ -200,8 +283,8 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
         'Party Name': p.name || '',
         City: p.city || '',
         Phone: p.phone || '',
-        Manager: p.assigned_manager || '',
-        'Vasooli Day': p.vasooli_day || '',
+        Manager: p.assigned_manager_name || p.assigned_manager || '',
+        'Vasooli Day': p.vasooli_day || 'Flexible',
         'Days Unpaid': Number(p.days_since_payment) || 0,
         'Last Payment Date': p.last_payment_date ? fmtDate(p.last_payment_date) : '',
         'Receivable Balance (Rs)': Math.round(Number(p.net_balance) || 0),
@@ -230,7 +313,8 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
       ]
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, 'Vasooli_Receivables')
-      XLSX.writeFile(wb, `TRACE_Receivables_Vasooli_${todayStr}.xlsx`)
+      const daySlug = dayFilter === 'all' ? 'AllDays' : dayFilter
+      XLSX.writeFile(wb, `TRACE_Vasooli_${daySlug}_${todayStr}.xlsx`)
       addToast(`📥 Excel sheet (${targetList.length} parties) download ho gayi!`, 'success')
     } catch (err) {
       addToast(err.message || 'Excel export fail ho gaya', 'error')
@@ -280,7 +364,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
       </div>
 
       {/* Filter & Search */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {[
             { id: 'due_today', label: `🔔 Due Today / Weekly (${parties.filter((p) => p.is_due_today).length})` },
@@ -290,13 +374,16 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
             <button
               key={f.id}
               type="button"
-              className={`btn btn-sm ${filter === f.id ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setFilter(f.id)}
+              className={`btn btn-sm ${filter === f.id && (f.id !== 'due_today' || dayFilter === 'all') ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => {
+                setFilter(f.id)
+                if (f.id === 'due_today') setDayFilter('all')
+              }}
             >
               {f.label}
             </button>
           ))}
-          {managerGroups.length > 0 && (
+          {allManagersList.length > 0 && (
             <select
               className="form-select"
               style={{ padding: '4px 8px', fontSize: '0.75rem', width: 175 }}
@@ -304,15 +391,72 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
               onChange={(e) => setManagerFilter(e.target.value)}
             >
               <option value="all">👤 All Managers</option>
-              {managerGroups.map((m) => (
-                <option key={m.name} value={m.name}>👤 {m.name} ({m.list.length})</option>
+              {allManagersList.map((m) => (
+                <option key={m.name} value={m.name}>👤 {m.name} ({m.count})</option>
               ))}
               <option value="__unassigned">— Unassigned —</option>
             </select>
           )}
         </div>
-        <input className="form-input" placeholder="🔍 Search customer or manager..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ minWidth: 220 }} />
+        <input className="form-input" placeholder="🔍 Search customer, city, day or manager..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ minWidth: 230 }} />
       </div>
+
+      {/* 📅 Day-Wise Vasooli Filter Strip (Monday .. Sunday + Flexible) */}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12, padding: '8px 12px', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
+        <span style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--text-muted)', marginRight: 4 }}>
+          📅 Day-Wise Vasooli:
+        </span>
+        {[
+          { id: 'all', label: `All Days (${parties.length})` },
+          ...WEEKDAY_OPTIONS.map((d) => ({ id: d, label: `${d} (${dayCounts[d] || 0})` })),
+          { id: 'flexible', label: `🔄 Flexible / No Day (${dayCounts.flexible || 0})` }
+        ].map((dp) => {
+          const isToday = dp.id === data?.today_weekday
+          const active = dayFilter === dp.id
+          return (
+            <button
+              key={dp.id}
+              type="button"
+              className={`btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`}
+              style={{
+                fontSize: '0.73rem',
+                padding: '4px 9px',
+                borderColor: !active && isToday ? 'rgba(34,197,94,0.5)' : undefined
+              }}
+              onClick={() => {
+                setDayFilter(dp.id)
+                if (dp.id !== 'all' && filter === 'due_today') setFilter('all')
+              }}
+            >
+              {isToday ? `📍 ${dp.label}` : dp.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Bulk Vasooli Day Assignment Bar (when checkboxes selected) */}
+      {selectedPartyIds.size > 0 && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12, padding: '9px 14px', background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.35)', borderRadius: 'var(--radius)' }}>
+          <span style={{ fontSize: '0.77rem', fontWeight: 800, color: '#818cf8' }}>
+            ✅ {selectedPartyIds.size} Selected → Set Vasooli Day:
+          </span>
+          <select
+            className="form-select"
+            style={{ width: 165, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
+            value={bulkDayValue}
+            onChange={(e) => setBulkDayValue(e.target.value)}
+          >
+            {WEEKDAY_OPTIONS.map((d) => <option key={d} value={d}>📅 {d}</option>)}
+            <option value="__flexible__">🔄 Flexible (Unset)</option>
+          </select>
+          <button type="button" className="btn btn-primary btn-sm" disabled={savingBulkDay} onClick={handleBulkAssignDay}>
+            {savingBulkDay ? 'Saving...' : `💾 Assign to ${selectedPartyIds.size} Parties`}
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedPartyIds(new Set())}>
+            ✕ Clear
+          </button>
+        </div>
+      )}
 
       {/* Manager-Wise Unpaid List Share Strip */}
       {managerGroups.length > 0 && (
@@ -341,8 +485,19 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                <th style={{ padding: '10px 8px', width: 32, textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={filtered.length > 0 && filtered.every((p) => selectedPartyIds.has(p.id))}
+                    onChange={(e) => {
+                      if (e.target.checked) setSelectedPartyIds(new Set(filtered.map((p) => p.id)))
+                      else setSelectedPartyIds(new Set())
+                    }}
+                    title="Select visible parties for bulk Vasooli Day assignment"
+                  />
+                </th>
                 <th style={{ padding: '10px 14px' }}>Party Name</th>
-                <th style={{ padding: '10px 14px' }}>Vasooli Day</th>
+                <th style={{ padding: '10px 14px' }}>Vasooli Day (1-Click Set)</th>
                 <th style={{ padding: '10px 14px' }}>Last Payment / Aging</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Balance (Lene Hain)</th>
                 <th style={{ padding: '10px 14px', textAlign: 'center' }}>Status</th>
@@ -351,27 +506,55 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={6} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Vasooli schedule...</td></tr>
+                <tr><td colSpan={7} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Vasooli schedule...</td></tr>
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={6} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Is filter mein koi due vasooli nahi hai.</td></tr>
+                <tr><td colSpan={7} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Is day/filter mein koi receivable party nahi hai. Neeche/All Receivables se parties ko "{activeDayTitle}" assign karein.</td></tr>
               ) : (
                 filtered.map((p) => {
                   const agingColor = p.days_since_payment > 30 ? 'var(--red)' : p.days_since_payment >= 15 ? '#f59e0b' : 'var(--green)'
                   return (
                     <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
+                      <td style={{ padding: '10px 8px', textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={selectedPartyIds.has(p.id)}
+                          onChange={(e) => {
+                            setSelectedPartyIds((prev) => {
+                              const next = new Set(prev)
+                              if (e.target.checked) next.add(p.id)
+                              else next.delete(p.id)
+                              return next
+                            })
+                          }}
+                        />
+                      </td>
                       <td style={{ padding: '10px 14px', fontWeight: 700 }}>
                         {p.name}
                         {p.city && !String(p.name || '').toLowerCase().includes(String(p.city || '').toLowerCase()) ? (
                           <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({p.city})</span>
                         ) : null}
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400 }}>
-                          {p.phone ? `📞 ${p.phone}` : '⚠️ Phone number missing'}
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <span>{p.phone ? `📞 ${p.phone}` : '⚠️ Phone number missing'}</span>
+                          {p.assigned_manager_name && <span style={{ color: '#a855f7', fontWeight: 600 }}>👤 {p.assigned_manager_name}</span>}
                         </div>
                       </td>
                       <td style={{ padding: '10px 14px' }}>
-                        <span style={{ fontSize: '0.73rem', fontWeight: 700, padding: '2px 8px', borderRadius: 8, background: 'var(--bg-elevated)' }}>
-                          {p.vasooli_day || 'Flexible (7d+)'}
-                        </span>
+                        <select
+                          className="form-select"
+                          value={p.vasooli_day || ''}
+                          onChange={(e) => handleUpdatePartyVasooliDay(p.id, e.target.value)}
+                          style={{
+                            padding: '3px 8px',
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            width: 142,
+                            borderColor: p.vasooli_day ? 'rgba(99,102,241,0.45)' : undefined,
+                            color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)'
+                          }}
+                        >
+                          <option value="">Flexible (7d+)</option>
+                          {WEEKDAY_OPTIONS.map((d) => <option key={d} value={d}>📅 {d}</option>)}
+                        </select>
                       </td>
                       <td style={{ padding: '10px 14px' }}>
                         <span style={{ color: agingColor, fontWeight: 700 }}>
