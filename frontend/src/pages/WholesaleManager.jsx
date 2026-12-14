@@ -119,6 +119,22 @@ export default function WholesaleManager() {
     }
   }
 
+  const handleReopenDay = async () => {
+    if (!isSuperAdmin) return
+    if (!window.confirm(`${fmtDate(selectedDate)} ka Day Close reopen karein taake Day Book aur Bills edit ho sakein?`)) return
+    try {
+      await wsFetch('/day-close/reopen', {
+        method: 'POST',
+        token,
+        body: { date: selectedDate }
+      })
+      addToast(`🔓 ${fmtDate(selectedDate)} reopen ho gaya! Ab aap Day Book aur Bills edit kar sakte hain.`, 'success')
+      refreshAll()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
   const salesCount = bills.filter((b) => b.bill_category === 'sale' || b.bill_category === 'sale_return').length
   const vendorCount = bills.filter((b) => b.bill_category === 'purchase' || b.bill_category === 'purchase_return').length
   const daybookCount = daybookData?.entries?.length || 0
@@ -276,6 +292,21 @@ export default function WholesaleManager() {
             </>
           )}
 
+          {isDayClosed && isSuperAdmin && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleReopenDay}
+              style={{
+                borderColor: 'rgba(245,158,11,0.55)',
+                color: '#f59e0b',
+                fontWeight: 700
+              }}
+              title="Super Admin: Closed date ko dubara open karein taake Day Book & Bills edit ho sakein"
+            >
+              🔓 Reopen Day
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-primary"
@@ -312,6 +343,16 @@ export default function WholesaleManager() {
             ✅ <strong>{fmtDate(selectedDate)}</strong> ki reporting close ho chuki hai
             {summary?.closing?.closed_by ? ` (Closed by ${summary.closing.closed_by})` : ''}. Entries locked hain.
           </span>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleReopenDay}
+              style={{ borderColor: 'rgba(245,158,11,0.55)', color: '#f59e0b', fontWeight: 700 }}
+            >
+              🔓 Reopen Day to Edit
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
