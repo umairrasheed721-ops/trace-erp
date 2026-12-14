@@ -547,6 +547,15 @@ router.post('/daybook', (req, res) => {
   }
 });
 
+router.put('/daybook/reorder', (req, res) => {
+  try {
+    const data = svc.reorderDayBookEntries(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Day Book entries ki tarteeb save ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.put('/daybook/:id', (req, res) => {
   try {
     const data = svc.updateDayBookEntry(req.params.id, req.body || {}, resolveActor(req));

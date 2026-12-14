@@ -1767,6 +1767,71 @@ function deleteDayBookEntry(id, actor = '') {
   return { deleted: true, id: entryId };
 }
 
+function reorderDayBookEntries(payload = {}, actor = '') {
+  const entryDate = sanitizeDate(payload.entry_date);
+  assertDateOpen(entryDate);
+
+  const rawOrdered = Array.isArray(payload.ordered_ids)
+    ? payload.ordered_ids.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)
+    : [];
+  if (rawOrdered.length === 0) {
+    throw new Error('Reorder karne ke liye valid entries list dein');
+  }
+
+  const existingRows = db.prepare(`
+    SELECT id FROM wholesale_daybook
+    WHERE entry_date = ?
+    ORDER BY CASE WHEN COALESCE(seq_no, 0) > 0 THEN seq_no ELSE id END ASC, id ASC
+  `).all(entryDate);
+  if (existingRows.length === 0) {
+    return { entry_date: entryDate, updated: 0 };
+  }
+
+  const validSet = new Set(existingRows.map((r) => Number(r.id)));
+  const finalIds = [];
+  const seen = new Set();
+  for (const id of rawOrdered) {
+    if (validSet.has(id) && !seen.has(id)) {
+      seen.add(id);
+      finalIds.push(id);
+    }
+  }
+  for (const r of existingRows) {
+    const id = Number(r.id);
+    if (!seen.has(id)) {
+      seen.add(id);
+      finalIds.push(id);
+    }
+  }
+
+  const updStmt = db.prepare(`
+    UPDATE wholesale_daybook
+    SET seq_no = ?, updated_at = datetime('now', '+5 hours')
+    WHERE id = ? AND entry_date = ?
+  `);
+  db.exec('BEGIN');
+  try {
+    for (let i = 0; i < finalIds.length; i++) {
+      updStmt.run(i + 1, finalIds[i], entryDate);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch (_) {}
+    throw err;
+  }
+
+  writeAuditLog({
+    entity_type: 'daybook',
+    entity_id: finalIds[0] || 0,
+    action: 'REORDER',
+    summary: `DayBook sequence reordered for ${entryDate} (${finalIds.length} entries)`,
+    new_snapshot: { entry_date: entryDate, ordered_ids: finalIds },
+    actor
+  });
+
+  return { entry_date: entryDate, updated: finalIds.length };
+}
+
 function addDayBookSheet({ sheet_date, photo_url, caption = '' }, actor = '') {
   const d = sanitizeDate(sheet_date);
   assertDateOpen(d);
@@ -3597,6 +3662,7 @@ module.exports = {
   updateDayBookEntry,
   toggleDayBookVerify,
   deleteDayBookEntry,
+  reorderDayBookEntries,
   addDayBookSheet,
   deleteDayBookSheet,
   listCheques,

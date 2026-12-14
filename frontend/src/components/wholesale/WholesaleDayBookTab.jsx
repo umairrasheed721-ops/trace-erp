@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import {
   fmtRs,
   fmtDate,
@@ -53,7 +53,15 @@ export default function WholesaleDayBookTab({
   const [search, setSearch] = useState('')
 
   const sheets = daybookData?.sheets || []
-  const entries = daybookData?.entries || []
+  const [localEntries, setLocalEntries] = useState(() => daybookData?.entries || [])
+  const [draggingId, setDraggingId] = useState(null)
+  const [dragOverId, setDragOverId] = useState(null)
+
+  useEffect(() => {
+    setLocalEntries(daybookData?.entries || [])
+  }, [daybookData?.entries])
+
+  const entries = localEntries
   const totals = daybookData?.totals || {
     cash_in: 0, online_in: 0, discount_in: 0, total_in: 0,
     cash_out: 0, online_out: 0, discount_out: 0, total_out: 0, net_daybook_cash: 0
@@ -327,6 +335,46 @@ export default function WholesaleDayBookTab({
       onRefresh()
     } catch (err) {
       addToast(err.message, 'error')
+    }
+  }
+
+  const moveVisibleRow = async (fromIdx, toIdx) => {
+    if (isDayClosed) return
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= filteredEntries.length || toIdx >= filteredEntries.length) return
+
+    const reorderedVisible = [...filteredEntries]
+    const [moved] = reorderedVisible.splice(fromIdx, 1)
+    reorderedVisible.splice(toIdx, 0, moved)
+
+    // Convert visible order back to ascending register order, then splice into full day's entries preserving hidden rows
+    const ascVisible = sortOrder === 'desc' ? [...reorderedVisible].reverse() : reorderedVisible
+    const visibleIdSet = new Set(ascVisible.map((x) => x.id))
+    let cursor = 0
+    const nextFull = localEntries.map((item) => {
+      if (visibleIdSet.has(item.id)) {
+        const replacement = ascVisible[cursor]
+        cursor += 1
+        return replacement
+      }
+      return item
+    })
+
+    const prevFull = localEntries
+    setLocalEntries(nextFull)
+
+    try {
+      await wsFetch('/daybook/reorder', {
+        method: 'PUT',
+        token,
+        body: {
+          entry_date: selectedDate,
+          ordered_ids: nextFull.map((x) => x.id)
+        }
+      })
+      onRefresh()
+    } catch (err) {
+      setLocalEntries(prevFull)
+      addToast(err.message || 'Tarteeb save nahi ho saki', 'error')
     }
   }
 
@@ -833,14 +881,14 @@ export default function WholesaleDayBookTab({
                 </span>
               </div>
               <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                ✅ Verified: {entryCounts.verifiedTotal} • ⏳ Pending: {entryCounts.pendingTotal}
+                {!isDayClosed && filteredEntries.length > 1 ? '⠿ Row drag kar ke tarteeb badlein • ' : ''}✅ Verified: {entryCounts.verifiedTotal} • ⏳ Pending: {entryCounts.pendingTotal}
               </span>
             </div>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
-                    <th style={{ padding: '10px 10px', width: 58 }}>#</th>
+                    <th style={{ padding: '10px 10px', width: 78 }}>#</th>
                     <th style={{ padding: '10px 12px' }}>Type</th>
                     <th style={{ padding: '10px 12px' }}>Mode</th>
                     <th style={{ padding: '10px 12px' }}>Party / Head</th>
@@ -872,17 +920,103 @@ export default function WholesaleDayBookTab({
                           : e.payment_mode === 'discount'
                             ? { bg: 'rgba(168,85,247,0.14)', color: '#a855f7', label: '🏷️ KASSAR' }
                             : { bg: 'var(--bg-elevated)', color: 'var(--text-primary)', label: '💵 CASH' }
+                      const isDragging = draggingId === e.id
+                      const isDragOver = dragOverId === e.id && draggingId !== e.id
+                      const canReorder = !isDayClosed && filteredEntries.length > 1
                       return (
-                        <tr key={e.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
-                          <td style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>
-                            <div style={{ fontWeight: 800, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                              {serialNo}
-                            </div>
-                            {regRank && regRank.lineNo !== serialNo && (
-                              <div style={{ fontSize: '0.64rem', fontWeight: 700, color: regRank.dir === 'IN' ? 'var(--green)' : 'var(--red)' }}>
-                                {regRank.dir} #{regRank.lineNo}
+                        <tr
+                          key={e.id}
+                          draggable={canReorder}
+                          onDragStart={(ev) => {
+                            if (!canReorder) return
+                            setDraggingId(e.id)
+                            ev.dataTransfer.effectAllowed = 'move'
+                            try { ev.dataTransfer.setData('text/plain', String(e.id)) } catch (_) {}
+                          }}
+                          onDragOver={(ev) => {
+                            if (!canReorder || !draggingId || draggingId === e.id) return
+                            ev.preventDefault()
+                            ev.dataTransfer.dropEffect = 'move'
+                            if (dragOverId !== e.id) setDragOverId(e.id)
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverId === e.id) setDragOverId(null)
+                          }}
+                          onDrop={(ev) => {
+                            if (!canReorder) return
+                            ev.preventDefault()
+                            const srcId = draggingId
+                            setDraggingId(null)
+                            setDragOverId(null)
+                            if (!srcId || srcId === e.id) return
+                            const fromIdx = filteredEntries.findIndex((x) => x.id === srcId)
+                            const toIdx = idx
+                            moveVisibleRow(fromIdx, toIdx)
+                          }}
+                          onDragEnd={() => {
+                            setDraggingId(null)
+                            setDragOverId(null)
+                          }}
+                          style={{
+                            borderTop: isDragOver ? '2.5px solid #8b5cf6' : '1px solid var(--border)',
+                            background: isDragOver ? 'rgba(139,92,246,0.09)' : isDragging ? 'rgba(139,92,246,0.05)' : undefined,
+                            opacity: isDragging ? 0.55 : 1,
+                            fontSize: '0.82rem',
+                            transition: 'background 0.12s ease'
+                          }}
+                        >
+                          <td
+                            style={{
+                              padding: '8px 10px',
+                              whiteSpace: 'nowrap',
+                              cursor: canReorder ? 'grab' : 'default',
+                              userSelect: 'none'
+                            }}
+                            title={canReorder ? 'Drag kar ke upar ya neeche move karein' : undefined}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              {canReorder && (
+                                <span style={{ color: 'var(--text-muted)', fontSize: '0.88rem', lineHeight: 1 }}>⠿</span>
+                              )}
+                              <div>
+                                <div style={{ fontWeight: 800, fontSize: '0.79rem', color: 'var(--text-secondary)' }}>
+                                  {serialNo}
+                                </div>
+                                {regRank && regRank.lineNo !== serialNo && (
+                                  <div style={{ fontSize: '0.63rem', fontWeight: 700, color: regRank.dir === 'IN' ? 'var(--green)' : 'var(--red)' }}>
+                                    {regRank.dir} #{regRank.lineNo}
+                                  </div>
+                                )}
                               </div>
-                            )}
+                              {canReorder && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 1, marginLeft: 2 }}>
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => moveVisibleRow(idx, idx - 1)}
+                                    title="1 line upar karein"
+                                    style={{
+                                      border: 'none', background: 'transparent', padding: '0 2px', fontSize: '0.56rem',
+                                      cursor: idx === 0 ? 'default' : 'pointer', opacity: idx === 0 ? 0.25 : 0.7, color: 'var(--text-secondary)', lineHeight: 1
+                                    }}
+                                  >
+                                    ▲
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === filteredEntries.length - 1}
+                                    onClick={() => moveVisibleRow(idx, idx + 1)}
+                                    title="1 line neeche karein"
+                                    style={{
+                                      border: 'none', background: 'transparent', padding: '0 2px', fontSize: '0.56rem',
+                                      cursor: idx === filteredEntries.length - 1 ? 'default' : 'pointer', opacity: idx === filteredEntries.length - 1 ? 0.25 : 0.7, color: 'var(--text-secondary)', lineHeight: 1
+                                    }}
+                                  >
+                                    ▼
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </td>
                           <td style={{ padding: '10px 12px' }}>
                             <span
