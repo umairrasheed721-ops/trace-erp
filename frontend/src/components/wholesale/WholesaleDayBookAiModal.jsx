@@ -229,7 +229,7 @@ export default function WholesaleDayBookAiModal({
 
     updateEntry(row.uid, { status: 'saving', error: '' })
     try {
-      await wsFetch('/daybook', {
+      const saveRes = await wsFetch('/daybook', {
         method: 'POST',
         token,
         body: {
@@ -244,9 +244,15 @@ export default function WholesaleDayBookAiModal({
           description: desc
         }
       })
+      const wasMerged = Boolean(saveRes?.data?.merged_duplicate)
       updateEntry(row.uid, { status: 'saved', error: '' })
       if (!silent) {
-        addToast(`✅ ${fmtRs(amt)} Day Book entry save ho gayi!`, 'success')
+        addToast(
+          wasMerged
+            ? `🔗 ${fmtRs(amt)} existing Bill # entry ke sath merge ho gayi (duplicate nahi bana)!`
+            : `✅ ${fmtRs(amt)} Day Book entry save ho gayi!`,
+          'success'
+        )
         if (onSavedAny) onSavedAny()
       }
       return true
@@ -496,6 +502,20 @@ export default function WholesaleDayBookAiModal({
                             </div>
                           )}
                         </div>
+                        {row.bill_sync_badge && (
+                          <div style={{
+                            gridColumn: '1 / -1',
+                            padding: '6px 10px',
+                            borderRadius: 8,
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            background: 'rgba(14,165,233,0.12)',
+                            color: '#0ea5e9',
+                            border: '1px solid rgba(14,165,233,0.35)'
+                          }}>
+                            {row.bill_sync_badge}
+                          </div>
+                        )}
                         {row.cross_check && (
                           <div style={{
                             gridColumn: '1 / -1',
@@ -832,6 +852,11 @@ export default function WholesaleDayBookAiModal({
                                 {r.direction === 'out' && (r.cross_party_name || r.cross_party_name_raw) && (
                                   <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#0ea5e9', marginTop: 2 }}>
                                     👤 Lagwaya: {r.cross_party_name || r.cross_party_name_raw}
+                                  </div>
+                                )}
+                                {r.bill_sync_badge && (
+                                  <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#0ea5e9', marginTop: 2 }}>
+                                    {r.bill_sync_badge}
                                   </div>
                                 )}
                                 {r.cross_check && (

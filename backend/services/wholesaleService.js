@@ -1037,19 +1037,24 @@ function createBill(payload, actor = '') {
     }
   }
 
-  // 💵 Split Payment: Credit bill par jo Cash / Online wahin mila, usay Day Book IN mein post karo (party khata minus hoga)
+  // 💵 Split Payment: Credit bill par jo Cash / Online wahin mila, usay Day Book IN mein sync/merge karo (no duplicate)
   if (!isVoid && !isHold && partyId && paymentTerms === 'credit' && category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
     if (paidCash + paidOnline > amount + 1) {
       throw new Error('Cash + Online payment bill total se zyada nahi ho sakti');
     }
-    const onlineRef = String(payload.paid_online_ref || '').trim();
-    if (paidCash > 0) {
-      createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'cash', amount: paidCash, party_id: partyId, reference_no: `Bill #${billNumber}`, description: `Bill #${billNumber} — Cash Paid` }, actor);
-    }
-    if (paidOnline > 0) {
-      createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'online', amount: paidOnline, party_id: partyId, reference_no: onlineRef || `Bill #${billNumber}`, description: `Bill #${billNumber} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}` }, actor);
-    }
   }
+  syncBillPaymentsWithDayBook({
+    billDate,
+    billNumber,
+    partyId,
+    paymentTerms,
+    category,
+    isVoid,
+    isHold,
+    paidCash,
+    paidOnline,
+    onlineRef: paidOnlineRef
+  }, actor);
   if (isVoid) {
     writeAuditLog({
       entity_type: 'bill',
@@ -1207,27 +1212,19 @@ function updateBill(id, payload, actor = '') {
     }
   }
 
-  // 💵 Post Split Cash / Online Paid into Day Book IN if provided and not already posted
-  if (!isVoid && !isHold && partyId && paymentTerms === 'credit' && category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
-    const onlineRef = String(payload.paid_online_ref || '').trim();
-    if (paidCash > 0) {
-      const dupCash = db.prepare(`SELECT id FROM wholesale_daybook WHERE entry_date = ? AND party_id = ? AND direction = 'in' AND payment_mode = 'cash' AND reference_no = ? LIMIT 1`).get(billDate, partyId, `Bill #${billNumber}`);
-      if (dupCash) {
-        db.prepare(`UPDATE wholesale_daybook SET amount = ? WHERE id = ?`).run(Math.round(paidCash * 100) / 100, dupCash.id);
-      } else {
-        createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'cash', amount: paidCash, party_id: partyId, reference_no: `Bill #${billNumber}`, description: `Bill #${billNumber} — Cash Paid` }, actor);
-      }
-    }
-    if (paidOnline > 0) {
-      const refVal = onlineRef || `Bill #${billNumber}`;
-      const dupOnline = db.prepare(`SELECT id FROM wholesale_daybook WHERE entry_date = ? AND party_id = ? AND direction = 'in' AND payment_mode = 'online' AND (reference_no = ? OR description LIKE ?) LIMIT 1`).get(billDate, partyId, refVal, `Bill #${billNumber}%`);
-      if (dupOnline) {
-        db.prepare(`UPDATE wholesale_daybook SET amount = ?, reference_no = ?, description = ? WHERE id = ?`).run(Math.round(paidOnline * 100) / 100, refVal, `Bill #${billNumber} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}`, dupOnline.id);
-      } else {
-        createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'online', amount: paidOnline, party_id: partyId, reference_no: refVal, description: `Bill #${billNumber} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}` }, actor);
-      }
-    }
-  }
+  // 💵 Sync Split Cash / Online Paid into Day Book IN (merges existing register/auto rows, zero duplicates)
+  syncBillPaymentsWithDayBook({
+    billDate,
+    billNumber,
+    partyId,
+    paymentTerms,
+    category,
+    isVoid,
+    isHold,
+    paidCash,
+    paidOnline,
+    onlineRef: String(payload.paid_online_ref ?? existing.paid_online_ref ?? '').trim()
+  }, actor);
 
   const updated = db.prepare(`
     SELECT b.*,
@@ -1295,12 +1292,127 @@ function toggleBillVerify(id, actor = '') {
   return { id: billId, is_verified: nextVal };
 }
 
+function extractBillNoFromDayBookText(description, refNo, hasPartyId = false) {
+  const combined = `${String(description || '')} ${String(refNo || '')}`;
+  const explicit = combined.match(/\bBill\s*#?\s*(\d{3,6})\b/i);
+  if (explicit) return explicit[1];
+  if (!hasPartyId) {
+    const bare = String(description || '').match(/(?:^|[\s—-])(\d{4,6})(?:$|[\s—-])/);
+    if (bare) return bare[1];
+  }
+  return '';
+}
+
+function syncBillPaymentsWithDayBook({
+  billDate,
+  billNumber,
+  partyId,
+  paymentTerms,
+  category,
+  isVoid,
+  isHold,
+  paidCash,
+  paidOnline,
+  onlineRef = ''
+}, actor = '') {
+  const cleanNo = String(billNumber || '').trim();
+  if (!cleanNo || !billDate) return;
+
+  // If voided, cash bill, or non-sale, remove any auto-posted Day Book rows for this bill (keep Hold payments intact if already collected)
+  if (isVoid || category !== 'sale' || paymentTerms !== 'credit' || !partyId) {
+    if (isVoid || paymentTerms === 'cash') {
+      db.prepare(`
+        DELETE FROM wholesale_daybook
+        WHERE entry_date = ? AND direction = 'in' AND description LIKE ?
+      `).run(billDate, `Bill #${cleanNo} — %Paid%`);
+    }
+    return;
+  }
+  if (isHold) return;
+
+  const candidates = db.prepare(`
+    SELECT id, party_id, payment_mode, amount, reference_no, description, seq_no
+    FROM wholesale_daybook
+    WHERE entry_date = ? AND direction = 'in' AND payment_mode IN ('cash', 'online')
+    ORDER BY id ASC
+  `).all(billDate);
+
+  const matchesBillRow = (row, mode) => {
+    if (row.payment_mode !== mode) return false;
+    if (row.party_id && Number(row.party_id) !== Number(partyId)) return false;
+    const extracted = extractBillNoFromDayBookText(row.description, row.reference_no, Boolean(row.party_id));
+    return extracted === cleanNo;
+  };
+
+  const syncMode = (mode, rawAmt, modeLabel) => {
+    const amt = Math.round((Number(rawAmt) || 0) * 100) / 100;
+    const matching = candidates.filter((r) => matchesBillRow(r, mode));
+    if (amt <= 0) {
+      for (const r of matching) {
+        if (/^Bill #\d+ — .*Paid/i.test(String(r.description || ''))) {
+          db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(r.id);
+        }
+      }
+      return;
+    }
+    if (matching.length > 0) {
+      // Keep the row with a physical register seq_no (or earliest row) and remove extra duplicates
+      const sorted = [...matching].sort((a, b) => {
+        const aReg = !/^Bill #\d+ — .*Paid/i.test(String(a.description || '')) ? 0 : 1;
+        const bReg = !/^Bill #\d+ — .*Paid/i.test(String(b.description || '')) ? 0 : 1;
+        if (aReg !== bReg) return aReg - bReg;
+        return a.id - b.id;
+      });
+      const keep = sorted[0];
+      const existingBankRef = [onlineRef, keep.reference_no, ...sorted.map((s) => s.reference_no)]
+        .map((x) => String(x || '').trim())
+        .find((x) => x && !/^Bill\s*#/i.test(x)) || '';
+      const finalRef = mode === 'online' ? (existingBankRef || `Bill #${cleanNo}`) : `Bill #${cleanNo}`;
+      const finalDesc = mode === 'online'
+        ? `Bill #${cleanNo} — Online Paid${existingBankRef ? ` (${existingBankRef})` : ''}`
+        : `Bill #${cleanNo} — ${modeLabel}`;
+
+      db.prepare(`
+        UPDATE wholesale_daybook
+        SET party_id = ?, entry_type = 'party_payment', amount = ?, reference_no = ?, description = ?
+        WHERE id = ?
+      `).run(partyId, amt, finalRef, finalDesc, keep.id);
+
+      for (let i = 1; i < sorted.length; i++) {
+        db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(sorted[i].id);
+      }
+    } else {
+      const cleanRef = mode === 'online' ? (String(onlineRef || '').trim() || `Bill #${cleanNo}`) : `Bill #${cleanNo}`;
+      const cleanDesc = mode === 'online'
+        ? `Bill #${cleanNo} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}`
+        : `Bill #${cleanNo} — ${modeLabel}`;
+      createDayBookEntry({
+        entry_date: billDate,
+        direction: 'in',
+        payment_mode: mode,
+        amount: amt,
+        party_id: partyId,
+        reference_no: cleanRef,
+        description: cleanDesc
+      }, actor);
+    }
+  };
+
+  syncMode('cash', paidCash, 'Cash Paid');
+  syncMode('online', paidOnline, 'Online Paid');
+}
+
 function deleteBill(id, actor = '') {
   const billId = Number(id);
   const existing = db.prepare('SELECT * FROM wholesale_bills WHERE id = ?').get(billId);
   if (!existing) throw new Error('Bill nahi mila');
   assertDateOpen(existing.bill_date);
   db.prepare('DELETE FROM wholesale_bills WHERE id = ?').run(billId);
+  if (existing.bill_category === 'sale' && existing.bill_number) {
+    const cleanNo = String(existing.bill_number).trim();
+    db.prepare(`DELETE FROM wholesale_daybook WHERE entry_date = ? AND direction = 'in' AND description LIKE ?`).run(existing.bill_date, `Bill #${cleanNo} — %Paid%`);
+    db.prepare(`DELETE FROM wholesale_bills WHERE bill_category = 'sale_return' AND UPPER(TRIM(bill_number)) = UPPER(?)`).run(`${cleanNo}-RET`);
+  }
 
   writeAuditLog({
     entity_type: 'bill',
@@ -1451,29 +1563,38 @@ function createDayBookEntry(payload, actor = '') {
     learnAiPartyAlias(payload.ai_raw_name, partyId);
   }
 
-  // 🛡️ Bill # Duplicate Guard: agar bill ki Cash/Online payment pehle se auto-post ho chuki hai,
-  // to register / AI entry dobara insert karne ke bajaye usi row ko merge (ref update) karo.
-  if (paymentMode === 'cash' || paymentMode === 'online') {
-    const billMatch = `${description} ${refNo}`.match(/Bill\s*#\s*(\d{3,6})/i);
-    const isAutoRow = /^Bill #\d+ — .* Paid/.test(description);
-    if (billMatch && !isAutoRow) {
-      const existingAuto = db.prepare(`
-        SELECT id, reference_no FROM wholesale_daybook
-        WHERE entry_date = ? AND direction = ? AND ABS(amount - ?) < 0.01
-          AND description LIKE ?
-          AND (? IS NULL OR party_id = ?)
-        LIMIT 1
-      `).get(entryDate, direction, roundedAmt, `Bill #${billMatch[1]} — %Paid%`, partyId, partyId);
-      if (existingAuto) {
-        if (refNo && !/^Bill\s*#/i.test(refNo) && /^Bill #/i.test(String(existingAuto.reference_no || ''))) {
-          db.prepare('UPDATE wholesale_daybook SET reference_no = ? WHERE id = ?').run(refNo, existingAuto.id);
+  // 🛡️ Bill # Duplicate Guard: agar bill ki Cash/Online payment pehle se Day Book mein mojood hai (Bill Book auto-post ya register scan),
+  // to dobara insert karne ke bajaye usi row par reference aur seq_no merge karo.
+  if (direction === 'in' && (paymentMode === 'cash' || paymentMode === 'online')) {
+    const extractedBillNo = extractBillNoFromDayBookText(description, refNo, Boolean(partyId));
+    const isAutoRow = /^Bill #\d+ — .*Paid/i.test(description);
+    if (extractedBillNo && !isAutoRow) {
+      const sameDayCandidates = db.prepare(`
+        SELECT id, party_id, reference_no, description, seq_no
+        FROM wholesale_daybook
+        WHERE entry_date = ? AND direction = 'in' AND payment_mode = ? AND ABS(amount - ?) < 0.01
+        ORDER BY id ASC
+      `).all(entryDate, paymentMode, roundedAmt);
+
+      const existingMatch = sameDayCandidates.find((r) => {
+        if (partyId && r.party_id && Number(r.party_id) !== Number(partyId)) return false;
+        return extractBillNoFromDayBookText(r.description, r.reference_no, Boolean(r.party_id)) === extractedBillNo;
+      });
+
+      if (existingMatch) {
+        const nextRef = (refNo && !/^Bill\s*#/i.test(refNo)) ? refNo : existingMatch.reference_no;
+        let nextDesc = existingMatch.description;
+        if (/^Bill #\d+ — Online Paid$/i.test(nextDesc) && refNo && !/^Bill\s*#/i.test(refNo)) {
+          nextDesc = `${nextDesc} (${refNo})`;
         }
+        const nextSeq = Number(payload.seq_no) > 0 ? Math.floor(Number(payload.seq_no)) : existingMatch.seq_no;
+        db.prepare('UPDATE wholesale_daybook SET reference_no = ?, description = ?, seq_no = ? WHERE id = ?').run(nextRef, nextDesc, nextSeq, existingMatch.id);
         return db.prepare(`
           SELECT w.*, COALESCE(p.name, '') AS party_name, 1 AS merged_duplicate
           FROM wholesale_daybook w
           LEFT JOIN wholesale_parties p ON p.id = w.party_id
           WHERE w.id = ?
-        `).get(existingAuto.id);
+        `).get(existingMatch.id);
       }
     }
   }
@@ -3086,6 +3207,29 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
 
   const sheetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.sheet_date || '')) ? parsed.sheet_date : '';
 
+  // Detect IN lines that match an already-posted Bill # payment in Day Book so AI Preview informs user clearly
+  const existingDbkForDate = sheetDate
+    ? db.prepare(`
+        SELECT w.id, w.party_id, w.payment_mode, w.amount, w.reference_no, w.description, COALESCE(p.name, '') AS party_name
+        FROM wholesale_daybook w
+        LEFT JOIN wholesale_parties p ON p.id = w.party_id
+        WHERE w.entry_date = ? AND w.direction = 'in'
+      `).all(sheetDate)
+    : [];
+  for (const row of entries) {
+    if (row.direction !== 'in') continue;
+    const bNo = extractBillNoFromDayBookText(`${row.description} ${row.party_name_raw}`, row.reference_no, Boolean(row.party_id));
+    if (!bNo || existingDbkForDate.length === 0) continue;
+    const hit = existingDbkForDate.find((ex) => {
+      if (ex.payment_mode !== row.payment_mode) return false;
+      if (Math.abs((Number(ex.amount) || 0) - (Number(row.amount) || 0)) > 1) return false;
+      return extractBillNoFromDayBookText(ex.description, ex.reference_no, Boolean(ex.party_id)) === bNo;
+    });
+    if (hit) {
+      row.bill_sync_badge = `🔗 Bill #${bNo} pehle se Day Book mein mojood hai${hit.party_name ? ` (${hit.party_name})` : ''} — Save par duplicate nahi banega, Ref merge hoga`;
+    }
+  }
+
   return {
     photo_url: photoUrl,
     detected_date: sheetDate,
@@ -3288,18 +3432,22 @@ function finalizeBill(id, payload = {}, actor = '') {
     billId
   );
 
-  // Split Cash/Online payment if collected on finalization
-  const paidCash = Math.max(0, Number(payload.paid_cash) || 0);
-  const paidOnline = Math.max(0, Number(payload.paid_online) || 0);
-  if (partyId && paymentTerms === 'credit' && existing.bill_category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
-    const onlineRef = String(payload.paid_online_ref || '').trim();
-    if (paidCash > 0) {
-      createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'cash', amount: paidCash, party_id: partyId, reference_no: `Bill #${existing.bill_number}`, description: `Bill #${existing.bill_number} — Cash Paid` }, actor);
-    }
-    if (paidOnline > 0) {
-      createDayBookEntry({ entry_date: billDate, direction: 'in', payment_mode: 'online', amount: paidOnline, party_id: partyId, reference_no: onlineRef || `Bill #${existing.bill_number}`, description: `Bill #${existing.bill_number} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}` }, actor);
-    }
-  }
+  // Split Cash/Online payment if collected on finalization (merges with existing Day Book rows)
+  const paidCash = payload.paid_cash !== undefined ? Math.max(0, Number(payload.paid_cash) || 0) : Math.max(0, Number(existing.paid_cash) || 0);
+  const paidOnline = payload.paid_online !== undefined ? Math.max(0, Number(payload.paid_online) || 0) : Math.max(0, Number(existing.paid_online) || 0);
+  const onlineRef = String(payload.paid_online_ref ?? existing.paid_online_ref ?? '').trim();
+  syncBillPaymentsWithDayBook({
+    billDate,
+    billNumber: existing.bill_number,
+    partyId,
+    paymentTerms,
+    category: existing.bill_category,
+    isVoid: 0,
+    isHold: 0,
+    paidCash,
+    paidOnline,
+    onlineRef
+  }, actor);
 
   const finalized = db.prepare(`
     SELECT b.*,

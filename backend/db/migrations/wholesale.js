@@ -440,5 +440,84 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #20 (daybook bill duplicates) failed:', e.message);
     }
+  },
+
+  // 21. Comprehensive dedup for Bill # Day Book rows (bare 4-digit bill numbers, delete+rescan duplicate auto-rows, and orphan deleted/voided bill auto-rows)
+  (db) => {
+    try {
+      const extractNo = (desc, ref, hasParty) => {
+        const comb = `${String(desc || '')} ${String(ref || '')}`;
+        const exp = comb.match(/\bBill\s*#?\s*(\d{3,6})\b/i);
+        if (exp) return exp[1];
+        if (!hasParty) {
+          const bare = String(desc || '').match(/(?:^|[\s—-])(\d{4,6})(?:$|[\s—-])/);
+          if (bare) return bare[1];
+        }
+        return '';
+      };
+
+      let healed = 0;
+      const allInRows = db.prepare(`
+        SELECT id, entry_date, direction, payment_mode, amount, party_id, reference_no, description, seq_no
+        FROM wholesale_daybook
+        WHERE direction = 'in' AND payment_mode IN ('cash', 'online')
+        ORDER BY id ASC
+      `).all();
+
+      // 1) Remove orphan auto-posted "Bill #N — ... Paid" rows where Bill #N no longer exists in wholesale_bills or is VOID
+      for (const r of allInRows) {
+        const m = String(r.description || '').match(/^Bill #(\d+)\s*—\s*.*Paid/i);
+        if (!m) continue;
+        const bill = db.prepare(`SELECT id, is_void FROM wholesale_bills WHERE bill_category = 'sale' AND TRIM(bill_number) = ? LIMIT 1`).get(m[1]);
+        if (!bill || Number(bill.is_void) === 1) {
+          db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(r.id);
+          r._deleted = true;
+          healed += 1;
+        }
+      }
+
+      // 2) Group remaining same-day + same-mode + same-amount + same-Bill-# rows and merge duplicates into 1 row
+      const groups = new Map();
+      for (const r of allInRows) {
+        if (r._deleted) continue;
+        const bNo = extractNo(r.description, r.reference_no, Boolean(r.party_id));
+        if (!bNo) continue;
+        const key = `${r.entry_date}|${r.payment_mode}|${Math.round((Number(r.amount) || 0) * 100)}|${bNo}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(r);
+      }
+
+      for (const [, list] of groups.entries()) {
+        if (list.length < 2) continue;
+        // Prefer row that has party_id (auto-posted party ledger credit), while preserving bank ref & register seq_no from the other row
+        const partyIds = [...new Set(list.map((x) => x.party_id).filter(Boolean))];
+        if (partyIds.length > 1) continue; // safety: never merge two distinct parties
+        const targetPartyId = partyIds[0] || null;
+        const autoRow = list.find((x) => /^Bill #\d+ — .*Paid/i.test(String(x.description || '')));
+        const regRow = list.find((x) => !/^Bill #\d+ — .*Paid/i.test(String(x.description || '')));
+        const keep = autoRow || list[0];
+        const bankRef = list.map((x) => String(x.reference_no || '').trim()).find((x) => x && !/^Bill\s*#/i.test(x)) || keep.reference_no;
+        const bestSeq = (regRow && Number(regRow.seq_no) > 0) ? regRow.seq_no : keep.seq_no;
+        let bestDesc = keep.description;
+        if (/^Bill #\d+ — Online Paid$/i.test(bestDesc) && bankRef && !/^Bill\s*#/i.test(bankRef)) {
+          bestDesc = `${bestDesc} (${bankRef})`;
+        }
+        db.prepare(`
+          UPDATE wholesale_daybook
+          SET party_id = COALESCE(?, party_id), reference_no = ?, description = ?, seq_no = ?
+          WHERE id = ?
+        `).run(targetPartyId, bankRef, bestDesc, bestSeq, keep.id);
+
+        for (const r of list) {
+          if (r.id === keep.id) continue;
+          db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(r.id);
+          healed += 1;
+        }
+      }
+
+      if (healed > 0) console.log(`✅ [Wholesale Migration #21] Auto-healed ${healed} duplicate/orphan Bill # Day Book entries.`);
+    } catch (e) {
+      console.error('Wholesale Migration #21 (comprehensive bill-daybook dedup) failed:', e.message);
+    }
   }
 ];
