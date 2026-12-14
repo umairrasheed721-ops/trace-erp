@@ -21,18 +21,31 @@ export default function WholesaleDayBookAiModal({
   onPreviewPhoto
 }) {
   const fileInputRef = useRef(null)
+  const hydratedRef = useRef(false)
+  const lastLoadedMsRef = useRef(0)
+  const localDraftKey = 'trace_ws_ai_draft_daybook'
+  const initDraft = useMemo(() => {
+    if (initialSheet?.photo_url) return null
+    try {
+      const raw = localStorage.getItem(localDraftKey)
+      return raw ? JSON.parse(raw) : null
+    } catch (_) {
+      return null
+    }
+  }, [initialSheet?.photo_url])
+
   const [scanning, setScanning] = useState(false)
   const [savingAll, setSavingAll] = useState(false)
-  const [photoUrl, setPhotoUrl] = useState(initialSheet?.photo_url || '')
-  const [detectedDate, setDetectedDate] = useState('')
-  const [entryDate, setEntryDate] = useState(selectedDate)
-  const [writtenIn, setWrittenIn] = useState(0)
-  const [writtenOut, setWrittenOut] = useState(0)
-  const [crossCheckSummary, setCrossCheckSummary] = useState('')
+  const [photoUrl, setPhotoUrl] = useState(() => initialSheet?.photo_url || initDraft?.photoUrl || '')
+  const [detectedDate, setDetectedDate] = useState(() => initDraft?.detectedDate || '')
+  const [entryDate, setEntryDate] = useState(() => initDraft?.entryDate || selectedDate)
+  const [writtenIn, setWrittenIn] = useState(() => Number(initDraft?.writtenIn) || 0)
+  const [writtenOut, setWrittenOut] = useState(() => Number(initDraft?.writtenOut) || 0)
+  const [crossCheckSummary, setCrossCheckSummary] = useState(() => initDraft?.crossCheckSummary || '')
   const [attachAsSheet, setAttachAsSheet] = useState(!initialSheet)
-  const [entries, setEntries] = useState([])
-  const [reviewMode, setReviewMode] = useState('step') // 'step' | 'list'
-  const [stepIdx, setStepIdx] = useState(0)
+  const [entries, setEntries] = useState(() => (Array.isArray(initDraft?.entries) ? initDraft.entries : []))
+  const [reviewMode, setReviewMode] = useState(() => initDraft?.reviewMode || 'step') // 'step' | 'list'
+  const [stepIdx, setStepIdx] = useState(() => Number(initDraft?.stepIdx) || 0)
   const [extraParties, setExtraParties] = useState([])
   const [quickPartyForm, setQuickPartyForm] = useState(null) // { name, party_type, city, phone, saving }
   const allParties = useMemo(() => [...parties, ...extraParties], [parties, extraParties])
@@ -95,9 +108,79 @@ export default function WholesaleDayBookAiModal({
 
   useEffect(() => {
     if (initialSheet?.photo_url) {
+      hydratedRef.current = true
       runScan({ imageUrl: initialSheet.photo_url })
+      return undefined
     }
+    lastLoadedMsRef.current = Number(initDraft?.updated_at_ms) || 0
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await wsFetch('/ai-scan-draft?scope=daybook', { token })
+        const remote = res?.data
+        if (!cancelled && remote && Array.isArray(remote.entries) && remote.entries.length > 0) {
+          const remoteMs = Number(remote.updated_at_ms) || 0
+          if (remoteMs > lastLoadedMsRef.current || entries.length === 0) {
+            setEntries(remote.entries)
+            if (remote.photoUrl) setPhotoUrl(remote.photoUrl)
+            if (remote.detectedDate) setDetectedDate(remote.detectedDate)
+            if (remote.entryDate) setEntryDate(remote.entryDate)
+            setWrittenIn(Number(remote.writtenIn) || 0)
+            setWrittenOut(Number(remote.writtenOut) || 0)
+            setCrossCheckSummary(remote.crossCheckSummary || '')
+            if (remote.reviewMode) setReviewMode(remote.reviewMode)
+            if (Number.isFinite(Number(remote.stepIdx))) setStepIdx(Number(remote.stepIdx))
+            lastLoadedMsRef.current = remoteMs
+          }
+        }
+      } catch (_) {}
+      if (!cancelled) hydratedRef.current = true
+    })()
+    return () => { cancelled = true }
   }, [initialSheet?.photo_url])
+
+  useEffect(() => {
+    if (scanning) return undefined
+    if (entries.length === 0 && !photoUrl) return undefined
+    const cleanPhoto = photoUrl && !String(photoUrl).startsWith('data:') ? photoUrl : ''
+    const draftObj = {
+      photoUrl: cleanPhoto,
+      detectedDate,
+      entryDate,
+      writtenIn,
+      writtenOut,
+      crossCheckSummary,
+      entries,
+      reviewMode,
+      stepIdx,
+      updated_at_ms: Date.now()
+    }
+    try { localStorage.setItem(localDraftKey, JSON.stringify(draftObj)) } catch (_) {}
+    if (!hydratedRef.current) return undefined
+    const timer = setTimeout(() => {
+      wsFetch('/ai-scan-draft', {
+        method: 'POST',
+        token,
+        body: { scope: 'daybook', draft: draftObj }
+      }).catch(() => {})
+    }, 600)
+    return () => clearTimeout(timer)
+  }, [entries, photoUrl, detectedDate, entryDate, writtenIn, writtenOut, crossCheckSummary, reviewMode, stepIdx, scanning, token])
+
+  const handleClearDayBookDraft = async () => {
+    if (scanning || savingAll) return
+    if (!window.confirm(`Kya aap Day Book AI Scanner ki saved working (${entries.length} entries) clear karna chahte hain?`)) return
+    setEntries([])
+    setPhotoUrl('')
+    setDetectedDate('')
+    setWrittenIn(0)
+    setWrittenOut(0)
+    setCrossCheckSummary('')
+    setStepIdx(0)
+    try { localStorage.removeItem(localDraftKey) } catch (_) {}
+    try { await wsFetch('/ai-scan-draft?scope=daybook', { method: 'DELETE', token }) } catch (_) {}
+    addToast('🧹 Day Book AI working clear ho gayi', 'info')
+  }
 
   const handleFilePick = async (file) => {
     if (!file) return
@@ -288,8 +371,13 @@ export default function WholesaleDayBookAiModal({
         {/* Header */}
         <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
-              🤖 AI Day Book Register Scanner (Roznamcha IN / OUT)
+            <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>🤖 AI Day Book Register Scanner (Roznamcha IN / OUT)</span>
+              {(entries.length > 0 || photoUrl) && (
+                <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 10, background: 'rgba(34,197,94,0.14)', color: 'var(--green)', border: '1px solid rgba(34,197,94,0.35)' }}>
+                  💾 Auto-Saved (Refresh-Safe)
+                </span>
+              )}
             </h3>
             <p style={{ margin: 0, marginTop: 2, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
               Register page ki photo upload karein — AI har Cash/Online IN/OUT, Kharch, aur Party automatically read kar lega.
@@ -325,6 +413,18 @@ export default function WholesaleDayBookAiModal({
                 style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
               >
                 {savingAll ? 'Saving...' : `✅ Save All Entries (${totals.readyCount})`}
+              </button>
+            )}
+            {(entries.length > 0 || photoUrl) && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleClearDayBookDraft}
+                disabled={scanning || savingAll}
+                style={{ borderColor: 'rgba(239,68,68,0.45)', color: 'var(--red)', fontWeight: 700 }}
+                title="Saved Day Book AI working clear karein"
+              >
+                🗑️ Clear Working
               </button>
             )}
             <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>

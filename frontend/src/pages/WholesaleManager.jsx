@@ -30,7 +30,17 @@ export default function WholesaleManager() {
   const isSuperAdmin = user?.role === 'admin'
 
   const [selectedDate, setSelectedDate] = useState(() => todayPktDate())
-  const [activeTab, setActiveTab] = useState(() => (user?.role === 'admin' ? 'overview' : 'sales'))
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('trace_ws_active_tab')
+      if (saved) return saved
+    } catch (_) {}
+    return user?.role === 'admin' ? 'overview' : 'sales'
+  })
+
+  useEffect(() => {
+    try { sessionStorage.setItem('trace_ws_active_tab', activeTab) } catch (_) {}
+  }, [activeTab])
 
   useEffect(() => {
     if (!isSuperAdmin && (activeTab === 'overview' || activeTab === 'analytics')) {

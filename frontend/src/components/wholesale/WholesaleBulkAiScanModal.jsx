@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import {
   fmtRs,
   fmtDate,
@@ -1006,16 +1006,140 @@ export default function WholesaleBulkAiScanModal({
   onPreviewPhoto
 }) {
   const isSale = mode === 'sale'
+  const draftScope = isSale ? 'sale' : 'purchase'
+  const localDraftKey = `trace_ws_ai_draft_${draftScope}`
   const fileInputRef = useRef(null)
-  const [rows, setRows] = useState([])
+  const hydratedRef = useRef(false)
+  const lastLoadedMsRef = useRef(0)
+
+  const readInitialLocalDraft = () => {
+    try {
+      const raw = localStorage.getItem(localDraftKey)
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' ? parsed : null
+    } catch (_) {
+      return null
+    }
+  }
+  const initDraft = useMemo(() => readInitialLocalDraft(), [localDraftKey])
+
+  const hydrateDraftRows = (rawRows) => {
+    if (!Array.isArray(rawRows)) return []
+    return rawRows
+      .filter((r) => r && (r.photo_url || r.previewUrl || r.bill_number || r.party_name_raw))
+      .map((r) => {
+        const cleanPhoto = r.photo_url || (r.previewUrl && !String(r.previewUrl).startsWith('data:') ? r.previewUrl : '')
+        const cleanExtras = Array.isArray(r.extra_photos) ? r.extra_photos.filter((u) => u && !String(u).startsWith('data:')) : []
+        const allPrev = [cleanPhoto, ...cleanExtras].filter(Boolean)
+        return {
+          ...r,
+          status: (r.status === 'scanning' || r.status === 'queued') ? 'ready' : (r.status || 'ready'),
+          previewUrl: cleanPhoto,
+          photo_url: cleanPhoto,
+          extra_photos: cleanExtras,
+          all_previews: allPrev
+        }
+      })
+  }
+
+  const [rows, setRows] = useState(() => hydrateDraftRows(initDraft?.rows))
   const [isScanning, setIsScanning] = useState(false)
   const [approvingAll, setApprovingAll] = useState(false)
-  const [batchDate, setBatchDate] = useState(selectedDate)
-  const [dateConfirmed, setDateConfirmed] = useState(false)
-  const [reviewStep, setReviewStep] = useState('series') // 'series' | 'party' | 'math' | 'terms' | 'all'
-  const [singleView, setSingleView] = useState(true)
-  const [focusIndex, setFocusIndex] = useState(0)
+  const [batchDate, setBatchDate] = useState(() => initDraft?.batchDate || selectedDate)
+  const [dateConfirmed, setDateConfirmed] = useState(() => Boolean(initDraft?.dateConfirmed || (Array.isArray(initDraft?.rows) && initDraft.rows.length > 0)))
+  const [reviewStep, setReviewStep] = useState(() => initDraft?.reviewStep || 'series') // 'series' | 'party' | 'math' | 'terms' | 'all'
+  const [singleView, setSingleView] = useState(() => (initDraft?.singleView !== undefined ? Boolean(initDraft.singleView) : true))
+  const [focusIndex, setFocusIndex] = useState(() => Number(initDraft?.focusIndex) || 0)
   const [selectedUids, setSelectedUids] = useState([])
+
+  useEffect(() => {
+    lastLoadedMsRef.current = Number(initDraft?.updated_at_ms) || 0
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await wsFetch(`/ai-scan-draft?scope=${draftScope}`, { token })
+        const remote = res?.data
+        if (!cancelled && remote && Array.isArray(remote.rows) && remote.rows.length > 0) {
+          const remoteMs = Number(remote.updated_at_ms) || 0
+          if (remoteMs > lastLoadedMsRef.current || rows.length === 0) {
+            const hydrated = hydrateDraftRows(remote.rows)
+            if (hydrated.length > 0) {
+              setRows(hydrated)
+              if (remote.batchDate) setBatchDate(remote.batchDate)
+              setDateConfirmed(true)
+              if (remote.reviewStep) setReviewStep(remote.reviewStep)
+              if (remote.singleView !== undefined) setSingleView(Boolean(remote.singleView))
+              if (Number.isFinite(Number(remote.focusIndex))) setFocusIndex(Number(remote.focusIndex))
+              lastLoadedMsRef.current = remoteMs
+            }
+          }
+        }
+      } catch (_) {}
+      if (!cancelled) hydratedRef.current = true
+    })()
+    return () => { cancelled = true }
+  }, [draftScope, token])
+
+  useEffect(() => {
+    if (isScanning) return undefined
+    const serializableRows = rows
+      .filter((r) => r.status !== 'queued' && r.status !== 'scanning')
+      .map((r) => {
+        const cleanPhoto = r.photo_url || (r.previewUrl && !String(r.previewUrl).startsWith('data:') ? r.previewUrl : '')
+        const cleanExtras = Array.isArray(r.extra_photos) ? r.extra_photos.filter((u) => u && !String(u).startsWith('data:')) : []
+        const copy = { ...r, previewUrl: cleanPhoto, photo_url: cleanPhoto, extra_photos: cleanExtras, all_previews: [cleanPhoto, ...cleanExtras].filter(Boolean) }
+        delete copy.fileObj
+        return copy
+      })
+
+    if (serializableRows.length === 0 && !dateConfirmed) {
+      return undefined
+    }
+
+    const draftObj = {
+      rows: serializableRows,
+      batchDate,
+      dateConfirmed,
+      reviewStep,
+      singleView,
+      focusIndex,
+      updated_at_ms: Date.now()
+    }
+    try {
+      localStorage.setItem(localDraftKey, JSON.stringify(draftObj))
+    } catch (_) {}
+
+    if (!hydratedRef.current) return undefined
+    const timer = setTimeout(() => {
+      wsFetch('/ai-scan-draft', {
+        method: 'POST',
+        token,
+        body: { scope: draftScope, draft: draftObj }
+      }).catch(() => {})
+    }, 600)
+    return () => clearTimeout(timer)
+  }, [rows, batchDate, dateConfirmed, reviewStep, singleView, focusIndex, isScanning, localDraftKey, draftScope, token])
+
+  const handleClearQueueWorking = useCallback(async () => {
+    if (isScanning || approvingAll) return
+    const pendingCnt = rows.filter((r) => r.status !== 'saved' && r.status !== 'held').length
+    const msg = rows.length > 0
+      ? `Kya aap is AI Scan Queue ki saari saved working (${rows.length} bills${pendingCnt > 0 ? `, jin mein ${pendingCnt} unapproved hain` : ''}) clear karna chahte hain?`
+      : 'Saved Batch Date aur queue reset karein?'
+    if (!window.confirm(msg)) return
+    setRows([])
+    setSelectedUids([])
+    setFocusIndex(0)
+    setReviewStep('series')
+    setDateConfirmed(false)
+    setBatchDate(selectedDate)
+    try { localStorage.removeItem(localDraftKey) } catch (_) {}
+    try {
+      await wsFetch(`/ai-scan-draft?scope=${draftScope}`, { method: 'DELETE', token })
+    } catch (_) {}
+    addToast('🧹 AI Scan Queue working clear ho gayi — ab naya batch start kar sakte hain', 'info')
+  }, [isScanning, approvingAll, rows, selectedDate, localDraftKey, draftScope, token, addToast])
   const showSeries = reviewStep === 'all' || reviewStep === 'series'
   const showParty = reviewStep === 'all' || reviewStep === 'party'
   const showMath = reviewStep === 'all' || reviewStep === 'math'
@@ -1462,7 +1586,7 @@ export default function WholesaleBulkAiScanModal({
   const handleSafeClose = async () => {
     if (unapprovedRows.length > 0 && !isScanning && !approvingAll) {
       const holdFirst = window.confirm(
-        `${unapprovedRows.length} bill(s) abhi approve nahi hue.\n\nOK = Sab ko "⏳ Hold Queue" mein save karein (taake baad mein Finalize ho sakein)\nCancel = Bina Hold kiye band karein`
+        `${unapprovedRows.length} bill(s) abhi approve nahi hue.\n\nOK = Sab ko "⏳ Hold Queue" mein bhej dein\nCancel = Working yahin Auto-Saved rakhein (baad mein yahin se resume hoga) aur modal band karein`
       )
       if (holdFirst) {
         await handleHoldAllUnapproved()
@@ -1544,8 +1668,13 @@ export default function WholesaleBulkAiScanModal({
         {/* Header */}
         <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
-              📚 Bulk AI Bill Scan & Review Queue ({isSale ? 'Sales Bills' : 'Vendor Bills'})
+            <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>📚 Bulk AI Bill Scan & Review Queue ({isSale ? 'Sales Bills' : 'Vendor Bills'})</span>
+              {(rows.length > 0 || dateConfirmed) && (
+                <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 10, background: 'rgba(34,197,94,0.14)', color: 'var(--green)', border: '1px solid rgba(34,197,94,0.35)' }}>
+                  💾 Auto-Saved (Refresh-Safe)
+                </span>
+              )}
             </h3>
             <p style={{ margin: 0, marginTop: 2, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
               10–20 bill photos ek sath select karein → AI sab ko scan aur math cross-check karega → Aap dekh kar approve karte jayein.
@@ -1616,6 +1745,19 @@ export default function WholesaleBulkAiScanModal({
                 title="Jo bills abhi approve nahi hue unhein Bill Book Tracker ke Hold Queue mein save karein"
               >
                 {approvingAll ? 'Saving...' : `⏳ Hold All Unapproved (${unapprovedRows.length})`}
+              </button>
+            )}
+
+            {(rows.length > 0 || dateConfirmed) && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleClearQueueWorking}
+                disabled={isScanning || approvingAll}
+                style={{ borderColor: 'rgba(239,68,68,0.45)', color: 'var(--red)', fontWeight: 700 }}
+                title="Saved AI Scan working aur queue ko bilkul saaf / reset karein"
+              >
+                🗑️ Clear Working
               </button>
             )}
 

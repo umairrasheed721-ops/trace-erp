@@ -44,7 +44,15 @@ export default function WholesaleDayBookTab({
   const [saving, setSaving] = useState(false)
 
   const [editingEntry, setEditingEntry] = useState(null)
-  const [aiModalSheet, setAiModalSheet] = useState(null) // { sheet?: obj } | null
+  const [aiModalSheet, setAiModalSheet] = useState(() => {
+    try { return sessionStorage.getItem('trace_ws_daybook_ai_open') === '1' ? {} : null } catch (_) { return null }
+  }) // { sheet?: obj } | null
+  useEffect(() => {
+    try {
+      if (aiModalSheet) sessionStorage.setItem('trace_ws_daybook_ai_open', '1')
+      else sessionStorage.removeItem('trace_ws_daybook_ai_open')
+    } catch (_) {}
+  }, [aiModalSheet])
   const [dirFilter, setDirFilter] = useState('all')
   const [modeFilter, setModeFilter] = useState('all')
   const [partyTypeFilter, setPartyTypeFilter] = useState('all')

@@ -2582,6 +2582,67 @@ function maskApiKey(rawKey) {
   return `${k.slice(0, 6)}••••••${k.slice(-4)}`;
 }
 
+function sanitizeAiDraftScope(rawScope) {
+  const s = String(rawScope || 'sale').trim().toLowerCase();
+  if (s === 'purchase' || s === 'daybook') return s;
+  return 'sale';
+}
+
+function stripBase64FromDraft(val) {
+  if (typeof val === 'string') {
+    return val.startsWith('data:') ? '' : val;
+  }
+  if (Array.isArray(val)) {
+    return val.map(stripBase64FromDraft).filter((x) => x !== '');
+  }
+  if (val && typeof val === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (typeof v === 'string' && v.startsWith('data:')) {
+        out[k] = '';
+      } else if (Array.isArray(v)) {
+        out[k] = v.map(stripBase64FromDraft);
+      } else if (v && typeof v === 'object') {
+        out[k] = stripBase64FromDraft(v);
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+  return val;
+}
+
+function getAiScanDraft(scope = 'sale') {
+  const cleanScope = sanitizeAiDraftScope(scope);
+  const raw = getSettingValue(`ai_scan_draft_${cleanScope}`, '');
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveAiScanDraft(scope = 'sale', draftPayload = {}, actor = '') {
+  const cleanScope = sanitizeAiDraftScope(scope);
+  const sanitized = stripBase64FromDraft(draftPayload || {});
+  const payload = {
+    ...sanitized,
+    scope: cleanScope,
+    updated_at_ms: Number(sanitized.updated_at_ms) || Date.now()
+  };
+  setSettingValue(`ai_scan_draft_${cleanScope}`, JSON.stringify(payload), actor);
+  return { saved: true, scope: cleanScope, updated_at_ms: payload.updated_at_ms };
+}
+
+function clearAiScanDraft(scope = 'sale') {
+  const cleanScope = sanitizeAiDraftScope(scope);
+  db.prepare('DELETE FROM wholesale_settings WHERE setting_key = ?').run(`ai_scan_draft_${cleanScope}`);
+  return { cleared: true, scope: cleanScope };
+}
+
 function getWholesaleAiSettings(includeMasked = false) {
   const rawKey = getSettingValue('gemini_api_key', '');
   const aiModel = getSettingValue('ai_model', DEFAULT_AI_MODEL) || DEFAULT_AI_MODEL;
@@ -3749,5 +3810,8 @@ module.exports = {
   testGeminiApiKey,
   verifyExtractedBillMath,
   scanHandwrittenBill,
-  scanDayBookRegister
+  scanDayBookRegister,
+  getAiScanDraft,
+  saveAiScanDraft,
+  clearAiScanDraft
 };

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
   fmtRs,
   fmtDate,
@@ -46,7 +46,29 @@ export default function WholesaleBillsSection({
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [scanningAi, setScanningAi] = useState(false)
   const [aiScanResult, setAiScanResult] = useState(null)
-  const [showBulkAiModal, setShowBulkAiModal] = useState(false)
+  const draftStorageKey = `trace_ws_ai_draft_${isSale ? 'sale' : 'purchase'}`
+  const openSessionKey = `trace_ws_bulk_ai_open_${isSale ? 'sale' : 'purchase'}`
+  const readLocalDraftCount = () => {
+    try {
+      const raw = localStorage.getItem(draftStorageKey)
+      if (!raw) return 0
+      const parsed = JSON.parse(raw)
+      return Array.isArray(parsed?.rows) ? parsed.rows.length : 0
+    } catch (_) {
+      return 0
+    }
+  }
+  const [showBulkAiModal, setShowBulkAiModal] = useState(() => {
+    try { return sessionStorage.getItem(openSessionKey) === '1' } catch (_) { return false }
+  })
+  const [bulkDraftCount, setBulkDraftCount] = useState(() => readLocalDraftCount())
+  useEffect(() => {
+    try {
+      if (showBulkAiModal) sessionStorage.setItem(openSessionKey, '1')
+      else sessionStorage.removeItem(openSessionKey)
+    } catch (_) {}
+    setBulkDraftCount(readLocalDraftCount())
+  }, [showBulkAiModal, openSessionKey])
   const [singleBreakdown, setSingleBreakdown] = useState(null)
   const [saving, setSaving] = useState(false)
 
@@ -578,7 +600,7 @@ export default function WholesaleBillsSection({
                 }}
                 title="10–20 bill photos ek sath scan aur approve karein"
               >
-                📚 Bulk AI Scan (10+)
+                📚 Bulk AI Scan {bulkDraftCount > 0 ? `(Resume ${bulkDraftCount})` : '(10+)'}
               </button>
               {isSale && billNumber.trim() && (
                 <button

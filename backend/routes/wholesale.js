@@ -251,6 +251,35 @@ router.post('/daybook/ai-scan', async (req, res) => {
   }
 });
 
+router.get('/ai-scan-draft', (req, res) => {
+  try {
+    const data = svc.getAiScanDraft(req.query.scope || 'sale');
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/ai-scan-draft', (req, res) => {
+  try {
+    const scope = req.body?.scope || req.query.scope || 'sale';
+    const data = svc.saveAiScanDraft(scope, req.body?.draft || {}, resolveActor(req));
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/ai-scan-draft', (req, res) => {
+  try {
+    const scope = req.query.scope || req.body?.scope || 'sale';
+    const data = svc.clearAiScanDraft(scope);
+    res.json({ success: true, data, message: 'AI Scan Queue working clear ho gayi' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/ai-aliases', (req, res) => {
   try {
     res.json({ success: true, data: svc.listAiPartyAliases() });
