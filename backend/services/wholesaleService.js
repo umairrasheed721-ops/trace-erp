@@ -3667,7 +3667,11 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
     else if (s.status === 'duplicate') dupCount += 1;
   }
 
+  const closedRows = db.prepare(`SELECT closing_date FROM wholesale_closings WHERE status = 'closed'`).all();
+  const closedDates = closedRows.map((r) => r.closing_date).filter(Boolean);
+
   return {
+    closed_dates: closedDates,
     date_range: {
       from_date: activeFromDate,
       to_date: activeToDate,

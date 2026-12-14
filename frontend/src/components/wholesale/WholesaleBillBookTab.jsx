@@ -3,6 +3,7 @@ import { fmtRs, fmtDate, todayPktDate, shiftPktDate, wsFetch, uploadCompressedPh
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 import { PartyLedgerModal } from './WholesalePartiesTab'
+import WholesaleDayCloseModal from './WholesaleDayCloseModal'
 
 export default function WholesaleBillBookTab({
   parties = [],
@@ -42,6 +43,7 @@ export default function WholesaleBillBookTab({
   const [holdingGap, setHoldingGap] = useState(null) // { bill_no, party_id, notes }
   const [editingBill, setEditingBill] = useState(null)
   const [ledgerPartyId, setLedgerPartyId] = useState(null)
+  const [dayCloseTargetDate, setDayCloseTargetDate] = useState(null)
 
   const loadTracker = useCallback(async (opts = {}) => {
     const mode = opts.mode || rangePreset
@@ -326,6 +328,7 @@ export default function WholesaleBillBookTab({
 
   const stats = data?.stats || {}
   const holdBills = data?.hold_bills || []
+  const closedDateSet = useMemo(() => new Set(data?.closed_dates || []), [data?.closed_dates])
   const slots = useMemo(
     () => (data?.slots || []).filter((s) => statusFilter === 'all' || s.status === statusFilter),
     [data?.slots, statusFilter]
@@ -826,6 +829,28 @@ export default function WholesaleBillBookTab({
                         <span style={{ padding: '2px 9px', borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border)', fontWeight: 800, color: 'var(--text-primary)' }}>
                           Total: {fmtRs(g.totalAmount)}
                         </span>
+                        {g.date !== 'unassigned' && (() => {
+                          const isDateClosed = closedDateSet.has(g.date)
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setDayCloseTargetDate(g.date)}
+                              title={isDateClosed ? `${fmtDate(g.date)} Closed hai — Report dekhein ya Reopen karein` : `${fmtDate(g.date)} ka Day Book Close & WhatsApp Report karein`}
+                              style={{
+                                padding: '3px 10px',
+                                borderRadius: 6,
+                                fontSize: '0.71rem',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                border: isDateClosed ? '1px solid rgba(34,197,94,0.45)' : '1px solid rgba(139,92,246,0.55)',
+                                background: isDateClosed ? 'rgba(34,197,94,0.16)' : 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+                                color: isDateClosed ? 'var(--green)' : '#fff'
+                              }}
+                            >
+                              {isDateClosed ? '✅ Day Closed • 📲' : '🔒 Close Day'}
+                            </button>
+                          )
+                        })()}
                       </div>
                     </div>
 
@@ -1015,6 +1040,16 @@ export default function WholesaleBillBookTab({
           onPreviewPhoto={onPreviewPhoto}
           isSuperAdmin={isSuperAdmin}
           onChanged={() => Promise.all([loadTracker(), onRefreshAll?.()])}
+        />
+      )}
+
+      {dayCloseTargetDate && (
+        <WholesaleDayCloseModal
+          selectedDate={dayCloseTargetDate}
+          token={token}
+          addToast={addToast}
+          onClose={() => setDayCloseTargetDate(null)}
+          onDayStatusChanged={() => Promise.all([loadTracker(), onRefreshAll?.()])}
         />
       )}
     </div>
