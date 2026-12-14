@@ -479,7 +479,10 @@ router.get('/bill-book-tracker', (req, res) => {
   try {
     const data = svc.getBillBookSeriesDashboard({
       fromNo: req.query.from || '',
-      toNo: req.query.to || ''
+      toNo: req.query.to || '',
+      fromDate: req.query.from_date || '',
+      toDate: req.query.to_date || '',
+      allDates: req.query.all_dates === '1'
     });
     res.json({ success: true, data });
   } catch (err) {

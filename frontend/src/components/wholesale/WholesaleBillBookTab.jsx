@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react'
-import { fmtRs, fmtDate, wsFetch, uploadCompressedPhoto } from './wholesaleHelpers'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { fmtRs, fmtDate, todayPktDate, shiftPktDate, wsFetch, uploadCompressedPhoto } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 import { PartyLedgerModal } from './WholesalePartiesTab'
@@ -19,6 +19,11 @@ export default function WholesaleBillBookTab({
   const [loading, setLoading] = useState(true)
   const [fromNo, setFromNo] = useState('')
   const [toNo, setToNo] = useState('')
+  const [fromDate, setFromDate] = useState(() => shiftPktDate(todayPktDate(), -29))
+  const [toDate, setToDate] = useState(() => todayPktDate())
+  const [rangePreset, setRangePreset] = useState('30d') // '7d' | '30d' | 'month' | 'all' | 'custom_date' | 'series'
+  const [viewLayout, setViewLayout] = useState('date') // 'date' | 'flat'
+  const [dateSort, setDateSort] = useState('asc') // 'asc' = Oldest -> Newest (08/12 -> 09/12 -> 10/12), 'desc' = Newest -> Oldest
   const [statusFilter, setStatusFilter] = useState('all') // 'all' | 'hold' | 'missing' | 'void' | 'final' | 'duplicate'
   const [finalizingBill, setFinalizingBill] = useState(null) // bill object
   const [finForm, setFinForm] = useState({
@@ -38,26 +43,81 @@ export default function WholesaleBillBookTab({
   const [editingBill, setEditingBill] = useState(null)
   const [ledgerPartyId, setLedgerPartyId] = useState(null)
 
-  const loadTracker = useCallback(async (f = fromNo, t = toNo) => {
+  const loadTracker = useCallback(async (opts = {}) => {
+    const mode = opts.mode || rangePreset
+    const fNo = opts.fromNo !== undefined ? opts.fromNo : fromNo
+    const tNo = opts.toNo !== undefined ? opts.toNo : toNo
+    const fDate = opts.fromDate !== undefined ? opts.fromDate : fromDate
+    const tDate = opts.toDate !== undefined ? opts.toDate : toDate
+
     setLoading(true)
     try {
       const qs = new URLSearchParams()
-      if (f) qs.set('from', f)
-      if (t) qs.set('to', t)
+      if (mode === 'series') {
+        if (fNo) qs.set('from', fNo)
+        if (tNo) qs.set('to', tNo)
+      } else if (mode === 'all') {
+        qs.set('all_dates', '1')
+      } else {
+        if (fDate) qs.set('from_date', fDate)
+        if (tDate) qs.set('to_date', tDate)
+      }
       const res = await wsFetch(`/bill-book-tracker${qs.toString() ? `?${qs.toString()}` : ''}`, { token })
       setData(res.data)
-      if (!f && res.data?.range?.from) setFromNo(String(res.data.range.from))
-      if (!t && res.data?.range?.to) setToNo(String(res.data.range.to))
+      if (res.data?.range?.from) setFromNo(String(res.data.range.from))
+      if (res.data?.range?.to) setToNo(String(res.data.range.to))
+      if (mode !== 'series' && mode !== 'all' && res.data?.date_range?.from_date && res.data?.date_range?.to_date) {
+        setFromDate(res.data.date_range.from_date)
+        setToDate(res.data.date_range.to_date)
+      }
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
       setLoading(false)
     }
-  }, [token, fromNo, toNo, addToast])
+  }, [token, rangePreset, fromNo, toNo, fromDate, toDate, addToast])
 
   useEffect(() => {
-    loadTracker('', '')
+    // Initial load: default Last 30 Days (backend also auto-anchors if latest bills are outside current 30d)
+    ;(async () => {
+      setLoading(true)
+      try {
+        const res = await wsFetch('/bill-book-tracker', { token })
+        setData(res.data)
+        if (res.data?.range?.from) setFromNo(String(res.data.range.from))
+        if (res.data?.range?.to) setToNo(String(res.data.range.to))
+        if (res.data?.date_range?.from_date) setFromDate(res.data.date_range.from_date)
+        if (res.data?.date_range?.to_date) setToDate(res.data.date_range.to_date)
+      } catch (err) {
+        addToast(err.message, 'error')
+      } finally {
+        setLoading(false)
+      }
+    })()
   }, [])
+
+  const applyDatePreset = (preset) => {
+    const today = todayPktDate()
+    setRangePreset(preset)
+    if (preset === '7d') {
+      const fd = shiftPktDate(today, -6)
+      setFromDate(fd)
+      setToDate(today)
+      loadTracker({ mode: '7d', fromDate: fd, toDate: today })
+    } else if (preset === '30d') {
+      const fd = shiftPktDate(today, -29)
+      setFromDate(fd)
+      setToDate(today)
+      loadTracker({ mode: '30d', fromDate: fd, toDate: today })
+    } else if (preset === 'month') {
+      const fd = `${today.slice(0, 7)}-01`
+      setFromDate(fd)
+      setToDate(today)
+      loadTracker({ mode: 'month', fromDate: fd, toDate: today })
+    } else if (preset === 'all') {
+      loadTracker({ mode: 'all' })
+    }
+  }
 
   const openFinalizeModal = (bill) => {
     setFinalizingBill(bill)
@@ -103,7 +163,7 @@ export default function WholesaleBillBookTab({
       })
       addToast(res.message || 'Bill finalized!', 'success')
       setFinalizingBill(null)
-      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+      await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
@@ -121,7 +181,7 @@ export default function WholesaleBillBookTab({
         body: { is_hold: true, is_void: false }
       })
       addToast(`⏳ Bill #${b.bill_number} Hold Queue mein shift ho gaya`, 'info')
-      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+      await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
     }
@@ -133,7 +193,7 @@ export default function WholesaleBillBookTab({
     try {
       await wsFetch(`/bills/${b.id}`, { method: 'DELETE', token })
       addToast(`🗑️ Bill #${b.bill_number} delete ho gaya — ab aap dubara scan kar sakte hain`, 'success')
-      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+      await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
     }
@@ -209,20 +269,20 @@ export default function WholesaleBillBookTab({
         'success'
       )
       setEditingBill(null)
-      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+      await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
     }
   }
 
-  const handleQuickMarkVoid = async (billNo) => {
+  const handleQuickMarkVoid = async (billNo, slotDate = '') => {
     if (!window.confirm(`Kya aap Bill #${billNo} ko VOID / Cancelled mark karna chahte hain?`)) return
     try {
       await wsFetch('/bills', {
         method: 'POST',
         token,
         body: {
-          bill_date: selectedDate,
+          bill_date: slotDate || selectedDate,
           bill_number: String(billNo),
           bill_category: 'sale',
           is_void: true,
@@ -231,7 +291,7 @@ export default function WholesaleBillBookTab({
         }
       })
       addToast(`🚫 Bill #${billNo} VOID mark ho gaya`, 'info')
-      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+      await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
     }
@@ -258,7 +318,7 @@ export default function WholesaleBillBookTab({
       })
       addToast(`⏳ Bill #${holdingGap.bill_no} Hold / Pending queue mein add ho gaya`, 'success')
       setHoldingGap(null)
-      await Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])
+      await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
     }
@@ -266,7 +326,58 @@ export default function WholesaleBillBookTab({
 
   const stats = data?.stats || {}
   const holdBills = data?.hold_bills || []
-  const slots = (data?.slots || []).filter((s) => statusFilter === 'all' || s.status === statusFilter)
+  const slots = useMemo(
+    () => (data?.slots || []).filter((s) => statusFilter === 'all' || s.status === statusFilter),
+    [data?.slots, statusFilter]
+  )
+
+  const dateGroups = useMemo(() => {
+    const map = new Map()
+    for (const s of slots) {
+      const dKey = s.group_date || s.bills?.[0]?.bill_date || 'unassigned'
+      if (!map.has(dKey)) {
+        map.set(dKey, {
+          date: dKey,
+          slots: [],
+          finalCount: 0,
+          holdCount: 0,
+          missingCount: 0,
+          voidCount: 0,
+          dupCount: 0,
+          totalAmount: 0
+        })
+      }
+      const g = map.get(dKey)
+      g.slots.push(s)
+      if (s.status === 'final') g.finalCount += 1
+      else if (s.status === 'hold') g.holdCount += 1
+      else if (s.status === 'missing') g.missingCount += 1
+      else if (s.status === 'void') g.voidCount += 1
+      else if (s.status === 'duplicate') g.dupCount += 1
+
+      const b = s.bills?.[0]
+      if (b && Number(b.is_void) === 0) {
+        g.totalAmount += Number(b.total_amount) || 0
+      }
+    }
+    const arr = Array.from(map.values()).sort((a, b) => {
+      if (a.date === 'unassigned') return 1
+      if (b.date === 'unassigned') return -1
+      return dateSort === 'desc' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)
+    })
+    return arr
+  }, [slots, dateSort])
+
+  const formatWeekday = (ymd) => {
+    if (!ymd || ymd === 'unassigned' || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ''
+    try {
+      const [y, m, d] = ymd.split('-').map(Number)
+      const dt = new Date(Date.UTC(y, m - 1, d))
+      return dt.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })
+    } catch (_) {
+      return ''
+    }
+  }
 
   const slotColors = {
     final: { bg: 'rgba(34,197,94,0.14)', border: 'rgba(34,197,94,0.4)', color: 'var(--green)', icon: '✅' },
@@ -401,20 +512,101 @@ export default function WholesaleBillBookTab({
 
       {/* Bill Book Series Visual Register */}
       <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h3 style={{ margin: 0, fontSize: '0.96rem' }}>📖 Physical Bill Book Series Register</h3>
             <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
+              {data?.date_range?.from_date && data?.date_range?.to_date ? (
+                <span>
+                  📅 <strong>{fmtDate(data.date_range.from_date)} – {fmtDate(data.date_range.to_date)}</strong> ({dateGroups.length} Dates) •{' '}
+                </span>
+              ) : null}
               DB Range: #{data?.range?.min_in_db || 0} – #{data?.range?.max_in_db || 0} • Missing slot par click kar ke Hold ya Void mark karein
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input className="form-input" type="number" placeholder="From #" value={fromNo} onChange={(e) => setFromNo(e.target.value)} style={{ width: 95 }} />
-            <span>–</span>
-            <input className="form-input" type="number" placeholder="To #" value={toNo} onChange={(e) => setToNo(e.target.value)} style={{ width: 95 }} />
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => loadTracker(fromNo, toNo)} disabled={loading}>
-              {loading ? '⏳' : '🔍 Load Series'}
-            </button>
+
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+            {/* Date Window & Presets Row (Default: Last 30 Days) */}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              {[
+                { id: '7d', label: 'Last 7D' },
+                { id: '30d', label: '📅 Last 30 Days' },
+                { id: 'month', label: 'This Month' },
+                { id: 'all', label: 'All Dates' }
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`btn btn-sm ${rangePreset === p.id ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => applyDatePreset(p.id)}
+                  disabled={loading}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <input
+                className="form-input"
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                style={{ width: 132, padding: '4px 7px', fontSize: '0.75rem' }}
+              />
+              <span style={{ color: 'var(--text-muted)' }}>–</span>
+              <input
+                className="form-input"
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                style={{ width: 132, padding: '4px 7px', fontSize: '0.75rem' }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loading}
+                onClick={() => {
+                  setRangePreset('custom_date')
+                  loadTracker({ mode: 'custom_date', fromDate, toDate })
+                }}
+              >
+                📅 Filter Dates
+              </button>
+            </div>
+
+            {/* Series Range & Layout Toggle Row */}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${viewLayout === 'date' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setViewLayout((v) => (v === 'date' ? 'flat' : 'date'))}
+                title="Date-wise sections ya single flat series grid toggle karein"
+              >
+                {viewLayout === 'date' ? '📅 Date-Wise View' : '🔢 Flat Series View'}
+              </button>
+              {viewLayout === 'date' && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setDateSort((s) => (s === 'asc' ? 'desc' : 'asc'))}
+                  title="Dates ki tarteeb Oldest-to-Newest ya Newest-to-Oldest karein"
+                >
+                  {dateSort === 'asc' ? '⬇️ Oldest → Newest' : '⬆️ Newest → Oldest'}
+                </button>
+              )}
+              <input className="form-input" type="number" placeholder="From #" value={fromNo} onChange={(e) => setFromNo(e.target.value)} style={{ width: 88, padding: '4px 7px', fontSize: '0.76rem' }} />
+              <span>–</span>
+              <input className="form-input" type="number" placeholder="To #" value={toNo} onChange={(e) => setToNo(e.target.value)} style={{ width: 88, padding: '4px 7px', fontSize: '0.76rem' }} />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setRangePreset('series')
+                  loadTracker({ mode: 'series', fromNo, toNo })
+                }}
+                disabled={loading}
+              >
+                {loading ? '⏳' : '🔍 Load Series'}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -439,139 +631,214 @@ export default function WholesaleBillBookTab({
           ))}
         </div>
 
-        {/* Serial Grid */}
+        {/* Serial Grid (Date-Wise Grouped or Flat) */}
         {loading ? (
           <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-muted)' }}>Loading series grid...</div>
         ) : slots.length === 0 ? (
-          <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-muted)' }}>Is filter/range mein koi bill serial nahi mila.</div>
-        ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 8 }}>
-            {slots.map((s) => {
-              const st = slotColors[s.status] || slotColors.final
-              const b = s.bills?.[0]
-              return (
-                <div
-                  key={s.bill_no}
-                  style={{
-                    background: st.bg,
-                    border: `1px solid ${st.border}`,
-                    borderRadius: 8,
-                    padding: '8px 9px',
-                    fontSize: '0.74rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    gap: 4
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: st.color }}>
-                    <span>#{s.bill_no}</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      {b?.party_id && (
-                        <button
-                          type="button"
-                          onClick={() => setLedgerPartyId(b.party_id)}
-                          title={`${b.party_name || 'Party'} ka Khata / Ledger dekhein`}
-                          style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: '0.78rem', lineHeight: 1 }}
-                        >
-                          📒
-                        </button>
-                      )}
-                      {b?.photo_url && onPreviewPhoto && (
-                        <button
-                          type="button"
-                          onClick={() => onPreviewPhoto(b.photo_url, `Bill #${s.bill_no}`, b.all_photos)}
-                          title="View Bill Photo"
-                          style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: '0.78rem', lineHeight: 1 }}
-                        >
-                          🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
-                        </button>
-                      )}
-                      <span>{st.icon}</span>
-                    </span>
-                  </div>
-                  {b ? (
-                    <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${b.party_name} • ${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}`}>
-                      {b.party_id ? (
-                        <span
-                          onClick={() => setLedgerPartyId(b.party_id)}
-                          style={{ cursor: 'pointer', textDecoration: 'underline', fontWeight: 700, color: 'var(--text-primary)' }}
-                          title="Click kar ke Khata / Ledger kholein"
-                        >
-                          {b.party_name || 'Walk-in'}
-                        </span>
-                      ) : (
-                        b.party_name || 'Walk-in'
-                      )}
-                      <div style={{ color: 'var(--text-muted)' }}>{fmtDate(b.bill_date)} • {b.total_amount > 0 ? fmtRs(b.total_amount) : s.status.toUpperCase()}</div>
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: '0.67rem', color: 'var(--red)', fontWeight: 600 }}>Not Entered</div>
-                  )}
-                  {s.status === 'missing' && (
-                    <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+          <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-muted)' }}>Is filter/date range mein koi bill serial nahi mila.</div>
+        ) : (() => {
+          const renderSlotCard = (s, inferredDate = '') => {
+            const st = slotColors[s.status] || slotColors.final
+            const b = s.bills?.[0]
+            const targetGapDate = inferredDate && inferredDate !== 'unassigned' ? inferredDate : selectedDate
+            return (
+              <div
+                key={s.bill_no}
+                style={{
+                  background: st.bg,
+                  border: `1px solid ${st.border}`,
+                  borderRadius: 8,
+                  padding: '8px 9px',
+                  fontSize: '0.74rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: 4
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: st.color }}>
+                  <span>#{s.bill_no}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    {b?.party_id && (
                       <button
                         type="button"
-                        onClick={() => setHoldingGap({ bill_no: s.bill_no, bill_date: selectedDate, party_id: '', est_amount: '', notes: '' })}
-                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.16)', color: '#b45309', cursor: 'pointer', fontWeight: 700 }}
+                        onClick={() => setLedgerPartyId(b.party_id)}
+                        title={`${b.party_name || 'Party'} ka Khata / Ledger dekhein`}
+                        style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: '0.78rem', lineHeight: 1 }}
+                      >
+                        📒
+                      </button>
+                    )}
+                    {b?.photo_url && onPreviewPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => onPreviewPhoto(b.photo_url, `Bill #${s.bill_no}`, b.all_photos)}
+                        title="View Bill Photo"
+                        style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: '0.78rem', lineHeight: 1 }}
+                      >
+                        🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
+                      </button>
+                    )}
+                    <span>{st.icon}</span>
+                  </span>
+                </div>
+                {b ? (
+                  <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${b.party_name} • ${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}`}>
+                    {b.party_id ? (
+                      <span
+                        onClick={() => setLedgerPartyId(b.party_id)}
+                        style={{ cursor: 'pointer', textDecoration: 'underline', fontWeight: 700, color: 'var(--text-primary)' }}
+                        title="Click kar ke Khata / Ledger kholein"
+                      >
+                        {b.party_name || 'Walk-in'}
+                      </span>
+                    ) : (
+                      b.party_name || 'Walk-in'
+                    )}
+                    <div style={{ color: 'var(--text-muted)' }}>{fmtDate(b.bill_date)} • {b.total_amount > 0 ? fmtRs(b.total_amount) : s.status.toUpperCase()}</div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.67rem', color: 'var(--red)', fontWeight: 600 }}>Not Entered</div>
+                )}
+                {s.status === 'missing' && (
+                  <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+                    <button
+                      type="button"
+                      onClick={() => setHoldingGap({ bill_no: s.bill_no, bill_date: targetGapDate, party_id: '', est_amount: '', notes: '' })}
+                      style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.16)', color: '#b45309', cursor: 'pointer', fontWeight: 700 }}
+                    >
+                      ⏳ Hold
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickMarkVoid(s.bill_no, targetGapDate)}
+                      style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 700 }}
+                    >
+                      🚫 Void
+                    </button>
+                  </div>
+                )}
+                {s.status === 'hold' && b && (
+                  <button
+                    type="button"
+                    onClick={() => openFinalizeModal(b)}
+                    style={{ marginTop: 2, fontSize: '0.65rem', padding: '2px 6px', borderRadius: 4, border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer', fontWeight: 700 }}
+                  >
+                    ✅ Finalize
+                  </button>
+                )}
+                {(isAdmin || isSuperAdmin) && b && (
+                  <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(b)}
+                      title="Edit Bill"
+                      style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: 700 }}
+                    >
+                      ✏️ Edit
+                    </button>
+                    {s.status !== 'hold' && (
+                      <button
+                        type="button"
+                        onClick={() => handleMoveToHold(b)}
+                        title="Payable clear nahi hai? Hold par shift karein"
+                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.14)', color: '#d97706', cursor: 'pointer', fontWeight: 700 }}
                       >
                         ⏳ Hold
                       </button>
+                    )}
+                    {isSuperAdmin && (
                       <button
                         type="button"
-                        onClick={() => handleQuickMarkVoid(s.bill_no)}
-                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 700 }}
+                        onClick={() => handleDeleteBill(b)}
+                        title="Super Admin: Delete Bill (dubara scan ke liye)"
+                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', cursor: 'pointer', fontWeight: 700 }}
                       >
-                        🚫 Void
+                        🗑️ Del
                       </button>
-                    </div>
-                  )}
-                  {s.status === 'hold' && b && (
-                    <button
-                      type="button"
-                      onClick={() => openFinalizeModal(b)}
-                      style={{ marginTop: 2, fontSize: '0.65rem', padding: '2px 6px', borderRadius: 4, border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer', fontWeight: 700 }}
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          }
+
+          if (viewLayout === 'flat') {
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 8 }}>
+                {slots.map((s) => renderSlotCard(s, s.group_date))}
+              </div>
+            )
+          }
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {dateGroups.map((g) => {
+                const firstNo = g.slots[0]?.bill_no
+                const lastNo = g.slots[g.slots.length - 1]?.bill_no
+                const wkDay = formatWeekday(g.date)
+                return (
+                  <div
+                    key={g.date}
+                    style={{
+                      border: '1px solid var(--border)',
+                      borderRadius: 10,
+                      overflow: 'hidden',
+                      background: 'rgba(255,255,255,0.01)'
+                    }}
+                  >
+                    {/* Date Section Header */}
+                    <div
+                      style={{
+                        padding: '9px 14px',
+                        background: 'var(--bg-elevated)',
+                        borderBottom: '1px solid var(--border)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8
+                      }}
                     >
-                      ✅ Finalize
-                    </button>
-                  )}
-                  {(isAdmin || isSuperAdmin) && b && (
-                    <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(b)}
-                        title="Edit Bill"
-                        style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: 700 }}
-                      >
-                        ✏️ Edit
-                      </button>
-                      {s.status !== 'hold' && (
-                        <button
-                          type="button"
-                          onClick={() => handleMoveToHold(b)}
-                          title="Payable clear nahi hai? Hold par shift karein"
-                          style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.14)', color: '#d97706', cursor: 'pointer', fontWeight: 700 }}
-                        >
-                          ⏳ Hold
-                        </button>
-                      )}
-                      {isSuperAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteBill(b)}
-                          title="Super Admin: Delete Bill (dubara scan ke liye)"
-                          style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', cursor: 'pointer', fontWeight: 700 }}
-                        >
-                          🗑️ Del
-                        </button>
-                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                          📅 {g.date === 'unassigned' ? 'Unassigned Date' : fmtDate(g.date)}
+                        </span>
+                        {wkDay && (
+                          <span style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                            ({wkDay})
+                          </span>
+                        )}
+                        <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: 6, background: 'rgba(139,92,246,0.14)', color: '#8b5cf6' }}>
+                          #{firstNo}{lastNo && lastNo !== firstNo ? ` – #${lastNo}` : ''}
+                        </span>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                          {g.slots.length} Bills
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.72rem', fontWeight: 700 }}>
+                        {g.finalCount > 0 && <span style={{ color: 'var(--green)' }}>✅ {g.finalCount} Final</span>}
+                        {g.holdCount > 0 && <span style={{ color: '#d97706' }}>⏳ {g.holdCount} Hold</span>}
+                        {g.missingCount > 0 && <span style={{ color: 'var(--red)' }}>⚠️ {g.missingCount} Missing</span>}
+                        {g.voidCount > 0 && <span style={{ color: 'var(--text-muted)' }}>🚫 {g.voidCount} Void</span>}
+                        {g.dupCount > 0 && <span style={{ color: '#a855f7' }}>🟣 {g.dupCount} Dup</span>}
+                        <span style={{ padding: '2px 9px', borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border)', fontWeight: 800, color: 'var(--text-primary)' }}>
+                          Total: {fmtRs(g.totalAmount)}
+                        </span>
+                      </div>
                     </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
+
+                    {/* This Date's Bill Cards Grid */}
+                    <div style={{ padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 8 }}>
+                      {g.slots.map((s) => renderSlotCard(s, g.date))}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })()}
       </div>
 
       {/* Add Hold Bill Modal */}
@@ -747,7 +1014,7 @@ export default function WholesaleBillBookTab({
           onClose={() => setLedgerPartyId(null)}
           onPreviewPhoto={onPreviewPhoto}
           isSuperAdmin={isSuperAdmin}
-          onChanged={() => Promise.all([loadTracker(fromNo, toNo), onRefreshAll?.()])}
+          onChanged={() => Promise.all([loadTracker(), onRefreshAll?.()])}
         />
       )}
     </div>

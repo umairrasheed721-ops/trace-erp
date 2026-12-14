@@ -3539,7 +3539,7 @@ function finalizeBill(id, payload = {}, actor = '') {
   return attachLineItemsToBills([finalized])[0];
 }
 
-function getBillBookSeriesDashboard({ fromNo = '', toNo = '' } = {}) {
+function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toDate = '', allDates = false } = {}) {
   const today = todayPkt();
   const rawRows = db.prepare(`
     SELECT b.*,
@@ -3559,8 +3559,33 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '' } = {}) {
       days_pending: daysBetweenDates(r.bill_date, today)
     }));
 
+  const hasExplicitSeries = Number(fromNo) > 0 || Number(toNo) > 0;
+  const cleanFromDate = /^\d{4}-\d{2}-\d{2}$/.test(String(fromDate || '')) ? String(fromDate) : '';
+  const cleanToDate = /^\d{4}-\d{2}-\d{2}$/.test(String(toDate || '')) ? String(toDate) : '';
+
+  // Default to Last 30 Days when neither explicit series nor allDates is requested
+  let activeFromDate = '';
+  let activeToDate = '';
+  if (!hasExplicitSeries && !allDates) {
+    activeToDate = cleanToDate || today;
+    activeFromDate = cleanFromDate || shiftDateIso(activeToDate, -29);
+    // Zero-row fallback: if auto-defaulted 30-day window has no bills but older bills exist, anchor to latest bill date
+    if (!cleanFromDate && !cleanToDate && rows.length > 0) {
+      const hasInWindow = rows.some((r) => r.bill_date >= activeFromDate && r.bill_date <= activeToDate);
+      if (!hasInWindow) {
+        const latestBillDate = rows[rows.length - 1].bill_date || today;
+        activeToDate = latestBillDate;
+        activeFromDate = shiftDateIso(latestBillDate, -29);
+      }
+    }
+  } else if (cleanFromDate || cleanToDate) {
+    activeFromDate = cleanFromDate;
+    activeToDate = cleanToDate;
+  }
+
   const numericMap = new Map();
   const allNums = [];
+  const windowNums = [];
   for (const r of rows) {
     const raw = String(r.bill_number || '').trim();
     if (/^\d+$/.test(raw)) {
@@ -3568,51 +3593,89 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '' } = {}) {
       allNums.push(n);
       if (!numericMap.has(n)) numericMap.set(n, []);
       numericMap.get(n).push(r);
+      const inDateWin = (!activeFromDate || r.bill_date >= activeFromDate) && (!activeToDate || r.bill_date <= activeToDate);
+      if (inDateWin) windowNums.push(n);
     }
   }
 
   const defaultMax = allNums.length ? Math.max(...allNums) : 0;
-  const defaultMin = allNums.length ? Math.max(Math.min(...allNums), defaultMax - 199) : 0;
-  const rangeStart = Number(fromNo) > 0 ? Math.floor(Number(fromNo)) : defaultMin;
-  const rangeEndRaw = Number(toNo) > 0 ? Math.floor(Number(toNo)) : defaultMax;
-  const rangeEnd = Math.min(rangeStart + 499, Math.max(rangeStart, rangeEndRaw)); // cap grid at 500 serials for UI speed
+  let rangeStart = 0;
+  let rangeEndRaw = 0;
+  if (hasExplicitSeries) {
+    const fallbackMin = allNums.length ? Math.max(Math.min(...allNums), defaultMax - 299) : 0;
+    rangeStart = Number(fromNo) > 0 ? Math.floor(Number(fromNo)) : fallbackMin;
+    rangeEndRaw = Number(toNo) > 0 ? Math.floor(Number(toNo)) : defaultMax;
+  } else if (activeFromDate || activeToDate) {
+    if (windowNums.length > 0) {
+      rangeStart = Math.min(...windowNums);
+      rangeEndRaw = Math.max(...windowNums);
+    }
+  } else {
+    rangeStart = allNums.length ? Math.max(Math.min(...allNums), defaultMax - 499) : 0;
+    rangeEndRaw = defaultMax;
+  }
+  const rangeEnd = rangeStart > 0 ? Math.min(rangeStart + 1199, Math.max(rangeStart, rangeEndRaw)) : 0; // cap grid at 1200 serials (full 30-day month)
 
-  const slots = [];
+  const rawSlots = [];
+  if (rangeStart > 0 && rangeEnd >= rangeStart) {
+    for (let n = rangeStart; n <= rangeEnd; n++) {
+      const hits = numericMap.get(n) || [];
+      if (hits.length === 0) {
+        rawSlots.push({ bill_no: n, status: 'missing', bills: [], group_date: '' });
+      } else if (hits.length > 1) {
+        rawSlots.push({ bill_no: n, status: 'duplicate', bills: hits, group_date: hits[0]?.bill_date || '' });
+      } else {
+        const b = hits[0];
+        const st = Number(b.is_void) === 1 ? 'void' : Number(b.is_hold) === 1 ? 'hold' : 'final';
+        rawSlots.push({ bill_no: n, status: st, bills: [b], group_date: b.bill_date || '' });
+      }
+    }
+  }
+
+  // Assign missing serial gaps to the surrounding bill date so they appear inside the proper Date section
+  let lastKnownDate = '';
+  for (const s of rawSlots) {
+    if (s.group_date) lastKnownDate = s.group_date;
+    else if (lastKnownDate) s.group_date = lastKnownDate;
+  }
+  let nextKnownDate = '';
+  for (let i = rawSlots.length - 1; i >= 0; i--) {
+    if (rawSlots[i].group_date) nextKnownDate = rawSlots[i].group_date;
+    else if (nextKnownDate) rawSlots[i].group_date = nextKnownDate;
+  }
+
+  // Filter slots to active date window when date filtering is active (keeps out-of-window serials from leaking in if numbers ever crossed dates)
+  const slots = (activeFromDate || activeToDate)
+    ? rawSlots.filter((s) => {
+        if (!s.group_date) return true;
+        if (activeFromDate && s.group_date < activeFromDate) return false;
+        if (activeToDate && s.group_date > activeToDate) return false;
+        return true;
+      })
+    : rawSlots;
+
   let finalCount = 0;
   let holdCount = 0;
   let voidCount = 0;
   let missingCount = 0;
   let dupCount = 0;
-
-  if (rangeStart > 0 && rangeEnd >= rangeStart) {
-    for (let n = rangeStart; n <= rangeEnd; n++) {
-      const hits = numericMap.get(n) || [];
-      if (hits.length === 0) {
-        missingCount += 1;
-        slots.push({ bill_no: n, status: 'missing', bills: [] });
-      } else if (hits.length > 1) {
-        dupCount += 1;
-        slots.push({ bill_no: n, status: 'duplicate', bills: hits });
-      } else {
-        const b = hits[0];
-        if (Number(b.is_void) === 1) {
-          voidCount += 1;
-          slots.push({ bill_no: n, status: 'void', bills: [b] });
-        } else if (Number(b.is_hold) === 1) {
-          holdCount += 1;
-          slots.push({ bill_no: n, status: 'hold', bills: [b] });
-        } else {
-          finalCount += 1;
-          slots.push({ bill_no: n, status: 'final', bills: [b] });
-        }
-      }
-    }
+  for (const s of slots) {
+    if (s.status === 'final') finalCount += 1;
+    else if (s.status === 'hold') holdCount += 1;
+    else if (s.status === 'void') voidCount += 1;
+    else if (s.status === 'missing') missingCount += 1;
+    else if (s.status === 'duplicate') dupCount += 1;
   }
 
   return {
+    date_range: {
+      from_date: activeFromDate,
+      to_date: activeToDate,
+      all_dates: Boolean(allDates && !activeFromDate && !activeToDate)
+    },
     range: {
-      from: rangeStart,
-      to: rangeEnd,
+      from: slots.length ? slots[0].bill_no : rangeStart,
+      to: slots.length ? slots[slots.length - 1].bill_no : rangeEnd,
       min_in_db: allNums.length ? Math.min(...allNums) : 0,
       max_in_db: defaultMax
     },
