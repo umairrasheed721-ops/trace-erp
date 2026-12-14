@@ -124,6 +124,119 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
     addToast('📋 Team Weekly Vasooli List WhatsApp ke liye copy ho gayi!', 'success')
   }
 
+  const escapeHtml = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+
+  const handlePrintVasooliSheet = () => {
+    const targetList = filtered.length > 0 ? filtered : parties
+    if (targetList.length === 0) return addToast('Print karne ke liye koi receivable party nahi hai', 'info')
+    const totalDue = targetList.reduce((acc, p) => acc + (Number(p.net_balance) || 0), 0)
+    const todayStr = data?.today_date || todayPktDate()
+    const filterLabel = filter === 'all' ? 'All Receivables' : filter === 'stuck_15' ? 'Stuck 15+ Days' : 'Due Today / Weekly'
+    const mgrLabel = managerFilter === 'all' ? 'All Managers' : managerFilter === '__unassigned' ? 'Unassigned' : managerFilter
+
+    const rowsHtml = targetList.map((p, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td><strong>${escapeHtml(p.name)}</strong></td>
+        <td>${escapeHtml(p.city || '—')}</td>
+        <td>${escapeHtml(p.phone || '—')}</td>
+        <td>${escapeHtml(p.assigned_manager || '—')}</td>
+        <td>${escapeHtml(p.vasooli_day || '—')} (${Number(p.days_since_payment) || 0}d)</td>
+        <td class="right dr"><strong>${fmtRs(p.net_balance)}</strong></td>
+        <td style="width:110px"></td>
+        <td style="width:115px">☐</td>
+      </tr>
+    `).join('')
+
+    printHtmlDocument(`Vasooli Sheet — ${fmtDate(todayStr)}`, `
+      <div class="header">
+        <div>
+          <div class="brand">🏪 TRACE WHOLESALE — RECEIVABLES & VASOOLI SHEET</div>
+          <div class="sub">
+            Date: <strong>${fmtDate(todayStr)} (${escapeHtml(data?.today_weekday || '')})</strong> •
+            Filter: <strong>${escapeHtml(filterLabel)}</strong> •
+            Manager: <strong>${escapeHtml(mgrLabel)}</strong>
+          </div>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card"><div class="card-label">Total Parties</div><div class="card-val">${targetList.length}</div></div>
+        ${isSuperAdmin ? `<div class="card"><div class="card-label">Total Receivable (Lene)</div><div class="card-val dr">${fmtRs(totalDue)}</div></div>` : ''}
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Party / Shop</th>
+            <th>City</th>
+            <th>Phone</th>
+            <th>Manager</th>
+            <th>Day / Delay</th>
+            <th class="right">Balance (Lene)</th>
+            <th>Vasooli Received</th>
+            <th>✓ / Remarks</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          ${isSuperAdmin ? `<tr><td colspan="6" class="right"><strong>GRAND TOTAL RECEIVABLE</strong></td><td class="right dr"><strong>${fmtRs(totalDue)}</strong></td><td colspan="2"></td></tr>` : ''}
+        </tbody>
+      </table>
+    `)
+  }
+
+  const handleExportVasooliExcel = async () => {
+    const targetList = filtered.length > 0 ? filtered : parties
+    if (targetList.length === 0) return addToast('Export karne ke liye koi receivable party nahi hai', 'info')
+    try {
+      const XLSX = await import('xlsx')
+      const todayStr = data?.today_date || todayPktDate()
+      const totalDue = targetList.reduce((acc, p) => acc + (Number(p.net_balance) || 0), 0)
+      const sheetRows = targetList.map((p, idx) => ({
+        'Sr #': idx + 1,
+        'Party Name': p.name || '',
+        City: p.city || '',
+        Phone: p.phone || '',
+        Manager: p.assigned_manager || '',
+        'Vasooli Day': p.vasooli_day || '',
+        'Days Unpaid': Number(p.days_since_payment) || 0,
+        'Last Payment Date': p.last_payment_date ? fmtDate(p.last_payment_date) : '',
+        'Receivable Balance (Rs)': Math.round(Number(p.net_balance) || 0),
+        'Vasooli Received (Rs)': '',
+        Remarks: ''
+      }))
+      if (isSuperAdmin) {
+        sheetRows.push({
+          'Sr #': '',
+          'Party Name': 'GRAND TOTAL RECEIVABLE',
+          City: '',
+          Phone: '',
+          Manager: '',
+          'Vasooli Day': '',
+          'Days Unpaid': '',
+          'Last Payment Date': '',
+          'Receivable Balance (Rs)': Math.round(totalDue),
+          'Vasooli Received (Rs)': '',
+          Remarks: ''
+        })
+      }
+      const ws = XLSX.utils.json_to_sheet(sheetRows)
+      ws['!cols'] = [
+        { wch: 6 }, { wch: 28 }, { wch: 15 }, { wch: 15 }, { wch: 16 },
+        { wch: 13 }, { wch: 12 }, { wch: 16 }, { wch: 22 }, { wch: 20 }, { wch: 22 }
+      ]
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'Vasooli_Receivables')
+      XLSX.writeFile(wb, `TRACE_Receivables_Vasooli_${todayStr}.xlsx`)
+      addToast(`📥 Excel sheet (${targetList.length} parties) download ho gayi!`, 'success')
+    } catch (err) {
+      addToast(err.message || 'Excel export fail ho gaya', 'error')
+    }
+  }
+
   return (
     <div>
       {/* Header Banner */}
@@ -154,7 +267,13 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
           <button type="button" className="btn btn-secondary btn-sm" onClick={loadVasooli} disabled={loading}>
             🔄 Refresh
           </button>
-          <button type="button" className="btn btn-primary" onClick={handleCopyTeamVasooliList}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handlePrintVasooliSheet} disabled={loading || filtered.length === 0}>
+            🖨️ Print / PDF ({filtered.length})
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportVasooliExcel} disabled={loading || filtered.length === 0} style={{ borderColor: 'rgba(34,197,94,0.45)', color: 'var(--green)', fontWeight: 700 }}>
+            📥 Excel ({filtered.length})
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={handleCopyTeamVasooliList}>
             📋 Copy Team Vasooli List ({filtered.length})
           </button>
         </div>

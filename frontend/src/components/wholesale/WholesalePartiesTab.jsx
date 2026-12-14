@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react'
 import {
   WEEKDAY_OPTIONS,
+  todayPktDate,
   fmtRs,
   fmtDate,
   formatBalanceBadge,
@@ -756,6 +757,122 @@ export default function WholesalePartiesTab({
             onChange={(e) => setSearch(e.target.value)}
             style={{ minWidth: 210 }}
           />
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={filtered.length === 0}
+            title="Filtered Parties & Balances ki Print / PDF sheet nikalein"
+            onClick={() => {
+              const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+              const filterTitle = filter === 'receivable'
+                ? 'Market Receivables (Lene Hain)'
+                : filter === 'payable'
+                  ? 'Supplier Payables (Dene Hain)'
+                  : `Parties Balance Sheet (${filter.toUpperCase()})`
+              let sumLene = 0
+              let sumDene = 0
+              const rowsHtml = filtered.map((p, idx) => {
+                const nb = Number(p.net_balance) || 0
+                if (nb > 0) sumLene += nb
+                else if (nb < 0) sumDene += Math.abs(nb)
+                const balLabel = nb > 0 ? `${fmtRs(nb)} LENE` : nb < 0 ? `${fmtRs(Math.abs(nb))} DENE` : 'Rs. 0 (NIL)'
+                const cls = nb > 0 ? 'dr' : nb < 0 ? 'cr' : ''
+                return `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${esc(p.name)}</strong></td>
+                    <td>${esc(p.city || '—')}</td>
+                    <td>${esc(p.phone || '—')}</td>
+                    <td>${esc(p.assigned_manager || '—')}</td>
+                    <td class="right ${cls}"><strong>${balLabel}</strong></td>
+                    <td style="width:120px">☐</td>
+                  </tr>
+                `
+              }).join('')
+              printHtmlDocument(`${filterTitle} — ${fmtDate(todayPktDate())}`, `
+                <div class="header">
+                  <div>
+                    <div class="brand">🏪 TRACE WHOLESALE — ${esc(filterTitle.toUpperCase())}</div>
+                    <div class="sub">Printed Date: <strong>${fmtDate(todayPktDate())}</strong> • Parties: <strong>${filtered.length}</strong></div>
+                  </div>
+                </div>
+                ${isSuperAdmin ? `
+                  <div class="cards">
+                    <div class="card"><div class="card-label">Filtered Lene (Receivable)</div><div class="card-val dr">${fmtRs(sumLene)}</div></div>
+                    <div class="card"><div class="card-label">Filtered Dene (Payable)</div><div class="card-val cr">${fmtRs(sumDene)}</div></div>
+                  </div>
+                ` : ''}
+                <table>
+                  <thead>
+                    <tr><th>#</th><th>Party / Shop</th><th>City</th><th>Phone</th><th>Manager</th><th class="right">Running Balance</th><th>✓ / Remarks</th></tr>
+                  </thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+              `)
+            }}
+          >
+            🖨️ Print ({filtered.length})
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={filtered.length === 0}
+            style={{ borderColor: 'rgba(34,197,94,0.45)', color: 'var(--green)', fontWeight: 700 }}
+            title="Filtered Parties & Running Balances ko Excel (.xlsx) mein download karein"
+            onClick={async () => {
+              try {
+                const XLSX = await import('xlsx')
+                let sumLene = 0
+                let sumDene = 0
+                const rowsOut = filtered.map((p, idx) => {
+                  const nb = Math.round(Number(p.net_balance) || 0)
+                  if (nb > 0) sumLene += nb
+                  else if (nb < 0) sumDene += Math.abs(nb)
+                  return {
+                    'Sr #': idx + 1,
+                    'Party Name': p.name || '',
+                    Type: p.party_type || '',
+                    City: p.city || '',
+                    Phone: p.phone || '',
+                    Manager: p.assigned_manager || '',
+                    'Vasooli Day': p.vasooli_day || '',
+                    'Balance Amount (Rs)': Math.abs(nb),
+                    'Status (LENE/DENE)': nb > 0 ? 'LENE' : nb < 0 ? 'DENE' : 'NIL',
+                    'Signed Balance (Rs)': nb,
+                    Remarks: ''
+                  }
+                })
+                if (isSuperAdmin) {
+                  rowsOut.push({
+                    'Sr #': '',
+                    'Party Name': `TOTAL (LENE: ${sumLene} | DENE: ${sumDene})`,
+                    Type: '',
+                    City: '',
+                    Phone: '',
+                    Manager: '',
+                    'Vasooli Day': '',
+                    'Balance Amount (Rs)': filter === 'payable' ? sumDene : sumLene,
+                    'Status (LENE/DENE)': filter === 'payable' ? 'TOTAL DENE' : 'TOTAL LENE',
+                    'Signed Balance (Rs)': sumLene - sumDene,
+                    Remarks: ''
+                  })
+                }
+                const ws = XLSX.utils.json_to_sheet(rowsOut)
+                ws['!cols'] = [
+                  { wch: 6 }, { wch: 28 }, { wch: 14 }, { wch: 15 }, { wch: 15 },
+                  { wch: 16 }, { wch: 12 }, { wch: 18 }, { wch: 16 }, { wch: 18 }, { wch: 20 }
+                ]
+                const wb = XLSX.utils.book_new()
+                XLSX.utils.book_append_sheet(wb, ws, 'Party_Balances')
+                XLSX.writeFile(wb, `TRACE_Parties_${filter}_${todayPktDate()}.xlsx`)
+                addToast(`📥 Excel sheet (${filtered.length} parties) download ho gayi!`, 'success')
+              } catch (err) {
+                addToast(err.message || 'Excel export fail ho gaya', 'error')
+              }
+            }}
+          >
+            📥 Excel ({filtered.length})
+          </button>
           <button type="button" className="btn btn-primary" onClick={() => onOpenNewParty('customer')}>
             ➕ Add Party
           </button>
