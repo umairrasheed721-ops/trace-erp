@@ -2160,6 +2160,71 @@ export default function WholesaleBulkAiScanModal({
                         </div>
                       </div>
 
+                      {!isBusy && !isSaved && (() => {
+                        const netDue = Math.max(0, Math.round((totAmt - discAmt - retAmt) * 100) / 100)
+                        const remainingToPay = Math.max(0, outstanding)
+                        return (
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)' }}>⚡ Quickies:</span>
+                            {netDue > 0 && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ fontSize: '0.7rem', padding: '2px 8px', borderColor: 'rgba(34,197,94,0.45)', color: 'var(--green)', fontWeight: 700 }}
+                                  onClick={() => updateStep3Payment({ paid_cash: netDue, paid_online: 0, paid_online_ref: '' })}
+                                >
+                                  💵 Full Cash ({fmtRs(netDue)})
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ fontSize: '0.7rem', padding: '2px 8px', borderColor: 'rgba(59,130,246,0.45)', color: '#3b82f6', fontWeight: 700 }}
+                                  onClick={() => updateStep3Payment({ paid_online: netDue, paid_cash: 0 })}
+                                >
+                                  🏦 Full Online ({fmtRs(netDue)})
+                                </button>
+                              </>
+                            )}
+                            {['M', 'MR', 'MA', 'H'].map((refCode) => (
+                              <button
+                                key={refCode}
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{
+                                  fontSize: '0.68rem',
+                                  padding: '2px 7px',
+                                  fontWeight: 700,
+                                  borderColor: pRef === refCode ? '#8b5cf6' : undefined,
+                                  color: pRef === refCode ? '#8b5cf6' : undefined
+                                }}
+                                onClick={() => {
+                                  if (pOnline > 0) {
+                                    updateRow(r.uid, { paid_online_ref: refCode })
+                                  } else if (remainingToPay > 0) {
+                                    updateStep3Payment({ paid_online: remainingToPay, paid_online_ref: refCode })
+                                  } else {
+                                    updateRow(r.uid, { paid_online_ref: refCode })
+                                  }
+                                }}
+                              >
+                                {refCode}
+                              </button>
+                            ))}
+                            {(pCash > 0 || pOnline > 0 || pRef) && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ fontSize: '0.68rem', padding: '2px 7px', color: 'var(--red)' }}
+                                onClick={() => updateStep3Payment({ paid_cash: 0, paid_online: 0, paid_online_ref: '' })}
+                              >
+                                🧹 Clear
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })()}
+
                       <div style={{
                         padding: '9px 12px',
                         borderRadius: 8,
