@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
-import { fmtRs, fmtDate, todayPktDate, shiftPktDate, wsFetch, uploadCompressedPhoto } from './wholesaleHelpers'
+import { fmtRs, fmtDate, todayPktDate, shiftPktDate, wsFetch, uploadCompressedPhoto, compressImageToBase64 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 import { PartyLedgerModal } from './WholesalePartiesTab'
@@ -41,6 +41,9 @@ export default function WholesaleBillBookTab({
   const [savingFin, setSavingFin] = useState(false)
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [holdingGap, setHoldingGap] = useState(null) // { bill_no, party_id, notes }
+  const [directEntry, setDirectEntry] = useState(null) // { bill_no, bill_date, payment_terms, party_id, party_name_raw, phone, total_amount, discount_amount, return_amount, paid_cash, paid_online, paid_online_ref, notes, photo_url }
+  const [savingDirect, setSavingDirect] = useState(false)
+  const [scanningDirectAi, setScanningDirectAi] = useState(false)
   const [editingBill, setEditingBill] = useState(null)
   const [ledgerPartyId, setLedgerPartyId] = useState(null)
   const [dayCloseTargetDate, setDayCloseTargetDate] = useState(null)
@@ -233,47 +236,171 @@ export default function WholesaleBillBookTab({
   }
 
   const handleSaveEditedBill = async (updatedMc, newTotal, headerFields) => {
-    if (!editingBill?.bill_id) return
+    if (!editingBill?.bill_id && !editingBill?.is_new_direct) return
     const pCash = Number(headerFields.paid_cash) || 0
     const pOnline = Number(headerFields.paid_online) || 0
     const retAmt = Number(headerFields.return_amount) || 0
+    const isCreatingNew = Boolean(editingBill.is_new_direct)
     const canFinalizeHold = editingBill.is_hold && Number(newTotal) > 0 && (headerFields.party_id || headerFields.payment_terms === 'cash')
+    const payload = {
+      bill_number: String(headerFields.bill_number || editingBill.bill_number || '').trim(),
+      bill_date: headerFields.bill_date || editingBill.bill_date,
+      bill_category: 'sale',
+      payment_terms: headerFields.payment_terms || editingBill.payment_terms || 'credit',
+      party_id: headerFields.party_id ? Number(headerFields.party_id) : null,
+      party_snapshot_name: !headerFields.party_id ? (headerFields.party_name_raw || '') : '',
+      customer_phone: headerFields.phone || '',
+      total_amount: Number(newTotal) || 0,
+      extra_charges: Number(updatedMc?.extra_charges_detected) || 0,
+      discount_amount: Number(updatedMc?.discount_less_detected) || 0,
+      return_amount: retAmt,
+      paid_cash: pCash,
+      paid_online: pOnline,
+      paid_online_ref: headerFields.paid_online_ref || '',
+      notes: headerFields.notes ?? '',
+      line_items: Array.isArray(updatedMc?.line_checks) ? updatedMc.line_checks : [],
+      photo_url: editingBill.photo_url || '',
+      extra_photos: editingBill.extra_photos || [],
+      is_void: false,
+      is_hold: isCreatingNew ? false : (canFinalizeHold ? false : editingBill.is_hold)
+    }
     try {
-      await wsFetch(`/bills/${editingBill.bill_id}`, {
-        method: 'PUT',
+      await wsFetch(isCreatingNew ? '/bills' : `/bills/${editingBill.bill_id}`, {
+        method: isCreatingNew ? 'POST' : 'PUT',
         token,
-        body: {
-          bill_number: String(headerFields.bill_number || editingBill.bill_number || '').trim(),
-          bill_date: headerFields.bill_date || editingBill.bill_date,
-          payment_terms: headerFields.payment_terms || editingBill.payment_terms,
-          party_id: headerFields.party_id ? Number(headerFields.party_id) : null,
-          party_snapshot_name: !headerFields.party_id ? (headerFields.party_name_raw || '') : '',
-          customer_phone: headerFields.phone || '',
-          total_amount: Number(newTotal) || 0,
-          extra_charges: Number(updatedMc?.extra_charges_detected) || 0,
-          discount_amount: Number(updatedMc?.discount_less_detected) || 0,
-          return_amount: retAmt,
-          paid_cash: pCash,
-          paid_online: pOnline,
-          paid_online_ref: headerFields.paid_online_ref || '',
-          notes: headerFields.notes ?? '',
-          line_items: Array.isArray(updatedMc?.line_checks) ? updatedMc.line_checks : [],
-          photo_url: editingBill.photo_url || '',
-          extra_photos: editingBill.extra_photos || [],
-          is_void: false,
-          is_hold: canFinalizeHold ? false : editingBill.is_hold
-        }
+        body: payload
       })
       addToast(
-        canFinalizeHold
-          ? `✅ Bill #${headerFields.bill_number || editingBill.bill_number} finalized aur Ledger mein post ho gaya!`
-          : `✅ Bill #${headerFields.bill_number || editingBill.bill_number} & Ledger update ho gaya!`,
+        isCreatingNew
+          ? `✅ Bill #${payload.bill_number} save ho kar Ledger mein post ho gaya!`
+          : canFinalizeHold
+            ? `✅ Bill #${payload.bill_number} finalized aur Ledger mein post ho gaya!`
+            : `✅ Bill #${payload.bill_number} & Ledger update ho gaya!`,
         'success'
       )
       setEditingBill(null)
       await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
+    }
+  }
+
+  const openDirectEntryModal = (billNo, slotDate = '') => {
+    setDirectEntry({
+      bill_no: String(billNo),
+      bill_date: slotDate || selectedDate,
+      payment_terms: 'credit',
+      party_id: '',
+      party_name_raw: '',
+      phone: '',
+      total_amount: '',
+      discount_amount: '',
+      return_amount: '',
+      paid_cash: '',
+      paid_online: '',
+      paid_online_ref: '',
+      notes: '',
+      photo_url: ''
+    })
+  }
+
+  const handleDirectAiScanFile = async (file) => {
+    if (!file || !directEntry) return
+    setScanningDirectAi(true)
+    try {
+      const b64 = await compressImageToBase64(file, 1800, 0.85)
+      const res = await wsFetch('/bills/ai-scan', {
+        method: 'POST',
+        token,
+        body: { image_base64: b64, mode: 'sale' }
+      })
+      const d = res.data || {}
+      const targetNo = String(directEntry.bill_no || d.bill_number || '')
+      const targetDate = directEntry.bill_date || d.detected_date || selectedDate
+      setDirectEntry(null)
+      setEditingBill({
+        is_new_direct: true,
+        bill_id: null,
+        bill_number: targetNo,
+        bill_date: targetDate,
+        detected_date: d.detected_date || '',
+        payment_terms: d.payment_terms || (d.party_id ? 'credit' : 'cash'),
+        party_id: d.party_id ? String(d.party_id) : '',
+        party_name_raw: d.party_name_raw || '',
+        phone: d.customer_phone || '',
+        notes: d.notes || '',
+        photo_url: d.photo_url || '',
+        extra_photos: [],
+        all_photos: d.photo_url ? [d.photo_url] : [],
+        is_void: false,
+        is_hold: false,
+        math_check: d.math_check || {
+          line_checks: [],
+          written_new_bill_total: Number(d.total_amount) || 0,
+          calculated_new_bill_total: Number(d.total_amount) || 0
+        }
+      })
+      addToast(`🤖 Bill #${targetNo} AI scan tayyar — review kar ke Apply Changes dabayein`, 'success')
+    } catch (err) {
+      addToast(err.message || 'AI scan fail ho gaya', 'error')
+    } finally {
+      setScanningDirectAi(false)
+    }
+  }
+
+  const handleDirectEntrySubmit = async (e) => {
+    e.preventDefault()
+    if (!directEntry) return
+    const gross = Number(directEntry.total_amount)
+    const disc = Math.max(0, Number(directEntry.discount_amount) || 0)
+    const ret = Math.max(0, Number(directEntry.return_amount) || 0)
+    const pCash = Math.max(0, Number(directEntry.paid_cash) || 0)
+    const pOnline = Math.max(0, Number(directEntry.paid_online) || 0)
+    const finalBillTotal = Math.round(Math.max(0, gross - disc) * 100) / 100
+
+    if (!Number.isFinite(gross) || gross <= 0 || finalBillTotal <= 0) {
+      return addToast('Valid Bill Amount enter karein', 'error')
+    }
+    const outstanding = Math.round((finalBillTotal - ret - pCash - pOnline) * 100) / 100
+    const effectiveTerms = (ret > 0 || ((pCash > 0 || pOnline > 0) && Math.abs(outstanding) > 1))
+      ? 'credit'
+      : directEntry.payment_terms
+    if (effectiveTerms === 'credit' && !directEntry.party_id) {
+      return addToast('Credit / Baqaya bill ke liye Party select karna zaroori hai', 'error')
+    }
+
+    setSavingDirect(true)
+    try {
+      await wsFetch('/bills', {
+        method: 'POST',
+        token,
+        body: {
+          bill_date: directEntry.bill_date || selectedDate,
+          bill_number: String(directEntry.bill_no).trim(),
+          bill_category: 'sale',
+          payment_terms: effectiveTerms,
+          party_id: directEntry.party_id ? Number(directEntry.party_id) : null,
+          party_snapshot_name: !directEntry.party_id ? (directEntry.party_name_raw || '').trim() : '',
+          customer_phone: (directEntry.phone || '').trim(),
+          total_amount: finalBillTotal,
+          discount_amount: disc,
+          return_amount: ret,
+          paid_cash: pCash,
+          paid_online: pOnline,
+          paid_online_ref: (directEntry.paid_online_ref || '').trim(),
+          photo_url: directEntry.photo_url || '',
+          notes: (directEntry.notes || '').trim(),
+          is_hold: false,
+          is_void: false
+        }
+      })
+      addToast(`✅ Bill #${directEntry.bill_no} direct save ho gaya!`, 'success')
+      setDirectEntry(null)
+      await Promise.all([loadTracker(), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSavingDirect(false)
     }
   }
 
@@ -704,21 +831,31 @@ export default function WholesaleBillBookTab({
                   <div style={{ fontSize: '0.67rem', color: 'var(--red)', fontWeight: 600 }}>Not Entered</div>
                 )}
                 {s.status === 'missing' && (
-                  <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 2 }}>
                     <button
                       type="button"
-                      onClick={() => setHoldingGap({ bill_no: s.bill_no, bill_date: targetGapDate, party_id: '', est_amount: '', notes: '' })}
-                      style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.16)', color: '#b45309', cursor: 'pointer', fontWeight: 700 }}
+                      onClick={() => openDirectEntryModal(s.bill_no, targetGapDate)}
+                      style={{ width: '100%', fontSize: '0.65rem', padding: '3px 6px', borderRadius: 4, border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer', fontWeight: 800 }}
+                      title={`Bill #${s.bill_no} (${fmtDate(targetGapDate)}) yahin se direct enter ya AI scan karein`}
                     >
-                      ⏳ Hold
+                      ➕ Enter Bill
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickMarkVoid(s.bill_no, targetGapDate)}
-                      style={{ flex: 1, fontSize: '0.64rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 700 }}
-                    >
-                      🚫 Void
-                    </button>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        onClick={() => setHoldingGap({ bill_no: s.bill_no, bill_date: targetGapDate, party_id: '', est_amount: '', notes: '' })}
+                        style={{ flex: 1, fontSize: '0.63rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.16)', color: '#b45309', cursor: 'pointer', fontWeight: 700 }}
+                      >
+                        ⏳ Hold
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickMarkVoid(s.bill_no, targetGapDate)}
+                        style={{ flex: 1, fontSize: '0.63rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 700 }}
+                      >
+                        🚫 Void
+                      </button>
+                    </div>
                   </div>
                 )}
                 {s.status === 'hold' && b && (
@@ -865,6 +1002,291 @@ export default function WholesaleBillBookTab({
           )
         })()}
       </div>
+
+      {/* Direct Bill Entry Modal (from Missing Slot) */}
+      {directEntry && (() => {
+        const gross = Math.max(0, Number(directEntry.total_amount) || 0)
+        const disc = Math.max(0, Number(directEntry.discount_amount) || 0)
+        const ret = Math.max(0, Number(directEntry.return_amount) || 0)
+        const pCash = Math.max(0, Number(directEntry.paid_cash) || 0)
+        const pOnline = Math.max(0, Number(directEntry.paid_online) || 0)
+        const netDue = Math.max(0, Math.round((gross - disc - ret) * 100) / 100)
+        const outstanding = Math.round((netDue - pCash - pOnline) * 100) / 100
+        return (
+          <div onClick={() => !savingDirect && !scanningDirectAi && setDirectEntry(null)} style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+            <form onSubmit={handleDirectEntrySubmit} onClick={(e) => e.stopPropagation()} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 560, maxHeight: '92vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <h3 style={{ margin: 0, fontSize: '1.02rem' }}>➕ Direct Bill Entry — #{directEntry.bill_no}</h3>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <label
+                    className="btn btn-primary btn-sm"
+                    style={{ cursor: scanningDirectAi ? 'wait' : 'pointer', background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1', fontWeight: 700 }}
+                    title="Parchi ki photo select karein — AI khud Party, Items aur Total read kar lega"
+                  >
+                    {scanningDirectAi ? '🤖 AI Reading...' : '🤖 AI Scan Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={scanningDirectAi || savingDirect}
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) handleDirectAiScanFile(f)
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={scanningDirectAi || savingDirect}
+                    onClick={() => {
+                      const cur = directEntry
+                      setDirectEntry(null)
+                      setEditingBill({
+                        is_new_direct: true,
+                        bill_id: null,
+                        bill_number: String(cur.bill_no || ''),
+                        bill_date: cur.bill_date || selectedDate,
+                        payment_terms: cur.payment_terms || 'credit',
+                        party_id: cur.party_id || '',
+                        party_name_raw: cur.party_name_raw || '',
+                        phone: cur.phone || '',
+                        notes: cur.notes || '',
+                        photo_url: cur.photo_url || '',
+                        extra_photos: [],
+                        all_photos: cur.photo_url ? [cur.photo_url] : [],
+                        is_void: false,
+                        is_hold: false,
+                        math_check: {
+                          line_checks: [{ label: '', qty: 1, rate: Number(cur.total_amount) || 0, written_amount: Number(cur.total_amount) || 0, expected_amount: Number(cur.total_amount) || 0, line_ok: true }],
+                          discount_less_detected: Number(cur.discount_amount) || 0,
+                          return_less_detected: Number(cur.return_amount) || 0,
+                          cash_paid_detected: Number(cur.paid_cash) || 0,
+                          online_paid_detected: Number(cur.paid_online) || 0,
+                          online_ref_detected: cur.paid_online_ref || '',
+                          written_new_bill_total: Number(cur.total_amount) || 0,
+                          calculated_new_bill_total: Number(cur.total_amount) || 0
+                        }
+                      })
+                    }}
+                  >
+                    🔍 Line-Items Editor
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill # *</label>
+                  <input className="form-input" required value={directEntry.bill_no} onChange={(e) => setDirectEntry({ ...directEntry, bill_no: e.target.value })} style={{ fontWeight: 800 }} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill Date *</label>
+                  <input type="date" className="form-input" required value={directEntry.bill_date} onChange={(e) => setDirectEntry({ ...directEntry, bill_date: e.target.value })} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Terms *</label>
+                  <select className="form-select" value={directEntry.payment_terms} onChange={(e) => setDirectEntry({ ...directEntry, payment_terms: e.target.value })}>
+                    <option value="credit">📒 Credit / Khata</option>
+                    <option value="cash">💵 Cash</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label className="form-label" style={{ fontSize: '0.72rem', margin: 0 }}>
+                    Party / Customer {directEntry.payment_terms === 'credit' ? '*' : '(Optional)'}
+                  </label>
+                  {onOpenNewParty && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: '0.68rem', padding: '2px 8px' }}
+                      onClick={() => onOpenNewParty(
+                        directEntry.payment_terms === 'cash' ? 'cash_customer' : 'customer',
+                        { name: directEntry.party_name_raw, phone: directEntry.phone },
+                        (created) => {
+                          if (created?.id) {
+                            setDirectEntry((prev) => prev ? {
+                              ...prev,
+                              party_id: String(created.id),
+                              payment_terms: created.party_type === 'cash_customer' ? 'cash' : 'credit',
+                              phone: created.phone || prev.phone
+                            } : prev)
+                          }
+                        }
+                      )}
+                    >
+                      ➕ New Party
+                    </button>
+                  )}
+                </div>
+                <WholesalePartySearchSelect
+                  parties={parties}
+                  value={directEntry.party_id}
+                  emptyLabel={directEntry.payment_terms === 'cash' ? '— Walk-in / Select Cash Customer —' : '— Select Party —'}
+                  onChange={(val) => {
+                    const p = parties.find((x) => String(x.id) === String(val))
+                    setDirectEntry({
+                      ...directEntry,
+                      party_id: val,
+                      payment_terms: p ? (p.party_type === 'cash_customer' ? 'cash' : 'credit') : directEntry.payment_terms,
+                      phone: p?.phone || directEntry.phone
+                    })
+                  }}
+                />
+              </div>
+
+              {!directEntry.party_id && directEntry.payment_terms === 'cash' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Walk-in Name (Optional)</label>
+                    <input className="form-input" placeholder="Cash Customer Name" value={directEntry.party_name_raw} onChange={(e) => setDirectEntry({ ...directEntry, party_name_raw: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Phone (Optional)</label>
+                    <input className="form-input" placeholder="03XX-XXXXXXX" value={directEntry.phone} onChange={(e) => setDirectEntry({ ...directEntry, phone: e.target.value })} />
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.85fr 0.85fr', gap: 8 }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>🧾 Bill Amount (Rs) *</label>
+                  <input type="number" min="1" step="any" className="form-input" required value={directEntry.total_amount} onChange={(e) => setDirectEntry({ ...directEntry, total_amount: e.target.value })} style={{ fontWeight: 800 }} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem', color: '#d97706' }}>🏷️ Discount (Rs)</label>
+                  <input type="number" min="0" step="any" className="form-input" placeholder="0" value={directEntry.discount_amount} onChange={(e) => setDirectEntry({ ...directEntry, discount_amount: e.target.value })} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem', color: 'var(--red)' }}>↩️ Return / Wapsi</label>
+                  <input type="number" min="0" step="any" className="form-input" placeholder="0" value={directEntry.return_amount} onChange={(e) => setDirectEntry({ ...directEntry, return_amount: e.target.value })} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.85fr', gap: 8 }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>💵 Cash Paid</label>
+                  <input type="number" min="0" step="any" className="form-input" placeholder="0" value={directEntry.paid_cash} onChange={(e) => setDirectEntry({ ...directEntry, paid_cash: e.target.value })} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>🏦 Online Paid</label>
+                  <input type="number" min="0" step="any" className="form-input" placeholder="0" value={directEntry.paid_online} onChange={(e) => setDirectEntry({ ...directEntry, paid_online: e.target.value })} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Ref (M/MR)</label>
+                  <input className="form-input" placeholder="M/MR" value={directEntry.paid_online_ref} onChange={(e) => setDirectEntry({ ...directEntry, paid_online_ref: e.target.value })} />
+                </div>
+              </div>
+
+              {/* 1-Click Payment Quickies */}
+              {netDue > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)' }}>⚡ Quickies:</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.69rem', padding: '2px 8px', borderColor: 'rgba(34,197,94,0.45)', color: 'var(--green)', fontWeight: 700 }}
+                    onClick={() => setDirectEntry({ ...directEntry, paid_cash: String(netDue), paid_online: '', paid_online_ref: '' })}
+                  >
+                    💵 Full Cash ({fmtRs(netDue)})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.69rem', padding: '2px 8px', borderColor: 'rgba(59,130,246,0.45)', color: '#3b82f6', fontWeight: 700 }}
+                    onClick={() => setDirectEntry({ ...directEntry, paid_online: String(netDue), paid_cash: '' })}
+                  >
+                    🏦 Full Online ({fmtRs(netDue)})
+                  </button>
+                  {['M', 'MR', 'MA', 'H'].map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: '0.68rem', padding: '2px 7px', fontWeight: 700, color: directEntry.paid_online_ref === code ? '#8b5cf6' : undefined }}
+                      onClick={() => setDirectEntry({
+                        ...directEntry,
+                        paid_online: pOnline > 0 ? directEntry.paid_online : (outstanding > 0 ? String(outstanding) : directEntry.paid_online),
+                        paid_online_ref: code
+                      })}
+                    >
+                      {code}
+                    </button>
+                  ))}
+                  {(pCash > 0 || pOnline > 0 || directEntry.paid_online_ref) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: '0.68rem', padding: '2px 7px', color: 'var(--red)' }}
+                      onClick={() => setDirectEntry({ ...directEntry, paid_cash: '', paid_online: '', paid_online_ref: '' })}
+                    >
+                      🧹 Clear
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {gross > 0 && (
+                <div style={{
+                  padding: '7px 11px',
+                  borderRadius: 8,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '0.78rem',
+                  fontWeight: 800,
+                  background: outstanding === 0 ? 'rgba(34,197,94,0.1)' : 'rgba(245,158,11,0.12)',
+                  color: outstanding === 0 ? 'var(--green)' : '#d97706',
+                  border: `1px solid ${outstanding === 0 ? 'rgba(34,197,94,0.35)' : 'rgba(245,158,11,0.4)'}`
+                }}>
+                  <span>⏳ Remaining Baqaya:</span>
+                  <span>{outstanding === 0 ? 'Rs. 0 (NIL)' : `${fmtRs(outstanding)} LENE`}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Note (Optional)</label>
+                <input className="form-input" placeholder="Optional bill note / detail" value={directEntry.notes} onChange={(e) => setDirectEntry({ ...directEntry, notes: e.target.value })} />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                  {uploadingPhoto ? 'Uploading...' : directEntry.photo_url ? '✅ Photo Attached' : '📷 Attach Photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0]
+                      if (!f) return
+                      setUploadingPhoto(true)
+                      try {
+                        const url = await uploadCompressedPhoto(f, `bill_${directEntry.bill_no}`, token)
+                        setDirectEntry((prev) => (prev ? { ...prev, photo_url: url } : prev))
+                        addToast('📷 Bill photo attach ho gayi!', 'success')
+                      } catch (err) {
+                        addToast(err.message, 'error')
+                      } finally {
+                        setUploadingPhoto(false)
+                      }
+                    }}
+                  />
+                </label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn btn-secondary" disabled={savingDirect || scanningDirectAi} onClick={() => setDirectEntry(null)}>Cancel</button>
+                  <button type="submit" className="btn btn-primary" disabled={savingDirect || uploadingPhoto || scanningDirectAi} style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 800 }}>
+                    {savingDirect ? 'Saving...' : `✅ Save Bill #${directEntry.bill_no}`}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        )
+      })()}
 
       {/* Add Hold Bill Modal */}
       {holdingGap && (
@@ -1019,7 +1441,7 @@ export default function WholesaleBillBookTab({
           onClose={() => setEditingBill(null)}
           onOpenNewParty={onOpenNewParty}
           onApplyCorrection={handleSaveEditedBill}
-          onDeleteBill={isSuperAdmin ? async () => {
+          onDeleteBill={isSuperAdmin && editingBill.bill_id ? async () => {
             await handleDeleteBill({
               id: editingBill.bill_id,
               bill_number: editingBill.bill_number,
