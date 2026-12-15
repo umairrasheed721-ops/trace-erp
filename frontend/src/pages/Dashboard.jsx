@@ -39,6 +39,11 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [watchTab, setWatchTab] = useState('sku_missing')
+  const [confCustom, setConfCustom] = useState(null)
+  const [confFrom, setConfFrom] = useState('')
+  const [confTo, setConfTo] = useState('')
+  const [confLoading, setConfLoading] = useState(false)
+  const [showAllConfDays, setShowAllConfDays] = useState(false)
   const navigate = useNavigate()
   const isAdmin = user?.role === 'admin'
   const isDark = theme === 'dark'
@@ -63,8 +68,31 @@ export default function Dashboard() {
   }, [activeStoreId, range, addToast])
 
   useEffect(() => {
+    setConfCustom(null)
+    setConfFrom('')
+    setConfTo('')
+    setShowAllConfDays(false)
     loadDashboard(range, false)
   }, [activeStoreId, range])
+
+  const loadCustomConfirmationRange = async () => {
+    if (!activeStoreId || !confFrom || !confTo) {
+      addToast('Please select both From and To dates', 'error', 2000)
+      return
+    }
+    setConfLoading(true)
+    try {
+      const res = await fetch(`/api/stores/${activeStoreId}/confirmation-performance?start_date=${encodeURIComponent(confFrom)}&end_date=${encodeURIComponent(confTo)}`)
+      if (!res.ok) throw new Error('Failed to load confirmation performance')
+      const json = await res.json()
+      setConfCustom(json)
+      setShowAllConfDays(true)
+    } catch (err) {
+      addToast(err.message || 'Failed to load custom confirmation range', 'error')
+    } finally {
+      setConfLoading(false)
+    }
+  }
 
   const openSearch = (status, extra = {}) => {
     navigate('/search', {
@@ -110,6 +138,13 @@ export default function Dashboard() {
   const couriers = Array.isArray(data?.couriers) ? data.couriers : []
   const aging = Array.isArray(data?.aging) ? data.aging : []
   const csToday = data?.csToday || {}
+  const confData = confCustom || data?.confirmationDaily || { days: [], totals: {}, windowStart: '', windowEnd: '' }
+  const confDays = Array.isArray(confData.days) ? confData.days : []
+  const confTotals = confData.totals || {}
+  const confRangeArgs = (confData.windowStart && confData.windowEnd)
+    ? { preset: 'Custom Range', customStart: confData.windowStart, customEnd: confData.windowEnd }
+    : rangeArgs
+  const visibleConfDays = showAllConfDays ? confDays : confDays.slice(0, 10)
   const isFrozen = Boolean(Number(data?.store?.is_frozen)) || String(activeStore?.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com'
 
   const getGreeting = () => {
@@ -723,6 +758,274 @@ export default function Dashboard() {
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* ─── SECTION 2.5: DAY-WISE INBOUND & CS CONFIRMATION PERFORMANCE (100% CLICKABLE) ─── */}
+          <div style={{ ...panelStyle, marginBottom: 18 }}>
+            <div style={{ ...panelHeaderStyle, flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                  📅 Day-Wise Confirmation Performance (Inbound vs CS)
+                </span>
+                <span style={{
+                  fontSize: '0.71rem', fontWeight: 800, padding: '2px 9px', borderRadius: 99,
+                  background: P.info.chipBg, color: P.info.chipText, border: `1px solid ${P.info.chipBorder}`,
+                }}>
+                  {confCustom
+                    ? `${confData.windowStart} → ${confData.windowEnd}`
+                    : (range === 'all' ? 'Last 60 Days' : (RANGE_OPTIONS.find(r => r.id === range)?.label || '30 Days'))}
+                </span>
+              </div>
+
+              {/* Inline Custom Date Window Picker */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <input
+                  type="date"
+                  value={confFrom || confData.windowStart || ''}
+                  onChange={e => setConfFrom(e.target.value)}
+                  aria-label="Confirmation performance start date"
+                  style={{
+                    height: 29, padding: '0 8px', borderRadius: 7, fontSize: '0.73rem', fontWeight: 700,
+                    background: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-bright)',
+                  }}
+                />
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)' }}>→</span>
+                <input
+                  type="date"
+                  value={confTo || confData.windowEnd || ''}
+                  onChange={e => setConfTo(e.target.value)}
+                  aria-label="Confirmation performance end date"
+                  style={{
+                    height: 29, padding: '0 8px', borderRadius: 7, fontSize: '0.73rem', fontWeight: 700,
+                    background: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-bright)',
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={confLoading}
+                  onClick={loadCustomConfirmationRange}
+                  style={{
+                    height: 29, padding: '0 10px', borderRadius: 7, border: `1px solid ${P.info.chipBorder}`,
+                    background: P.info.chipBg, color: P.info.chipText, fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer',
+                  }}
+                >
+                  {confLoading ? '⏳...' : '🔍 Filter'}
+                </button>
+                {confCustom && (
+                  <button
+                    type="button"
+                    onClick={() => { setConfCustom(null); setConfFrom(''); setConfTo(''); setShowAllConfDays(false) }}
+                    style={{
+                      height: 29, padding: '0 9px', borderRadius: 7, border: '1px solid var(--border-bright)',
+                      background: 'var(--bg-surface)', color: 'var(--text-secondary)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer',
+                    }}
+                  >
+                    ✕ Reset
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Summary KPI Strip */}
+            <div style={{
+              padding: '12px 16px',
+              borderBottom: '1px solid var(--border)',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: 9,
+            }}>
+              {[
+                {
+                  id: 'tot', label: 'Total Orders', val: confTotals.total_orders || 0,
+                  sub: `${confDays.length} active day${confDays.length === 1 ? '' : 's'}`,
+                  pal: P.neutral, onClick: () => openSearch('All Statuses', confRangeArgs),
+                },
+                {
+                  id: 'inbound', label: '🤖 Inbound Auto', val: confTotals.inbound_total || 0,
+                  sub: `📧 ${confTotals.inbound_email || 0} Email · 💬 ${confTotals.inbound_wa || 0} WA (${confTotals.inbound_rate || 0}%)`,
+                  pal: P.info, onClick: () => openSearch('[INBOUND CONFIRMED]', confRangeArgs),
+                },
+                {
+                  id: 'cs', label: '📞 CS Call Confirm', val: confTotals.cs_confirmed || 0,
+                  sub: 'Power Dialer confirmed',
+                  pal: P.blue, onClick: () => openSearch('[CS CONFIRMED]', confRangeArgs),
+                },
+                {
+                  id: 'manual', label: '🏷️ Manual / Tag', val: confTotals.manual_confirmed || 0,
+                  sub: 'ERP / Ready-to-Book tag',
+                  pal: P.ok, onClick: () => openSearch('[MANUAL CONFIRMED]', confRangeArgs),
+                },
+                {
+                  id: 'pending', label: '⏳ Pending', val: confTotals.pending || 0,
+                  sub: `❌ ${confTotals.cancelled || 0} Cancelled`,
+                  pal: (confTotals.pending || 0) > 0 ? P.warn : P.neutral, onClick: () => openSearch('Pending', confRangeArgs),
+                },
+                {
+                  id: 'rate', label: '✅ Confirm Rate', val: `${confTotals.confirm_rate || 0}%`,
+                  sub: `${(confTotals.total_confirmed || 0).toLocaleString()} confirmed total`,
+                  pal: (confTotals.confirm_rate || 0) >= 75 ? P.ok : ((confTotals.confirm_rate || 0) >= 50 ? P.warn : P.danger),
+                  onClick: () => openSearch('[ALL CONFIRMED]', confRangeArgs),
+                },
+              ].map(k => (
+                <button
+                  key={k.id}
+                  type="button"
+                  onClick={k.onClick}
+                  style={{
+                    textAlign: 'left', padding: '9px 12px', borderRadius: 10, cursor: 'pointer',
+                    background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)',
+                    borderLeft: `3px solid ${k.pal.bar}`, transition: 'transform 0.14s, box-shadow 0.14s',
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = P.cardShadow }}
+                  onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'none' }}
+                >
+                  <div style={{ fontSize: '0.69rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>{k.label}</div>
+                  <div className="tabular-nums" style={{ fontSize: '1.28rem', fontWeight: 900, color: k.pal.num, lineHeight: 1.15, marginTop: 2 }}>
+                    {typeof k.val === 'number' ? k.val.toLocaleString() : k.val}
+                  </div>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-secondary)', marginTop: 2 }}>{k.sub}</div>
+                </button>
+              ))}
+            </div>
+
+            {confDays.length === 0 ? (
+              <div style={{ padding: '22px', textAlign: 'center', fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                No orders found in this date range.
+              </div>
+            ) : (
+              <>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                    <thead>
+                      <tr style={{ background: 'var(--bg-elevated)', borderBottom: '1.5px solid var(--border-bright)', textAlign: 'left' }}>
+                        {[
+                          'Date (PKT)', 'Total Orders', '🤖 Inbound', '📧 Email', '💬 WA Inbound',
+                          '📞 CS Call', '🏷️ Manual / Tag', '⏳ Pending', '❌ Cancel', 'Inbound %', 'Confirm %',
+                        ].map(h => (
+                          <th key={h} style={{ padding: '9px 12px', fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-primary)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleConfDays.map(row => {
+                        const dayArgs = { preset: 'Custom Range', customStart: row.date, customEnd: row.date }
+                        const ratePal = row.confirm_rate >= 75 ? P.ok : (row.confirm_rate >= 50 ? P.warn : P.danger)
+                        const numBtn = (color, bold = true) => ({
+                          background: 'none', border: 'none', padding: '2px 6px', borderRadius: 6,
+                          cursor: 'pointer', fontWeight: bold ? 800 : 700, fontSize: '0.82rem', color,
+                          textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 3,
+                        })
+                        return (
+                          <tr key={row.date} style={{ borderBottom: '1px solid var(--border)' }}>
+                            <td className="tabular-nums" style={{ padding: '9px 12px', whiteSpace: 'nowrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => openSearch('All Statuses', dayArgs)}
+                                style={{
+                                  background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                                  fontWeight: 800, fontSize: '0.82rem', color: 'var(--text-primary)',
+                                }}
+                              >
+                                {row.date}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px' }}>
+                              <button type="button" onClick={() => openSearch('All Statuses', dayArgs)} style={numBtn('var(--text-primary)')}>
+                                {row.total_orders.toLocaleString()}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px' }}>
+                              <button
+                                type="button"
+                                onClick={() => openSearch('[INBOUND CONFIRMED]', dayArgs)}
+                                style={{
+                                  padding: '2px 9px', borderRadius: 7, cursor: 'pointer', fontWeight: 800, fontSize: '0.78rem',
+                                  border: `1px solid ${row.inbound_total > 0 ? P.info.chipBorder : 'var(--border)'}`,
+                                  background: row.inbound_total > 0 ? P.info.chipBg : 'transparent',
+                                  color: row.inbound_total > 0 ? P.info.chipText : 'var(--text-secondary)',
+                                }}
+                              >
+                                {row.inbound_total.toLocaleString()}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px' }}>
+                              <button type="button" onClick={() => openSearch('[EMAIL CONFIRMED]', dayArgs)} style={numBtn(row.inbound_email > 0 ? P.info.num : 'var(--text-secondary)', row.inbound_email > 0)}>
+                                {row.inbound_email.toLocaleString()}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px' }}>
+                              <button type="button" onClick={() => openSearch('[WA INBOUND CONFIRMED]', dayArgs)} style={numBtn(row.inbound_wa > 0 ? P.ok.num : 'var(--text-secondary)', row.inbound_wa > 0)}>
+                                {row.inbound_wa.toLocaleString()}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px' }}>
+                              <button type="button" onClick={() => openSearch('[CS CONFIRMED]', dayArgs)} style={numBtn(row.cs_confirmed > 0 ? P.blue.num : 'var(--text-secondary)', row.cs_confirmed > 0)}>
+                                {row.cs_confirmed.toLocaleString()}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px' }}>
+                              <button type="button" onClick={() => openSearch('[MANUAL CONFIRMED]', dayArgs)} style={numBtn(row.manual_confirmed > 0 ? P.ok.num : 'var(--text-secondary)', row.manual_confirmed > 0)}>
+                                {row.manual_confirmed.toLocaleString()}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px' }}>
+                              <button type="button" onClick={() => openSearch('Pending', dayArgs)} style={numBtn(row.pending > 0 ? P.warn.num : 'var(--text-secondary)', row.pending > 0)}>
+                                {row.pending.toLocaleString()}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px' }}>
+                              <button type="button" onClick={() => openSearch('[CANCELLED ALL]', dayArgs)} style={numBtn(row.cancelled > 0 ? P.danger.num : 'var(--text-secondary)', row.cancelled > 0)}>
+                                {row.cancelled.toLocaleString()}
+                              </button>
+                            </td>
+                            <td className="tabular-nums" style={{ padding: '9px 12px', fontWeight: 800, color: row.inbound_rate > 0 ? P.info.num : 'var(--text-secondary)' }}>
+                              {row.inbound_rate}%
+                            </td>
+                            <td style={{ padding: '9px 12px' }}>
+                              <button
+                                type="button"
+                                onClick={() => openSearch('[ALL CONFIRMED]', dayArgs)}
+                                style={{
+                                  padding: '3px 9px', borderRadius: 99, fontWeight: 800, fontSize: '0.75rem', cursor: 'pointer',
+                                  background: ratePal.chipBg, color: ratePal.chipText, border: `1px solid ${ratePal.chipBorder}`,
+                                }}
+                              >
+                                {row.confirm_rate}%
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div style={{
+                  padding: '9px 16px',
+                  borderTop: '1px solid var(--border)',
+                  background: 'var(--bg-elevated)',
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8,
+                }}>
+                  <span style={{ fontSize: '0.71rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                    💡 Auto-tracked Inbound channels: Email Confirm Link (<code>/confirm-order/:token</code>), WhatsApp Webhook, &amp; Shopify tags (<code>Inbound Confirmed</code>, <code>Email Confirmed</code>, <code>WA Inbound</code>). Click any number to open exact orders.
+                  </span>
+                  {confDays.length > 10 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllConfDays(v => !v)}
+                      style={{
+                        padding: '4px 11px', borderRadius: 7, cursor: 'pointer', fontSize: '0.72rem', fontWeight: 800,
+                        background: P.info.chipBg, color: P.info.chipText, border: `1px solid ${P.info.chipBorder}`,
+                      }}
+                    >
+                      {showAllConfDays ? 'Show Latest 10 Days ▲' : `Show All ${confDays.length} Days ▼`}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           {/* ─── SECTION 3: COURIER PERFORMANCE COMPARISON TABLE (100% CLICKABLE) ─── */}

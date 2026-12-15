@@ -196,7 +196,28 @@ router.post('/whatsapp/webhook', (req, res) => {
             else if (buttonId === 'UPDATE_ADDRESS') newStatus = 'Address_Updated';
             else if (buttonId === 'CANCEL_ORDER') newStatus = 'Cancelled';
 
-            prepare(`UPDATE orders SET wa_verification_status = ?, wa_interaction_logs = ? WHERE id = ?`).run(newStatus, JSON.stringify(logs), order.id);
+            if (buttonId === 'CONFIRM_ORDER') {
+              prepare(`
+                UPDATE orders
+                SET wa_verification_status = ?,
+                    wa_interaction_logs = ?,
+                    delivery_status = CASE
+                      WHEN delivery_status IS NULL OR TRIM(delivery_status) = '' OR LOWER(TRIM(delivery_status)) = 'pending'
+                      THEN 'Confirmed'
+                      ELSE delivery_status
+                    END,
+                    confirm_source = 'inbound_wa',
+                    confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')),
+                    status_date = CASE
+                      WHEN delivery_status IS NULL OR TRIM(delivery_status) = '' OR LOWER(TRIM(delivery_status)) = 'pending'
+                      THEN datetime('now', '+5 hours')
+                      ELSE status_date
+                    END
+                WHERE id = ?
+              `).run(newStatus, JSON.stringify(logs), order.id);
+            } else {
+              prepare(`UPDATE orders SET wa_verification_status = ?, wa_interaction_logs = ? WHERE id = ?`).run(newStatus, JSON.stringify(logs), order.id);
+            }
 
             logAction({
               store_id: order.store_id,

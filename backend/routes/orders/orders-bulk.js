@@ -11,7 +11,18 @@ router.post('/bulk-confirm', async (req, res) => {
 
   try {
     const { READY_TO_BOOK_TAG, mergeOrderTagString, updateShopifyOrderTag } = require('../../engines/shopify');
-    const stmt = db.prepare("UPDATE orders SET delivery_status = 'Confirmed', tags = ?, status_date = datetime('now') WHERE id = ?");
+    const VALID_CONFIRM_SOURCES = new Set(['inbound_email', 'inbound_wa', 'cs_call', 'shopify_ext', 'manual']);
+    const reqSource = String(req.body?.confirm_source || '').trim().toLowerCase();
+    const confirmSource = VALID_CONFIRM_SOURCES.has(reqSource) ? reqSource : 'manual';
+    const stmt = db.prepare(`
+      UPDATE orders
+      SET delivery_status = 'Confirmed',
+          tags = ?,
+          confirm_source = CASE WHEN ? IN ('inbound_email', 'inbound_wa') THEN ? ELSE COALESCE(NULLIF(confirm_source, ''), ?) END,
+          confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')),
+          status_date = datetime('now', '+5 hours')
+      WHERE id = ?
+    `);
     const updateTagOnly = db.prepare('UPDATE orders SET tags = ? WHERE id = ?');
     let confirmedCount = 0;
     let skippedZeroCost = 0;
@@ -31,7 +42,7 @@ router.post('/bulk-confirm', async (req, res) => {
       }
 
       const { tags: localTags } = mergeOrderTagString(order.tags, READY_TO_BOOK_TAG, 'add');
-      stmt.run(localTags, id);
+      stmt.run(localTags, confirmSource, confirmSource, confirmSource, id);
       confirmedCount++;
       confirmedIds.push(id);
 
@@ -79,7 +90,14 @@ router.post('/bulk-update-status', (req, res) => {
       return res.json({ success: true, count: 0 });
     }
 
-    const stmt = db.prepare("UPDATE orders SET delivery_status = ?, status_date = datetime('now') WHERE id = ?");
+    const stmt = db.prepare(`
+      UPDATE orders
+      SET delivery_status = ?,
+          confirm_source = CASE WHEN LOWER(?) = 'confirmed' THEN COALESCE(NULLIF(confirm_source, ''), 'manual') ELSE confirm_source END,
+          confirmed_at = CASE WHEN LOWER(?) = 'confirmed' THEN COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')) ELSE confirmed_at END,
+          status_date = datetime('now', '+5 hours')
+      WHERE id = ?
+    `);
     const today = new Date().toISOString().split('T')[0];
     const updatePL = db.prepare("UPDATE orders SET payment_date = ? WHERE id = ?");
 
@@ -93,7 +111,7 @@ router.post('/bulk-update-status', (req, res) => {
           continue; // Skip orders with missing costs during bulk updates to prevent leaks
         }
 
-        stmt.run(status, id);
+        stmt.run(status, status, status, id);
         updatedCount++;
         
         const s = status.toLowerCase();
@@ -122,7 +140,7 @@ router.post('/bulk-revert', async (req, res) => {
 
   try {
     const { READY_TO_BOOK_TAG, mergeOrderTagString, updateShopifyOrderTag } = require('../../engines/shopify');
-    const stmt = db.prepare("UPDATE orders SET delivery_status = 'Pending', tags = ?, status_date = datetime('now') WHERE id = ?");
+    const stmt = db.prepare("UPDATE orders SET delivery_status = 'Pending', tags = ?, confirm_source = NULL, confirmed_at = NULL, status_date = datetime('now', '+5 hours') WHERE id = ?");
     const updateTagOnly = db.prepare('UPDATE orders SET tags = ? WHERE id = ?');
     let count = 0;
     let skippedTracked = 0;
@@ -1033,6 +1051,8 @@ router.post('/:id/call-outcome', async (req, res) => {
     const nextCity = city !== undefined ? String(city).trim() : (order.city || '');
     const nextCallback = outcome === 'callback' ? (callback_label || 'Later today') : '';
 
+    const csSource = ['inbound', 'wa_inbound'].includes(String(channel || '').trim().toLowerCase()) ? 'inbound_wa' : 'cs_call';
+
     db.prepare(`
       UPDATE orders
       SET delivery_status = ?,
@@ -1045,12 +1065,24 @@ router.post('/:id/call-outcome', async (req, res) => {
           last_call_at = ?,
           last_call_by = ?,
           callback_at = ?,
+          confirm_source = CASE
+            WHEN ? = 'confirmed' THEN CASE
+              WHEN ? = 'inbound_wa' THEN 'inbound_wa'
+              WHEN LOWER(COALESCE(confirm_source, '')) IN ('inbound_email', 'inbound_wa') THEN confirm_source
+              ELSE 'cs_call'
+            END
+            ELSE confirm_source
+          END,
+          confirmed_at = CASE
+            WHEN ? = 'confirmed' THEN COALESCE(NULLIF(confirmed_at, ''), ?)
+            ELSE confirmed_at
+          END,
           status_date = CASE WHEN ? IN ('confirmed', 'cancelled') THEN datetime('now', '+5 hours') ELSE status_date END
       WHERE id = ?
     `).run(
       nextStatus, nextTags, finalNotes, nextAddress, nextCity,
       nextAttempts, outcome, pktNow, agent, nextCallback,
-      outcome, oid
+      outcome, csSource, outcome, pktNow, outcome, oid
     );
 
     db.prepare(`

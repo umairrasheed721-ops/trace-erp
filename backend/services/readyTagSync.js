@@ -30,6 +30,13 @@ function hasReadyTag(tags) {
   return String(tags || '').split(',').some(t => t.trim().toLowerCase() === READY_TAG_LOWER);
 }
 
+function detectInboundConfirmSource(tags) {
+  const parts = String(tags || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+  if (parts.some(t => t.includes('email confirm'))) return 'inbound_email';
+  if (parts.some(t => t.includes('inbound confirm') || t.includes('wa inbound') || t.includes('whatsapp confirm'))) return 'inbound_wa';
+  return null;
+}
+
 function stripReadyTag(tags) {
   return String(tags || '')
     .split(',')
@@ -142,7 +149,36 @@ async function drainQueue() {
  * id, store_id, shopify_order_id, tags, tracking_number, delivery_status
  */
 function reconcileOrderRow(row, { pushToShopify = true, shopifyOrder = null, reason = 'sync', allowUnfulfilled = false } = {}) {
-  if (!row || !hasReadyTag(row.tags)) return { confirmed: false, removed: false };
+  if (!row) return { confirmed: false, removed: false };
+
+  // Inbound confirmation tag attribution (runs even if "Ready to Book" is absent)
+  const inboundSrc = detectInboundConfirmSource(row.tags);
+  let inboundConfirmed = false;
+  if (inboundSrc) {
+    const isPendingUntracked = !isTracked(row.tracking_number) && ['pending', ''].includes(lower(row.delivery_status));
+    if (isPendingUntracked) {
+      const rIn = db.prepare(`
+        UPDATE orders
+        SET delivery_status = 'Confirmed',
+            confirm_source = ?,
+            confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')),
+            status_date = datetime('now', '+5 hours')
+        WHERE id = ?
+          AND (delivery_status IS NULL OR LOWER(delivery_status) IN ('pending', ''))
+          AND (tracking_number IS NULL OR TRIM(tracking_number) IN ('', '—'))
+      `).run(inboundSrc, row.id);
+      inboundConfirmed = rIn.changes > 0;
+    } else if (lower(row.confirm_source) !== inboundSrc) {
+      db.prepare(`
+        UPDATE orders
+        SET confirm_source = ?,
+            confirmed_at = COALESCE(NULLIF(confirmed_at, ''), NULLIF(status_date, ''), datetime('now', '+5 hours'))
+        WHERE id = ?
+      `).run(inboundSrc, row.id);
+    }
+  }
+
+  if (!hasReadyTag(row.tags)) return { confirmed: inboundConfirmed, removed: false };
 
   if (needsTagRemoval(row, shopifyOrder)) {
     const nextTags = stripReadyTag(row.tags);
@@ -153,23 +189,27 @@ function reconcileOrderRow(row, { pushToShopify = true, shopifyOrder = null, rea
         allowUnfulfilled
       });
     }
-    return { confirmed: false, removed: true };
+    return { confirmed: inboundConfirmed, removed: true };
   }
 
   if (needsAutoConfirm(row)) {
     const res = db.prepare(`
-      UPDATE orders SET delivery_status = 'Confirmed', status_date = datetime('now')
+      UPDATE orders
+      SET delivery_status = 'Confirmed',
+          confirm_source = COALESCE(NULLIF(confirm_source, ''), 'shopify_ext'),
+          confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')),
+          status_date = datetime('now', '+5 hours')
       WHERE id = ?
         AND (delivery_status IS NULL OR LOWER(delivery_status) IN ('pending', ''))
         AND (tracking_number IS NULL OR TRIM(tracking_number) IN ('', '—'))
     `).run(row.id);
-    return { confirmed: res.changes > 0, removed: false };
+    return { confirmed: inboundConfirmed || res.changes > 0, removed: false };
   }
 
-  return { confirmed: false, removed: false };
+  return { confirmed: inboundConfirmed, removed: false };
 }
 
-const ROW_COLUMNS = 'id, store_id, shopify_order_id, tags, tracking_number, delivery_status';
+const ROW_COLUMNS = 'id, store_id, shopify_order_id, tags, tracking_number, delivery_status, confirm_source';
 
 function reconcileByShopifyId(storeId, shopifyOrderId, shopifyOrder = null) {
   try {

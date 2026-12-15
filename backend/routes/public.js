@@ -220,7 +220,7 @@ router.get('/confirm-order/:token', (req, res) => {
   if (!token) return res.status(400).send('Invalid Link');
 
   try {
-    const order = db.prepare('SELECT id, ref_number, customer_name, delivery_status FROM orders WHERE confirmation_token = ?').get(token);
+    const order = db.prepare('SELECT id, store_id, shopify_order_id, ref_number, customer_name, delivery_status FROM orders WHERE confirmation_token = ?').get(token);
     
     if (!order) {
       return res.status(404).send('<h1>Order Not Found</h1><p>This link may have expired or is invalid.</p>');
@@ -247,8 +247,29 @@ router.get('/confirm-order/:token', (req, res) => {
       `);
     }
 
+    // Attribute inbound source: ?source=wa|thankyou -> 'inbound_wa', default -> 'inbound_email'
+    const srcParam = String(req.query?.source || '').trim().toLowerCase();
+    const confirmSource = (srcParam === 'wa' || srcParam === 'whatsapp' || srcParam === 'thankyou')
+      ? 'inbound_wa'
+      : 'inbound_email';
+
     // Update the order status only when Pending or empty
-    db.prepare("UPDATE orders SET delivery_status = 'Confirmed', status_date = datetime('now') WHERE id = ? AND (delivery_status IS NULL OR TRIM(delivery_status) = '' OR LOWER(TRIM(delivery_status)) = 'pending')").run(order.id);
+    const upd = db.prepare(`
+      UPDATE orders
+      SET delivery_status = 'Confirmed',
+          confirm_source = ?,
+          confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')),
+          status_date = datetime('now', '+5 hours')
+      WHERE id = ?
+        AND (delivery_status IS NULL OR TRIM(delivery_status) = '' OR LOWER(TRIM(delivery_status)) = 'pending')
+    `).run(confirmSource, order.id);
+
+    if (upd.changes > 0) {
+      try {
+        const { broadcast } = require('../sse');
+        broadcast('order_updated', { storeId: order.store_id, shopifyOrderId: order.shopify_order_id });
+      } catch (_) {}
+    }
 
     res.send(`
       <div style="font-family: sans-serif; text-align: center; padding: 50px;">
@@ -832,24 +853,63 @@ router.post('/extension-tag-order', async (req, res) => {
       }
     }
 
-    // Update local DB tag list + immediate 2-way Ready to Book ⇄ Confirmed sync for untracked orders
+    // Update local DB tag list + immediate 2-way Ready to Book ⇄ Confirmed sync + Inbound attribution
     if (localOrder) {
       let currentTags = (localOrder.tags || '').split(',').map(t => t.trim()).filter(Boolean);
-      const isReadyTag = String(tag || '').trim().toLowerCase() === 'ready to book';
+      const tagLower = String(tag || '').trim().toLowerCase();
+      const isReadyTag = tagLower === 'ready to book';
+      const isInboundEmailTag = tagLower.includes('email confirm');
+      const isInboundWaTag = !isInboundEmailTag && (
+        tagLower.includes('inbound confirm') ||
+        tagLower.includes('wa inbound') ||
+        tagLower.includes('whatsapp confirm')
+      );
       const hasTracking = Boolean(localOrder.tracking_number && String(localOrder.tracking_number).trim() !== '' && String(localOrder.tracking_number).trim() !== '—');
       const curStatusLower = String(localOrder.delivery_status || '').trim().toLowerCase();
 
       if (action === 'add') {
-        if (!currentTags.some(t => t.toLowerCase() === String(tag).trim().toLowerCase())) currentTags.push(tag);
+        if (!currentTags.some(t => t.toLowerCase() === tagLower)) currentTags.push(tag);
       } else {
-        currentTags = currentTags.filter(t => t.toLowerCase() !== tag.toLowerCase());
+        currentTags = currentTags.filter(t => t.toLowerCase() !== tagLower);
       }
       const newTagsStr = currentTags.join(', ');
 
-      if (isReadyTag && !hasTracking && action === 'add' && ['pending', ''].includes(curStatusLower)) {
-        db.db.prepare("UPDATE orders SET tags = ?, delivery_status = 'Confirmed', status_date = datetime('now') WHERE id = ?").run(newTagsStr, localOrder.id);
+      if ((isInboundEmailTag || isInboundWaTag) && action === 'add') {
+        const inboundSrc = isInboundEmailTag ? 'inbound_email' : 'inbound_wa';
+        if (!hasTracking && ['pending', ''].includes(curStatusLower)) {
+          db.db.prepare(`
+            UPDATE orders
+            SET tags = ?, delivery_status = 'Confirmed', confirm_source = ?,
+                confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')),
+                status_date = datetime('now', '+5 hours')
+            WHERE id = ?
+          `).run(newTagsStr, inboundSrc, localOrder.id);
+        } else {
+          db.db.prepare(`
+            UPDATE orders
+            SET tags = ?, confirm_source = ?,
+                confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours'))
+            WHERE id = ?
+          `).run(newTagsStr, inboundSrc, localOrder.id);
+        }
+      } else if (isReadyTag && !hasTracking && action === 'add' && ['pending', ''].includes(curStatusLower)) {
+        db.db.prepare(`
+          UPDATE orders
+          SET tags = ?, delivery_status = 'Confirmed',
+              confirm_source = COALESCE(NULLIF(confirm_source, ''), 'shopify_ext'),
+              confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')),
+              status_date = datetime('now', '+5 hours')
+          WHERE id = ?
+        `).run(newTagsStr, localOrder.id);
       } else if (isReadyTag && !hasTracking && action === 'remove' && curStatusLower === 'confirmed') {
-        db.db.prepare("UPDATE orders SET tags = ?, delivery_status = 'Pending', status_date = datetime('now') WHERE id = ?").run(newTagsStr, localOrder.id);
+        db.db.prepare(`
+          UPDATE orders
+          SET tags = ?, delivery_status = 'Pending',
+              confirm_source = CASE WHEN LOWER(COALESCE(confirm_source, '')) IN ('shopify_ext', 'manual', '') THEN NULL ELSE confirm_source END,
+              confirmed_at = CASE WHEN LOWER(COALESCE(confirm_source, '')) IN ('shopify_ext', 'manual', '') THEN NULL ELSE confirmed_at END,
+              status_date = datetime('now', '+5 hours')
+          WHERE id = ?
+        `).run(newTagsStr, localOrder.id);
       } else {
         db.db.prepare('UPDATE orders SET tags = ? WHERE id = ?').run(newTagsStr, localOrder.id);
       }

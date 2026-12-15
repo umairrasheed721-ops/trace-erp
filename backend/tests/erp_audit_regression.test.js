@@ -691,3 +691,84 @@ test('R3.5: DB-IDEM-1 — orders.js migrations preserve Delivered/In Transit acr
     assert.equal(rows['TRK-TRN-9009'], 'In Transit', `${bootLabel}: In Transit + En Route must stay In Transit`);
   }
 });
+
+test('R4.1: Day-Wise Inbound & CS Confirmation Performance — attribution & 1-to-1 Command Center parity', async () => {
+  const { reconcileOrderRow } = require('../services/readyTagSync');
+  const cols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+  assert.ok(cols.includes('confirm_source'), 'Migration #69 must add confirm_source column');
+  assert.ok(cols.includes('confirmed_at'), 'Migration #69 must add confirmed_at column');
+
+  const stRes = db.prepare('INSERT INTO stores (store_name, shop_domain, access_token) VALUES (?, ?, ?)').run('Confirm Parity Store', 'confirm-parity.local', 'tok_p');
+  const sid = Number(stRes.lastInsertRowid);
+  activeUser = { id: 1, role: 'admin', allowed_stores: [activeStoreId, sid] };
+
+  const today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10);
+  const yest = new Date(Date.now() + 5 * 3600000 - 86400000).toISOString().slice(0, 10);
+
+  const ins = db.prepare(
+    `INSERT INTO orders (store_id, shopify_order_id, ref_number, customer_name, phone, price, cost, delivery_status, order_date, confirmation_token, tags)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const o1 = Number(ins.run(sid, 'CP-1', '#CP1', 'A', '03001111111', 2000, 800, 'Pending', today, 'tok_cp_email_1', '').lastInsertRowid);
+  const o2 = Number(ins.run(sid, 'CP-2', '#CP2', 'B', '03001111112', 2000, 800, 'Pending', today, 'tok_cp_wa_1', '').lastInsertRowid);
+  const o3 = Number(ins.run(sid, 'CP-3', '#CP3', 'C', '03001111113', 2000, 800, 'Pending', today, 'tok_cp_tag_wa', 'Inbound Confirmed').lastInsertRowid);
+  const o4 = Number(ins.run(sid, 'CP-4', '#CP4', 'D', '03001111114', 2000, 800, 'Confirmed', today, 'tok_cp_cs', 'Ready to Book').lastInsertRowid);
+  const o5 = Number(ins.run(sid, 'CP-5', '#CP5', 'E', '03001111115', 2000, 800, 'Delivered', today, 'tok_cp_man', 'PostEx').lastInsertRowid);
+  const o6 = Number(ins.run(sid, 'CP-6', '#CP6', 'F', '03001111116', 2000, 800, 'Pending', today, 'tok_cp_pend', '').lastInsertRowid);
+  const o7 = Number(ins.run(sid, 'CP-7', '#CP7', 'G', '03001111117', 2000, 800, 'Cancelled', today, 'tok_cp_canc', '').lastInsertRowid);
+  const o8 = Number(ins.run(sid, 'CP-8', '#CP8', 'H', '03001111118', 2000, 800, 'Delivered', yest, 'tok_cp_yest', 'Email Confirmed').lastInsertRowid);
+
+  db.prepare(
+    'INSERT INTO cs_call_logs (store_id, order_id, agent_name, channel, outcome, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(sid, o4, 'Ali', 'sim', 'confirmed', 'ok', `${today} 12:00:00`);
+
+  reconcileOrderRow(db.prepare('SELECT id, store_id, shopify_order_id, tags, tracking_number, delivery_status, confirm_source FROM orders WHERE id = ?').get(o3), { pushToShopify: false });
+  reconcileOrderRow(db.prepare('SELECT id, store_id, shopify_order_id, tags, tracking_number, delivery_status, confirm_source FROM orders WHERE id = ?').get(o8), { pushToShopify: false });
+
+  const rEmail = await httpRequest('GET', '/api/public/confirm-order/tok_cp_email_1');
+  assert.equal(rEmail.status, 200);
+  const rWa = await httpRequest('GET', '/api/public/confirm-order/tok_cp_wa_1?source=wa');
+  assert.equal(rWa.status, 200);
+
+  assert.equal(db.prepare('SELECT confirm_source FROM orders WHERE id = ?').get(o1).confirm_source, 'inbound_email');
+  assert.equal(db.prepare('SELECT confirm_source FROM orders WHERE id = ?').get(o2).confirm_source, 'inbound_wa');
+  assert.equal(db.prepare('SELECT confirm_source FROM orders WHERE id = ?').get(o3).confirm_source, 'inbound_wa');
+  assert.equal(db.prepare('SELECT confirm_source FROM orders WHERE id = ?').get(o8).confirm_source, 'inbound_email');
+
+  const dashRes = await httpRequest('GET', `/api/stores/${sid}/ops-dashboard?range=7d&refresh=1`);
+  assert.equal(dashRes.status, 200);
+  const days = dashRes.json?.confirmationDaily?.days || [];
+  assert.equal(days.length, 2);
+
+  const countByFilter = (status, startDate, endDate) => {
+    const { where, queryParams } = getOrderFilters({ query: { store_id: sid, status, start_date: startDate, end_date: endDate } });
+    return db.prepare(`SELECT COUNT(*) AS c FROM orders o WHERE ${where}`).get(...queryParams).c;
+  };
+
+  for (const row of days) {
+    assert.equal(row.total_orders, countByFilter('All Statuses', row.date, row.date));
+    assert.equal(row.inbound_total, countByFilter('[INBOUND CONFIRMED]', row.date, row.date));
+    assert.equal(row.inbound_email, countByFilter('[EMAIL CONFIRMED]', row.date, row.date));
+    assert.equal(row.inbound_wa, countByFilter('[WA INBOUND CONFIRMED]', row.date, row.date));
+    assert.equal(row.cs_confirmed, countByFilter('[CS CONFIRMED]', row.date, row.date));
+    assert.equal(row.manual_confirmed, countByFilter('[MANUAL CONFIRMED]', row.date, row.date));
+    assert.equal(row.total_confirmed, countByFilter('[ALL CONFIRMED]', row.date, row.date));
+    assert.equal(row.pending, countByFilter('Pending', row.date, row.date));
+    assert.equal(row.cancelled, countByFilter('[CANCELLED ALL]', row.date, row.date));
+    assert.equal(row.inbound_total + row.cs_confirmed + row.manual_confirmed + row.pending + row.cancelled, row.total_orders);
+  }
+
+  const todayRow = days.find((d) => d.date === today);
+  assert.equal(todayRow.total_orders, 7);
+  assert.equal(todayRow.inbound_email, 1);
+  assert.equal(todayRow.inbound_wa, 2);
+  assert.equal(todayRow.inbound_total, 3);
+  assert.equal(todayRow.cs_confirmed, 1);
+  assert.equal(todayRow.manual_confirmed, 1);
+  assert.equal(todayRow.pending, 1);
+  assert.equal(todayRow.cancelled, 1);
+
+  const cpRes = await httpRequest('GET', `/api/stores/${sid}/confirmation-performance?start_date=${yest}&end_date=${today}`);
+  assert.equal(cpRes.status, 200);
+  assert.equal(cpRes.json?.days?.length, 2);
+});

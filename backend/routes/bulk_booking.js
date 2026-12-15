@@ -342,7 +342,7 @@ router.post('/revert', async (req, res) => {
       WHERE o.id IN (${placeholders})
     `).all(...ids);
 
-    const updateStmt = db.prepare("UPDATE orders SET delivery_status = 'Pending', tags = ?, status_date = datetime('now') WHERE id = ?");
+    const updateStmt = db.prepare("UPDATE orders SET delivery_status = 'Pending', tags = ?, confirm_source = NULL, confirmed_at = NULL, status_date = datetime('now', '+5 hours') WHERE id = ?");
     const updateTagOnlyStmt = db.prepare('UPDATE orders SET tags = ? WHERE id = ?');
 
     let revertedCount = 0;

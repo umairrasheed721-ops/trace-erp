@@ -1016,6 +1016,132 @@ const OPS_DASHBOARD_CACHE = new Map();
 const OPS_DASHBOARD_TTL_MS = 20 * 1000;
 const OPS_DASHBOARD_MAX_ENTRIES = 20;
 
+const { CONFIRM_SQL } = require('../services/orderFilterBuilder');
+
+// Shared Day-Wise Inbound & CS Confirmation Performance aggregator (100% 1-to-1 SQL parity with orderFilterBuilder.js)
+function getDayWiseConfirmationPerformance(storeId, startDate, endDate, maxDays = 65) {
+  const safeLimit = Math.max(1, Math.min(95, Number(maxDays) || 65));
+  const emptyTotals = {
+    total_orders: 0,
+    inbound_total: 0,
+    inbound_email: 0,
+    inbound_wa: 0,
+    cs_confirmed: 0,
+    manual_confirmed: 0,
+    total_confirmed: 0,
+    pending: 0,
+    cancelled: 0,
+    confirm_rate: 0,
+    inbound_rate: 0,
+  };
+  try {
+    const N = CONFIRM_SQL.NOT_PENDING_OR_CANCELLED;
+    const rows = db.prepare(`
+      WITH cs_conf AS (
+        SELECT DISTINCT order_id FROM cs_call_logs WHERE store_id = ? AND outcome = 'confirmed'
+      )
+      SELECT
+        date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) AS day,
+        COUNT(*) AS total_orders,
+        SUM(CASE WHEN ${N}
+                  AND LOWER(COALESCE(o.confirm_source, '')) = 'inbound_email'
+            THEN 1 ELSE 0 END) AS inbound_email,
+        SUM(CASE WHEN ${N}
+                  AND LOWER(COALESCE(o.confirm_source, '')) IN ('inbound_wa', 'thankyou_inbound')
+            THEN 1 ELSE 0 END) AS inbound_wa,
+        SUM(CASE WHEN ${N}
+                  AND LOWER(COALESCE(o.confirm_source, '')) NOT IN ('inbound_email', 'inbound_wa', 'thankyou_inbound')
+                  AND (LOWER(COALESCE(o.confirm_source, '')) = 'cs_call' OR o.id IN (SELECT order_id FROM cs_conf))
+            THEN 1 ELSE 0 END) AS cs_confirmed,
+        SUM(CASE WHEN ${N}
+                  AND LOWER(COALESCE(o.confirm_source, '')) NOT IN ('inbound_email', 'inbound_wa', 'thankyou_inbound', 'cs_call')
+                  AND o.id NOT IN (SELECT order_id FROM cs_conf)
+            THEN 1 ELSE 0 END) AS manual_confirmed,
+        SUM(CASE WHEN LOWER(COALESCE(NULLIF(TRIM(o.delivery_status), ''), 'pending')) = 'pending'
+            THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) IN ('cancelled', 'void', 'voided')
+            THEN 1 ELSE 0 END) AS cancelled
+      FROM orders o
+      WHERE o.store_id = ?
+        AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) >= ?
+        AND date(COALESCE(NULLIF(o.order_date,''), o.created_timestamp)) <= ?
+      GROUP BY day
+      ORDER BY day DESC
+      LIMIT ?
+    `).all(storeId, storeId, startDate, endDate, safeLimit);
+
+    const totals = { ...emptyTotals };
+    const days = rows
+      .filter(r => r && r.day)
+      .map(r => {
+        const totalOrders = Number(r.total_orders) || 0;
+        const inboundEmail = Number(r.inbound_email) || 0;
+        const inboundWa = Number(r.inbound_wa) || 0;
+        const inboundTotal = inboundEmail + inboundWa;
+        const csConfirmed = Number(r.cs_confirmed) || 0;
+        const manualConfirmed = Number(r.manual_confirmed) || 0;
+        const totalConfirmed = inboundTotal + csConfirmed + manualConfirmed;
+        const pending = Number(r.pending) || 0;
+        const cancelled = Number(r.cancelled) || 0;
+
+        totals.total_orders += totalOrders;
+        totals.inbound_email += inboundEmail;
+        totals.inbound_wa += inboundWa;
+        totals.inbound_total += inboundTotal;
+        totals.cs_confirmed += csConfirmed;
+        totals.manual_confirmed += manualConfirmed;
+        totals.total_confirmed += totalConfirmed;
+        totals.pending += pending;
+        totals.cancelled += cancelled;
+
+        return {
+          date: r.day,
+          total_orders: totalOrders,
+          inbound_total: inboundTotal,
+          inbound_email: inboundEmail,
+          inbound_wa: inboundWa,
+          cs_confirmed: csConfirmed,
+          manual_confirmed: manualConfirmed,
+          total_confirmed: totalConfirmed,
+          pending,
+          cancelled,
+          confirm_rate: totalOrders > 0 ? Number(((totalConfirmed / totalOrders) * 100).toFixed(1)) : 0,
+          inbound_rate: totalOrders > 0 ? Number(((inboundTotal / totalOrders) * 100).toFixed(1)) : 0,
+        };
+      });
+
+    totals.confirm_rate = totals.total_orders > 0
+      ? Number(((totals.total_confirmed / totals.total_orders) * 100).toFixed(1))
+      : 0;
+    totals.inbound_rate = totals.total_orders > 0
+      ? Number(((totals.inbound_total / totals.total_orders) * 100).toFixed(1))
+      : 0;
+
+    return { windowStart: startDate, windowEnd: endDate, days, totals };
+  } catch (err) {
+    console.warn('[ConfirmationDaily] Query warning:', err.message);
+    return { windowStart: startDate, windowEnd: endDate, days: [], totals: emptyTotals };
+  }
+}
+
+// GET /api/stores/:id/confirmation-performance?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD — Day-Wise Inbound & CS Confirmation Performance
+router.get('/:id/confirmation-performance', (req, res) => {
+  const storeId = Number(req.params.id) || 1;
+  const pktDateShift = (daysAgo = 0) =>
+    new Date(Date.now() + 5 * 60 * 60 * 1000 - daysAgo * 86400000).toISOString().slice(0, 10);
+  const d0 = pktDateShift(0);
+  const isoRe = /^\d{4}-\d{2}-\d{2}$/;
+  let startDate = isoRe.test(String(req.query.start_date || '')) ? String(req.query.start_date) : pktDateShift(30);
+  let endDate = isoRe.test(String(req.query.end_date || '')) ? String(req.query.end_date) : d0;
+  if (startDate > endDate) {
+    const tmp = startDate;
+    startDate = endDate;
+    endDate = tmp;
+  }
+  const data = getDayWiseConfirmationPerformance(storeId, startDate, endDate, 90);
+  res.json({ success: true, ...data });
+});
+
 // GET /api/stores/:id/ops-dashboard?range=30d|7d|today|all — Pure Operations & Performance Command Cockpit (zero PNL)
 router.get('/:id/ops-dashboard', (req, res) => {
   const storeId = Number(req.params.id) || 1;
@@ -1063,11 +1189,17 @@ router.get('/:id/ops-dashboard', (req, res) => {
   try {
     // 1. SINGLE-PASS Orders Aggregation: Alerts + Today Pulse + Performance Funnel + Watchdog Fraud
     // Zero correlated subqueries: every IN/NOT IN subquery is evaluated ONCE per request (O(1) lookup per order)
+    const hasReturnsLog = Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='returns_log'").get());
+    const retTodayCte = hasReturnsLog
+      ? 'ret_today AS (SELECT order_id FROM returns_log WHERE store_id = ? AND created_at >= ? AND substr(created_at, 1, 10) = ?)'
+      : 'ret_today AS (SELECT -1 AS order_id WHERE 1 = 0)';
+    const retTodayParams = hasReturnsLog ? [storeId, d0, d0] : [];
+
     const core = db.prepare(`
       WITH
         bl AS (SELECT tracking_number FROM blacklist WHERE store_id = ?),
         wf AS (SELECT tracking_number FROM watchdog_results WHERE store_id = ? AND verdict LIKE '%FAKE%'),
-        ret_today AS (SELECT order_id FROM returns_log WHERE store_id = ? AND created_at >= ? AND substr(created_at, 1, 10) = ?)
+        ${retTodayCte}
       SELECT
         -- Missing Parcels (100% parity with PNL Reports: Returned by courier, NOT physically Return Received / Restocked)
         SUM(CASE WHEN LOWER(COALESCE(o.delivery_status, '')) = 'returned'
@@ -1213,7 +1345,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
       FROM orders o
       WHERE o.store_id = ?
     `).get(
-      storeId, storeId, storeId, d0, d0,
+      storeId, storeId, ...retTodayParams,
       d0, d1, d2, d4, d3, d5,
       d0, d0, d0, d0, d0, d0,
       isAllRange, rangeStart, rangeEnd,
@@ -1445,6 +1577,11 @@ router.get('/:id/ops-dashboard', (req, res) => {
       };
     } catch (_) {}
 
+    // 5. Day-Wise Inbound & CS Confirmation Performance (PKT order_date cohorts, capped at 60d for 'all' to keep RAM tiny)
+    const confStart = (rangeStart && rangeEnd) ? rangeStart : pktDateShift(59);
+    const confEnd = (rangeStart && rangeEnd) ? rangeEnd : d0;
+    const confirmationDaily = getDayWiseConfirmationPerformance(storeId, confStart, confEnd, 65);
+
     // Store health meta (is_frozen + last_synced_at)
     const storeMeta = db.prepare('SELECT id, store_name, shop_domain, last_synced_at, last_cost_sync_at, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE id = ?').get(storeId) || {};
 
@@ -1501,6 +1638,7 @@ router.get('/:id/ops-dashboard', (req, res) => {
       couriers,
       catalog,
       csToday,
+      confirmationDaily,
     };
 
     if (OPS_DASHBOARD_CACHE.size >= OPS_DASHBOARD_MAX_ENTRIES) {

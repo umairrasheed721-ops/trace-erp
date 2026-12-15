@@ -1,3 +1,14 @@
+const NOT_PENDING_OR_CANCELLED_SQL = "LOWER(COALESCE(NULLIF(TRIM(o.delivery_status), ''), 'pending')) NOT IN ('pending', 'cancelled', 'void', 'voided')";
+const CONFIRM_SQL = {
+  NOT_PENDING_OR_CANCELLED: NOT_PENDING_OR_CANCELLED_SQL,
+  INBOUND_EMAIL: `${NOT_PENDING_OR_CANCELLED_SQL} AND LOWER(COALESCE(o.confirm_source, '')) = 'inbound_email'`,
+  INBOUND_WA: `${NOT_PENDING_OR_CANCELLED_SQL} AND LOWER(COALESCE(o.confirm_source, '')) IN ('inbound_wa', 'thankyou_inbound')`,
+  INBOUND_ALL: `${NOT_PENDING_OR_CANCELLED_SQL} AND LOWER(COALESCE(o.confirm_source, '')) IN ('inbound_email', 'inbound_wa', 'thankyou_inbound')`,
+  CS_CONFIRMED: `${NOT_PENDING_OR_CANCELLED_SQL} AND LOWER(COALESCE(o.confirm_source, '')) NOT IN ('inbound_email', 'inbound_wa', 'thankyou_inbound') AND (LOWER(COALESCE(o.confirm_source, '')) = 'cs_call' OR o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND outcome = 'confirmed'))`,
+  MANUAL_CONFIRMED: `${NOT_PENDING_OR_CANCELLED_SQL} AND LOWER(COALESCE(o.confirm_source, '')) NOT IN ('inbound_email', 'inbound_wa', 'thankyou_inbound', 'cs_call') AND o.id NOT IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND outcome = 'confirmed')`,
+  ALL_CONFIRMED: NOT_PENDING_OR_CANCELLED_SQL,
+};
+
 function getOrderFilters(req) {
   const query = (req && req.query) ? req.query : {};
   const { store_id, status, search, courier, start_date, end_date, global_search } = query;
@@ -51,6 +62,18 @@ function getOrderFilters(req) {
       whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours') AND outcome = 'callback')");
     } else if (s.includes('[CS CANCELLED TODAY]')) {
       whereClauses.push("o.id IN (SELECT order_id FROM cs_call_logs WHERE store_id = o.store_id AND substr(created_at, 1, 10) = date('now', '+5 hours') AND outcome = 'cancelled')");
+    } else if (s.includes('[INBOUND CONFIRMED]')) {
+      whereClauses.push(CONFIRM_SQL.INBOUND_ALL);
+    } else if (s.includes('[EMAIL CONFIRMED]')) {
+      whereClauses.push(CONFIRM_SQL.INBOUND_EMAIL);
+    } else if (s.includes('[WA INBOUND CONFIRMED]')) {
+      whereClauses.push(CONFIRM_SQL.INBOUND_WA);
+    } else if (s.includes('[CS CONFIRMED]')) {
+      whereClauses.push(CONFIRM_SQL.CS_CONFIRMED);
+    } else if (s.includes('[MANUAL CONFIRMED]')) {
+      whereClauses.push(CONFIRM_SQL.MANUAL_CONFIRMED);
+    } else if (s.includes('[ALL CONFIRMED]')) {
+      whereClauses.push(CONFIRM_SQL.ALL_CONFIRMED);
     } else if (s.includes('[RETURNED]')) {
       whereClauses.push("LOWER(COALESCE(o.delivery_status, '')) IN ('return received', 'returned')");
     } else if (s.includes('[STUCK PIPELINE]')) {
@@ -268,5 +291,6 @@ function getOrderFilters(req) {
 }
 
 module.exports = {
-  getOrderFilters
+  getOrderFilters,
+  CONFIRM_SQL,
 };

@@ -1867,6 +1867,66 @@ module.exports = [
     } catch (e) {
       console.error('Migration #68 failed:', e.message);
     }
+  },
+
+  // 69. Inbound & CS Confirmation Source Attribution (confirm_source, confirmed_at) + safe backfill
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
+      if (!cols.includes('confirm_source')) {
+        db.exec('ALTER TABLE orders ADD COLUMN confirm_source TEXT');
+      }
+      if (!cols.includes('confirmed_at')) {
+        db.exec('ALTER TABLE orders ADD COLUMN confirmed_at TEXT');
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS idx_orders_store_confirm_source ON orders(store_id, confirm_source)');
+
+      // Idempotent backfill from cs_call_logs (CS Power Dialer confirmed orders)
+      let csHealed = 0;
+      const hasCsLogs = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='cs_call_logs'").get();
+      if (hasCsLogs) {
+        const csRes = db.prepare(`
+          UPDATE orders
+          SET confirm_source = 'cs_call',
+              confirmed_at = COALESCE(
+                NULLIF(confirmed_at, ''),
+                (SELECT MIN(cl.created_at) FROM cs_call_logs cl WHERE cl.order_id = orders.id AND cl.outcome = 'confirmed')
+              )
+          WHERE COALESCE(TRIM(confirm_source), '') = ''
+            AND id IN (SELECT DISTINCT order_id FROM cs_call_logs WHERE outcome = 'confirmed')
+        `).run();
+        csHealed = csRes.changes || 0;
+      }
+
+      // Idempotent backfill for explicit Inbound Email / WhatsApp Verified / Inbound tags
+      const emailRes = db.prepare(`
+        UPDATE orders
+        SET confirm_source = 'inbound_email',
+            confirmed_at = COALESCE(NULLIF(confirmed_at, ''), NULLIF(status_date, ''), order_date)
+        WHERE COALESCE(TRIM(confirm_source), '') = ''
+          AND LOWER(COALESCE(tags, '')) LIKE '%email confirm%'
+      `).run();
+
+      const waRes = db.prepare(`
+        UPDATE orders
+        SET confirm_source = 'inbound_wa',
+            confirmed_at = COALESCE(NULLIF(confirmed_at, ''), NULLIF(status_date, ''), order_date)
+        WHERE COALESCE(TRIM(confirm_source), '') = ''
+          AND (
+            LOWER(COALESCE(wa_verification_status, '')) = 'verified'
+            OR LOWER(COALESCE(tags, '')) LIKE '%inbound confirm%'
+            OR LOWER(COALESCE(tags, '')) LIKE '%wa inbound%'
+            OR LOWER(COALESCE(tags, '')) LIKE '%whatsapp confirm%'
+          )
+      `).run();
+
+      const totalBackfilled = csHealed + (emailRes.changes || 0) + (waRes.changes || 0);
+      if (totalBackfilled > 0) {
+        console.log(`✅ [Migration #69] Backfilled confirm_source on ${totalBackfilled} orders (CS: ${csHealed}, Email: ${emailRes.changes || 0}, WA: ${waRes.changes || 0}).`);
+      }
+    } catch (e) {
+      console.error('Migration #69 failed:', e.message);
+    }
   }
 ];
 

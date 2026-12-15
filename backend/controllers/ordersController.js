@@ -499,9 +499,20 @@ exports.confirmOrder = async (req, res) => {
       return res.status(400).json({ error: 'Zero Cost Block: Please heal cost before confirming' });
     }
 
+    const VALID_CONFIRM_SOURCES = new Set(['inbound_email', 'inbound_wa', 'cs_call', 'shopify_ext', 'manual']);
+    const reqSource = String(req.body?.confirm_source || '').trim().toLowerCase();
+    const confirmSource = VALID_CONFIRM_SOURCES.has(reqSource) ? reqSource : 'manual';
+
     const { tags: localTags } = mergeOrderTagString(order.tags, READY_TO_BOOK_TAG, 'add');
-    const result = db.prepare("UPDATE orders SET delivery_status = 'Confirmed', tags = ?, status_date = datetime('now') WHERE id = ?")
-      .run(localTags, orderId);
+    const result = db.prepare(`
+      UPDATE orders
+      SET delivery_status = 'Confirmed',
+          tags = ?,
+          confirm_source = CASE WHEN ? IN ('inbound_email', 'inbound_wa') THEN ? ELSE COALESCE(NULLIF(confirm_source, ''), ?) END,
+          confirmed_at = COALESCE(NULLIF(confirmed_at, ''), datetime('now', '+5 hours')),
+          status_date = datetime('now', '+5 hours')
+      WHERE id = ?
+    `).run(localTags, confirmSource, confirmSource, confirmSource, orderId);
 
     let shopifyTagSynced = false;
     let shopifyTagError = null;
