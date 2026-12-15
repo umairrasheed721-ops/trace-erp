@@ -138,13 +138,6 @@ export default function Dashboard() {
   const couriers = Array.isArray(data?.couriers) ? data.couriers : []
   const aging = Array.isArray(data?.aging) ? data.aging : []
   const csToday = data?.csToday || {}
-  const confData = confCustom || data?.confirmationDaily || { days: [], totals: {}, windowStart: '', windowEnd: '' }
-  const confDays = Array.isArray(confData.days) ? confData.days : []
-  const confTotals = confData.totals || {}
-  const confRangeArgs = (confData.windowStart && confData.windowEnd)
-    ? { preset: 'Custom Range', customStart: confData.windowStart, customEnd: confData.windowEnd }
-    : rangeArgs
-  const visibleConfDays = showAllConfDays ? confDays : confDays.slice(0, 10)
   const isFrozen = Boolean(Number(data?.store?.is_frozen)) || String(activeStore?.shop_domain || '').toLowerCase() === '1i7tnb-bb.myshopify.com'
 
   const getGreeting = () => {
@@ -157,6 +150,14 @@ export default function Dashboard() {
   const rangeArgs = (range !== 'all' && data?.rangeStart && data?.rangeEnd)
     ? { preset: 'Custom Range', customStart: data.rangeStart, customEnd: data.rangeEnd }
     : { preset: 'All Time' }
+
+  const confData = confCustom || data?.confirmationDaily || { days: [], totals: {}, windowStart: '', windowEnd: '' }
+  const confDays = Array.isArray(confData.days) ? confData.days : []
+  const confTotals = confData.totals || {}
+  const confRangeArgs = (confData.windowStart && confData.windowEnd)
+    ? { preset: 'Custom Range', customStart: confData.windowStart, customEnd: confData.windowEnd }
+    : rangeArgs
+  const visibleConfDays = showAllConfDays ? confDays : confDays.slice(0, 10)
 
   // ⚡ Today's Live Operational Pulse Bar (PKT — 100% 1-to-1 parity with Command Center)
   const pulseItems = [
