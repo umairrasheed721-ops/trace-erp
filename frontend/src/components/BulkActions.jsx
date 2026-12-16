@@ -18,6 +18,7 @@ export default function BulkActions({
   handleBulkBookInstaworld,
   handleBulkCancel,
   handleOpenPickList,
+  handleOpenShippingLabels,
   handleBulkRetryFulfillment,
   totalMatching,
   handleSelectAllMatching
@@ -336,6 +337,24 @@ export default function BulkActions({
           }}
         >
           📋 Pick-List ({selectedIds.length})
+        </button>
+      )}
+
+      {typeof handleOpenShippingLabels === 'function' && (
+        <button
+          disabled={bulkActionLoading || !canCancel}
+          onClick={handleOpenShippingLabels}
+          title={canCancel ? `Preview & Print A4 3-Up PostEx / Instaworld Shipping Labels (${trackedCount} booked)` : 'Select booked/tracked orders to print Shipping Labels'}
+          style={{
+            ...styles.btnSecondary,
+            color: '#15803d',
+            border: '1px solid rgba(22, 163, 74, 0.45)',
+            background: 'rgba(22, 163, 74, 0.12)',
+            opacity: (!canCancel || bulkActionLoading) ? 0.42 : 1,
+            cursor: (!canCancel || bulkActionLoading) ? 'not-allowed' : 'pointer',
+          }}
+        >
+          🏷️ Print Labels ({trackedCount || selectedIds.length})
         </button>
       )}
 

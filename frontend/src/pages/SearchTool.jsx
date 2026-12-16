@@ -13,6 +13,7 @@ import OrderHistoryModal from '../components/OrderHistoryModal'
 import ReadyTagCleanupModal from '../components/ReadyTagCleanupModal'
 import BookingDispatchModal from '../components/BookingDispatchModal'
 import PickListModal from '../components/PickListModal'
+import ShippingLabelsModal from '../components/ShippingLabelsModal'
 import AdvanceVerifyModal from '../components/AdvanceVerifyModal'
 import PowerDialerModal, { MobileDialerCompanionModal } from '../components/CommandCenter/PowerDialerModal'
 import ApiStatusBanner from '../components/ApiStatusBanner'
@@ -53,6 +54,8 @@ export default function SearchTool() {
   const [showReadyTagCleanup, setShowReadyTagCleanup] = useState(false)
   const [bookingModalState, setBookingModalState] = useState({ show: false, courier: 'PostEx', orders: [] })
   const [pickListState, setPickListState] = useState({ show: false, ids: [] })
+  const [shippingLabelsState, setShippingLabelsState] = useState({ show: false, ids: [], todayOnly: false })
+  const [postBookLabelsBanner, setPostBookLabelsBanner] = useState(null) // { ids: [], count: number, label: string }
   const [advanceVerifyOrder, setAdvanceVerifyOrder] = useState(null)
   const [callQueueState, setCallQueueState] = useState({ show: false, orders: [] })
   const [activeCallLocks, setActiveCallLocks] = useState({})
@@ -1705,6 +1708,13 @@ export default function SearchTool() {
               failedOrders: data.failedOrders,
             });
           }
+          if (data.status === 'Booking Complete' && Array.isArray(data.bookedIds) && data.bookedIds.length > 0) {
+            setPostBookLabelsBanner({
+              ids: data.bookedIds,
+              count: data.bookedIds.length,
+              label: `${data.bookedIds.length} Order${data.bookedIds.length > 1 ? 's' : ''} Booked`,
+            });
+          }
           if (normalized.current >= normalized.total && normalized.total > 0) {
             setTimeout(() => setSyncProgress(null), 3000);
           }
@@ -2026,6 +2036,7 @@ export default function SearchTool() {
             compactMode={compactMode}
             preset={preset} setPreset={setPreset}
             status={status} setStatus={setStatus}
+            onOpenTodayLabels={() => setShippingLabelsState({ show: true, ids: [], todayOnly: true })}
           />
 
           <CommandCenterFilters
@@ -2167,6 +2178,7 @@ export default function SearchTool() {
         handleBulkBookInstaworld={handleBulkBookInstaworld}
         handleBulkCancel={handleBulkCancel}
         handleOpenPickList={() => setPickListState({ show: true, ids: selectedIds })}
+        handleOpenShippingLabels={() => setShippingLabelsState({ show: true, ids: selectedIds, todayOnly: false })}
         handleBulkRetryFulfillment={handleBulkRetryFulfillment}
         handleBulkWhatsApp={handleStartWAQueue}
         handleBulkCallQueue={handleBulkCallQueue}
@@ -2174,6 +2186,78 @@ export default function SearchTool() {
         totalMatching={totalCount}
         handleSelectAllMatching={handleSelectAllMatching}
       />
+
+      {/* Post-Booking Ready-to-Print Shipping Labels Banner */}
+      {postBookLabelsBanner && postBookLabelsBanner.ids?.length > 0 && (
+        <div
+          style={{
+            marginBottom: 12,
+            padding: '10px 16px',
+            borderRadius: 12,
+            background: 'rgba(16, 185, 129, 0.1)',
+            border: '1.5px solid rgba(16, 185, 129, 0.45)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ fontWeight: 800, fontSize: '0.84rem', color: '#059669' }}>
+            ✅ {postBookLabelsBanner.label} — Shipping Labels (A4 3-Up) Print karne ke liye tayyar hain!
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setShippingLabelsState({ show: true, ids: postBookLabelsBanner.ids, todayOnly: false })}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 8,
+                border: 'none',
+                background: '#16a34a',
+                color: '#fff',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              🏷️ Preview &amp; Print Labels ({postBookLabelsBanner.count})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPickListState({ show: true, ids: postBookLabelsBanner.ids })}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 8,
+                border: '1px solid var(--border-bright)',
+                background: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              📋 Pick-List
+            </button>
+            <button
+              type="button"
+              onClick={() => setPostBookLabelsBanner(null)}
+              style={{
+                padding: '5px 9px',
+                borderRadius: 8,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-surface)',
+                color: 'var(--text-muted)',
+                fontSize: '0.74rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Bulk Booking / Cancel Failure Audit Banner */}
       {bulkFailureReport && bulkFailureReport.failedOrders?.length > 0 && (
@@ -2336,6 +2420,7 @@ export default function SearchTool() {
         isCityValid={isCityValid}
         addToast={addToast}
         onLocalOrderUpdate={handleLocalOrderUpdate}
+        onOpenShippingLabel={(oid) => setShippingLabelsState({ show: true, ids: [oid], todayOnly: false })}
       />
 
       {customerHistoryPhone && (
@@ -2432,6 +2517,7 @@ export default function SearchTool() {
               booked_cod_amount: bookedCod !== undefined ? bookedCod : o.booked_cod_amount,
             } : o))
             setSelectedIds(prev => prev.filter(x => x !== orderId))
+            setPostBookLabelsBanner({ ids: [orderId], count: 1, label: `Order Booked (${data.tracking_number})` })
             fetchBacklogDates()
           } else if (mode === 'bulk') {
             const hasCityUpdates = perOrderCity && Object.keys(perOrderCity).length > 0
@@ -2456,6 +2542,15 @@ export default function SearchTool() {
         show={pickListState.show}
         orderIds={pickListState.ids}
         onClose={() => setPickListState(prev => ({ ...prev, show: false }))}
+        addToast={addToast}
+      />
+
+      <ShippingLabelsModal
+        show={shippingLabelsState.show}
+        orderIds={shippingLabelsState.ids}
+        todayOnly={shippingLabelsState.todayOnly}
+        activeStore={activeStore}
+        onClose={() => setShippingLabelsState(prev => ({ ...prev, show: false }))}
         addToast={addToast}
       />
 

@@ -1345,4 +1345,276 @@ router.post('/backfill-booked-cod', async (req, res) => {
   }
 });
 
+// City -> Pakistan Courier Hub Code dictionary (matches PostEx / Instaworld routing headers)
+const PAK_CITY_HUB_CODES = {
+  islamabad: 'ISB', rawalpindi: 'RWP', karachi: 'KHI', lahore: 'LHE', bhakkar: 'BKR',
+  faisalabad: 'FSD', multan: 'MLT', hyderabad: 'HYD', peshawar: 'PEW', quetta: 'QTA',
+  gujranwala: 'GUJ', sialkot: 'SKT', bahawalpur: 'BWP', sargodha: 'SGD', abbottabad: 'ATD',
+  jhelum: 'JLM', sahiwal: 'SWL', mardan: 'MDN', gujrat: 'GRT', okara: 'OKR', kasur: 'KSR',
+  sheikhupura: 'SKP', 'rahim yar khan': 'RYK', sukkur: 'SKZ', larkana: 'LKA', mirpur: 'MPR',
+  muzaffarabad: 'MZD', 'dera ghazi khan': 'DGK', 'wah cantt': 'WAH', attock: 'ATK',
+  chakwal: 'CWL', mianwali: 'MWI', khanewal: 'KWL', jhang: 'JHG', vehari: 'VHR',
+  burewala: 'BRW', chiniot: 'CNT', hafizabad: 'HFB', 'mandi bahauddin': 'MBD', narowal: 'NRW',
+  daska: 'DSK', kamoke: 'KMK', wazirabad: 'WZD', sadiqabad: 'SDQ', nawabshah: 'WNS',
+  ghotki: 'GTK', dadu: 'DDU', jacobabad: 'JCB', kohat: 'KHT', swat: 'SWT', mingora: 'MGR',
+  haripur: 'HRP', mansehra: 'MNS', bannu: 'BNU', 'dera ismail khan': 'DIK', gilgit: 'GIL',
+  skardu: 'KDU', bahawalnagar: 'BWN', pakpattan: 'PKP', lodhran: 'LDR', layyah: 'LYH',
+  muzaffargarh: 'MZG', 'toba tek singh': 'TTS', gojra: 'GJR', kamalia: 'KML',
+  'mirpur khas': 'MPK', taxila: 'TXL', hasanabdal: 'HBL', nowshera: 'NSR', charsadda: 'CSD',
+  swabi: 'SWB', kotli: 'KTL', bhimber: 'BMB', lalamusa: 'LLM', kharian: 'KHR',
+  patoki: 'PTK', pattoki: 'PTK', murree: 'MRE', muridke: 'MRK', jarawala: 'JRW', jaranwala: 'JRW',
+  arifwala: 'AFW', chichawatni: 'CCW', chishtian: 'CST', hasilpur: 'HSP',
+};
+
+function resolveCityHubCode(cityName) {
+  const raw = String(cityName || '').trim();
+  if (!raw) return 'PAK';
+  const key = raw.toLowerCase().replace(/\s+/g, ' ');
+  if (PAK_CITY_HUB_CODES[key]) return PAK_CITY_HUB_CODES[key];
+  const letters = raw.replace(/[^a-zA-Z]/g, '').toUpperCase();
+  return (letters.slice(0, 3) || 'PAK');
+}
+
+function normalizeLabelPhone(rawPhone) {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('92')) return `0${digits.slice(2)}`;
+  if (digits.length === 10 && digits.startsWith('3')) return `0${digits}`;
+  return digits || String(rawPhone || '').trim();
+}
+
+function formatPktDateSlash(rawDateStr) {
+  try {
+    let d;
+    if (rawDateStr && /^\d{4}-\d{2}-\d{2}/.test(String(rawDateStr).trim())) {
+      const s = String(rawDateStr).trim();
+      if (s.length === 10) {
+        const [y, m, day] = s.split('-');
+        return `${day}/${m}/${y}`;
+      }
+      const parsed = new Date(s.includes('T') || s.includes('Z') ? s : `${s.replace(' ', 'T')}Z`);
+      if (!isNaN(parsed.getTime())) {
+        d = new Date(parsed.getTime() + 5 * 60 * 60 * 1000);
+      }
+    }
+    if (!d) d = new Date(Date.now() + 5 * 60 * 60 * 1000);
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const yyyy = d.getUTCFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  } catch (_) {
+    const now = new Date(Date.now() + 5 * 60 * 60 * 1000);
+    return `${String(now.getUTCDate()).padStart(2, '0')}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${now.getUTCFullYear()}`;
+  }
+}
+
+// Lightweight 10-min TTL cache for PostEx registered pickup addresses (keeps Railway RAM & latency tiny)
+const postExPickupCache = new Map();
+async function getCachedPostExPickups(store) {
+  if (!store?.postex_token) return [];
+  const key = String(store.id);
+  const cached = postExPickupCache.get(key);
+  if (cached && (Date.now() - cached.ts < 10 * 60 * 1000)) return cached.list;
+  try {
+    const { fetchPostExPickupAddresses } = require('../../engines/postex');
+    const list = await Promise.race([
+      fetchPostExPickupAddresses(store),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
+    ]);
+    const clean = Array.isArray(list) ? list : [];
+    postExPickupCache.set(key, { ts: Date.now(), list: clean });
+    return clean;
+  } catch (_) {
+    return cached?.list || [];
+  }
+}
+
+// POST /api/orders/shipping-labels — Build A4 3-Up PostEx & Instaworld Shipping Label Data + ISO QR SVGs
+router.post('/shipping-labels', async (req, res) => {
+  try {
+    const { ids, store_id, today_only = false } = req.body || {};
+    let rows = [];
+
+    if (Array.isArray(ids) && ids.length > 0) {
+      const cleanIds = ids.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0).slice(0, 300);
+      if (cleanIds.length === 0) return res.status(400).json({ success: false, error: 'Valid order IDs required' });
+      const ph = cleanIds.map(() => '?').join(',');
+      const fetched = db.prepare(`
+        SELECT o.*,
+               s.store_name, s.shop_domain, s.postex_token, s.postex_pickup_code,
+               s.instaworld_pickup_address, s.default_courier_remarks
+        FROM orders o
+        LEFT JOIN stores s ON s.id = o.store_id
+        WHERE o.id IN (${ph})
+      `).all(...cleanIds);
+      // Preserve selection order
+      const byId = new Map(fetched.map((r) => [r.id, r]));
+      rows = cleanIds.map((id) => byId.get(id)).filter(Boolean);
+    } else if (today_only) {
+      const targetStoreId = Number(store_id) || 1;
+      const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      rows = db.prepare(`
+        SELECT o.*,
+               s.store_name, s.shop_domain, s.postex_token, s.postex_pickup_code,
+               s.instaworld_pickup_address, s.default_courier_remarks
+        FROM orders o
+        LEFT JOIN stores s ON s.id = o.store_id
+        WHERE o.store_id = ?
+          AND TRIM(COALESCE(o.tracking_number, '')) != ''
+          AND LOWER(COALESCE(o.delivery_status, '')) NOT IN ('cancelled', 'delivered', 'returned', 'return received')
+          AND (
+            substr(datetime(o.status_date, '+5 hours'), 1, 10) = ?
+            OR substr(COALESCE(o.order_date, ''), 1, 10) = ?
+            OR LOWER(COALESCE(o.delivery_status, '')) = 'booked'
+          )
+        ORDER BY o.status_date DESC, o.id DESC
+        LIMIT 200
+      `).all(targetStoreId, todayPkt, todayPkt);
+    } else {
+      return res.status(400).json({ success: false, error: 'ids array or today_only=true required' });
+    }
+
+    // Fetch pickup address metadata per distinct store (PostEx registered contact + pickup/return address)
+    const storeMap = new Map();
+    for (const r of rows) {
+      if (r.store_id && !storeMap.has(r.store_id)) {
+        storeMap.set(r.store_id, {
+          id: r.store_id,
+          store_name: r.store_name,
+          shop_domain: r.shop_domain,
+          postex_token: r.postex_token,
+          postex_pickup_code: r.postex_pickup_code,
+          instaworld_pickup_address: r.instaworld_pickup_address,
+          default_courier_remarks: r.default_courier_remarks,
+        });
+      }
+    }
+    const pickupsByStore = new Map();
+    await Promise.all(Array.from(storeMap.values()).map(async (st) => {
+      const list = await getCachedPostExPickups(st);
+      pickupsByStore.set(st.id, list);
+    }));
+
+    const QRCode = require('qrcode');
+    const labels = [];
+
+    for (const o of rows) {
+      const tracking = String(o.tracking_number || '').trim();
+      const orderRef = String(o.ref_number || o.shopify_order_id || o.id).replace(/^#/, '').trim();
+      const courierRaw = String(o.courier || '').trim();
+      const cLow = courierRaw.toLowerCase();
+      const courierKey = cLow.includes('insta') || ['trax', 'leopards', 'tcs', 'callcourier', 'm&p'].includes(cLow)
+        ? 'instaworld'
+        : cLow.includes('postex') || cLow.includes('post ex') || (tracking.length === 14 && tracking.startsWith('2'))
+          ? 'postex'
+          : (courierRaw ? 'other' : 'postex');
+
+      // Parse line items for exact Pieces count and Order Details string
+      let pieces = 0;
+      let detailsParts = [];
+      if (o.line_items) {
+        try {
+          const arr = typeof o.line_items === 'string' ? JSON.parse(o.line_items) : o.line_items;
+          if (Array.isArray(arr) && arr.length > 0) {
+            for (const it of arr) {
+              const qty = Math.max(1, parseInt(it.quantity, 10) || 1);
+              pieces += qty;
+              const t = String(it.title || it.name || '').trim();
+              const v = String(it.variant_title || it.variant || '').trim();
+              const full = v && v.toLowerCase() !== 'default title' && v.toLowerCase() !== 'default'
+                ? `${t} - ${v}`
+                : t;
+              if (full) detailsParts.push(`${full} (x${qty})`);
+            }
+          }
+        } catch (_) {}
+      }
+      if (pieces <= 0) pieces = Math.max(1, parseInt(o.items_count, 10) || 1);
+      const orderDetails = detailsParts.length > 0
+        ? detailsParts.join(', ')
+        : String(o.product_titles || 'General Items').trim();
+
+      // Resolve exact COD Amount (matches booked_cod_amount if set, including 0.00/- for prepaid!)
+      const finStatus = String(o.financial_status || '').toLowerCase();
+      const isPrepaid = finStatus === 'paid' || finStatus === 'authorized';
+      let amountNum = 0;
+      if (o.booked_cod_amount !== null && o.booked_cod_amount !== undefined && o.booked_cod_amount !== '' && Number.isFinite(Number(o.booked_cod_amount))) {
+        amountNum = Math.max(0, Number(o.booked_cod_amount));
+      } else if (isPrepaid) {
+        amountNum = 0;
+      } else {
+        amountNum = Math.max(0, parseFloat(o.price) || 0);
+      }
+
+      // Resolve Shipper Info from PostEx registered pickup location / Store config
+      const pickups = pickupsByStore.get(o.store_id) || [];
+      const targetCode = String(o.pickup_address_code || o.postex_pickup_code || '').trim().toLowerCase();
+      const matchedPickup = (targetCode && pickups.find((p) => String(p.addressCode || '').toLowerCase() === targetCode)) || pickups[0] || null;
+
+      const rawStoreName = String(o.store_name || '').trim();
+      const defaultBrandName = rawStoreName.toLowerCase() === 'trace'
+        ? 'TRACE.PK'
+        : (rawStoreName ? rawStoreName.toUpperCase() : 'TRACE.PK');
+      const shipperName = defaultBrandName;
+      const shipperContact = matchedPickup?.phone1 || matchedPickup?.phone2 || '';
+      const pickupAddress = courierKey === 'instaworld'
+        ? (String(o.pickup_address_code || o.instaworld_pickup_address || matchedPickup?.address || '').trim())
+        : (matchedPickup?.address || String(o.instaworld_pickup_address || '').trim());
+      const returnAddress = matchedPickup?.address || pickupAddress;
+      const originCity = matchedPickup?.cityName || 'Lahore';
+
+      const qrPayload = tracking || orderRef;
+      let qrSvg = '';
+      try {
+        qrSvg = await QRCode.toString(qrPayload, {
+          type: 'svg',
+          margin: 0,
+          errorCorrectionLevel: 'M',
+          color: { dark: '#000000', light: '#ffffff' }
+        });
+      } catch (_) {}
+
+      labels.push({
+        id: o.id,
+        store_id: o.store_id,
+        courier: courierRaw || (courierKey === 'instaworld' ? 'Instaworld' : 'PostEx'),
+        courier_key: courierKey,
+        delivery_status: o.delivery_status || '',
+        has_tracking: Boolean(tracking),
+        order_ref: orderRef,
+        tracking_number: tracking,
+        hub_code: resolveCityHubCode(o.city),
+        consignee_name: String(o.customer_name || 'Customer').trim(),
+        consignee_phone: normalizeLabelPhone(o.phone),
+        delivery_address: String(o.address || '').trim(),
+        shipper_name: shipperName,
+        shipper_contact: shipperContact,
+        pickup_address: pickupAddress,
+        return_address: returnAddress,
+        pieces,
+        origin: originCity,
+        destination: String(o.city || '').trim(),
+        return_city: '',
+        remarks: String(o.courier_remarks || o.default_courier_remarks || '').trim(),
+        amount: amountNum,
+        amount_formatted: `${amountNum.toFixed(2)}/-`,
+        date_formatted: formatPktDateSlash(o.status_date || o.order_date),
+        order_type: 'Normal',
+        order_details: orderDetails,
+        qr_svg: qrSvg,
+      });
+    }
+
+    res.json({
+      success: true,
+      total: labels.length,
+      trackedCount: labels.filter((l) => l.has_tracking).length,
+      untrackedCount: labels.filter((l) => !l.has_tracking).length,
+      labels,
+    });
+  } catch (err) {
+    console.error('[shipping-labels] Error:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 module.exports = router;

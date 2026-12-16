@@ -10,7 +10,7 @@ import React from 'react'
  * Props:
  *   compactMode {boolean} — toggles compact typography sizes
  */
-export default function CommandCenterHeader({ compactMode, preset, setPreset, status, setStatus }) {
+export default function CommandCenterHeader({ compactMode, preset, setPreset, status, setStatus, onOpenTodayLabels }) {
   return (
     <>
       {/* Title row */}
@@ -209,26 +209,50 @@ export default function CommandCenterHeader({ compactMode, preset, setPreset, st
           </div>
         </div>
 
-        {/* Compact Live Sync indicator (relocated from filter row to save 160px of horizontal filter space) */}
-        <div
-          style={{
-            padding: '4px 10px',
-            fontSize: '0.7rem',
-            fontWeight: 700,
-            background: 'rgba(16, 185, 129, 0.1)',
-            color: '#059669',
-            border: '1px solid rgba(16, 185, 129, 0.28)',
-            borderRadius: '99px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            whiteSpace: 'nowrap',
-            flexShrink: 0,
-          }}
-          title="Real-Time Webhooks + Automated Background Sync Active"
-        >
-          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981', display: 'inline-block', boxShadow: '0 0 6px #10b981' }} />
-          <span>Live Sync</span>
+        {/* Compact Today's Labels + Live Sync */}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {typeof onOpenTodayLabels === 'function' && (
+            <button
+              type="button"
+              onClick={onOpenTodayLabels}
+              style={{
+                padding: '4px 10px',
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                background: 'rgba(22, 163, 74, 0.12)',
+                color: '#15803d',
+                border: '1px solid rgba(22, 163, 74, 0.4)',
+                borderRadius: '99px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+              }}
+              title="Aaj ke tamam booked (PostEx & Instaworld) orders ke A4 3-Up Shipping Labels preview aur print karein"
+            >
+              🏷️ Today&apos;s Labels
+            </button>
+          )}
+          <div
+            style={{
+              padding: '4px 10px',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+              background: 'rgba(16, 185, 129, 0.1)',
+              color: '#059669',
+              border: '1px solid rgba(16, 185, 129, 0.28)',
+              borderRadius: '99px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              whiteSpace: 'nowrap',
+            }}
+            title="Real-Time Webhooks + Automated Background Sync Active"
+          >
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981', display: 'inline-block', boxShadow: '0 0 6px #10b981' }} />
+            <span>Live Sync</span>
+          </div>
         </div>
       </div>
     </>

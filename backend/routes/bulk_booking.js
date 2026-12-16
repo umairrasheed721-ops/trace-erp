@@ -20,6 +20,7 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
   } = bookingOptions || {};
   let success = 0, failed = 0;
   const failedOrders = [];
+  const succeededIds = [];
   
   // Activate global Topbar capsule
   global.syncProgress = global.syncProgress || {};
@@ -178,6 +179,7 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
       try { require('../services/readyTagSync').clearReadyTagAfterBooking(id); } catch (_) {}
       
       success++;
+      succeededIds.push(id);
       broadcast('order_updated', { storeId, shopifyOrderId: order.shopify_order_id });
 
     } catch (e) {
@@ -203,6 +205,7 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
     total: ids.length,
     success,
     failed,
+    bookedIds: succeededIds.slice(0, 300),
     failedOrders: failedOrders.slice(0, 50),
   };
   broadcast('sync_progress', { storeId, ...global.syncProgress[storeId] });
@@ -276,6 +279,7 @@ router.post('/cancel', async (req, res) => {
   const actor = req.user?.username || 'BulkCancel';
   let success = 0, failed = 0;
   const failedOrders = [];
+  const succeededIds = [];
 
   for (let i = 0; i < ids.length; i++) {
     const id = ids[i];

@@ -173,7 +173,8 @@ export default function EditOrderModal({
   fetchOrderDetails,
   updateOrderField,
   isCityValid,
-  onLocalOrderUpdate
+  onLocalOrderUpdate,
+  onOpenShippingLabel
 }) {
   const { addToast, activeStore } = useApp();
 
@@ -1103,6 +1104,26 @@ export default function EditOrderModal({
                 }}
               >
                 {actionBusy ? '⏳...' : '🛑 Cancel Booking'}
+              </button>
+            )}
+
+            {editingOrder?.tracking_number && typeof onOpenShippingLabel === 'function' && (
+              <button
+                type="button"
+                onClick={() => onOpenShippingLabel(editingOrder.id)}
+                title="Preview & Print A4 Shipping Label (PostEx / Instaworld)"
+                style={{
+                  background: 'rgba(14, 165, 233, 0.12)',
+                  color: '#0284c7',
+                  border: '1px solid rgba(14, 165, 233, 0.45)',
+                  padding: '9px 14px',
+                  borderRadius: 10,
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                🏷️ Shipping Label
               </button>
             )}
 
