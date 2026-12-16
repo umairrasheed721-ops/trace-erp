@@ -118,39 +118,60 @@ export default function WholesaleDayCloseModal({
     window.open(url, '_blank', 'noopener,noreferrer')
   }
 
+  const isMobile = (() => {
+    try {
+      return window.innerWidth <= 768 || document.body.classList.contains('ws-mobile-pwa-active')
+    } catch (_) {
+      return false
+    }
+  })()
+
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1150, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: 760, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1150, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: isMobile ? 'flex-end' : 'center', justifyContent: 'center', padding: isMobile ? 0 : 16 }}>
+      <div
+        style={{
+          background: 'var(--bg-surface)',
+          border: isMobile ? 'none' : '1px solid var(--border-bright)',
+          borderRadius: isMobile ? '18px 18px 0 0' : 'var(--radius-lg)',
+          width: '100%',
+          maxWidth: isMobile ? '100vw' : 760,
+          height: isMobile ? '94dvh' : 'auto',
+          maxHeight: isMobile ? '94dvh' : '92vh',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden'
+        }}
+      >
         {/* Header */}
-        <div style={{ padding: '16px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-              🔒 Day Close & Searchable WhatsApp Ledger Report
+        <div style={{ padding: isMobile ? '14px 14px' : '16px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+          <div style={{ minWidth: 0 }}>
+            <h3 style={{ margin: 0, fontSize: isMobile ? '0.96rem' : '1.05rem', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              🔒 Day Close & WhatsApp Report
               {info?.is_closed && (
-                <span style={{ fontSize: '0.7rem', background: 'rgba(34,197,94,0.16)', color: 'var(--green)', padding: '3px 9px', borderRadius: 12 }}>
-                  ✅ DAY CLOSED
+                <span style={{ fontSize: '0.68rem', background: 'rgba(34,197,94,0.16)', color: 'var(--green)', padding: '2px 8px', borderRadius: 12 }}>
+                  ✅ CLOSED
                 </span>
               )}
             </h3>
-            <p style={{ margin: 0, marginTop: 3, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-              Date: <strong>{fmtDate(selectedDate)}</strong> — Physical shop wala banda WhatsApp mein kisi bhi Party ka naam search karke fauran digital balance dekh sakta hai.
+            <p style={{ margin: 0, marginTop: 3, fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+              Date: <strong>{fmtDate(selectedDate)}</strong> — Searchable WhatsApp digital balance report.
             </p>
           </div>
-          <button className="btn btn-secondary btn-sm" onClick={onClose}>✕</button>
+          <button className="btn btn-secondary btn-sm" onClick={onClose} style={{ flexShrink: 0 }}>✕</button>
         </div>
 
         {/* Body */}
-        <div style={{ padding: 20, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ padding: isMobile ? 14 : 20, flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch', display: 'flex', flexDirection: 'column', gap: 12 }}>
           {loading ? (
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>Generating live ledger report...</div>
           ) : (
             <>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10 }}>
                 <div>
-                  <label className="form-label">Physical Shopkeeper WhatsApp Number (Auto-Saved)</label>
+                  <label className="form-label">Shopkeeper WhatsApp Number (Auto-Saved)</label>
                   <input
                     className="form-input"
-                    placeholder="e.g. 03001234567 or 923001234567"
+                    placeholder="e.g. 03001234567"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                   />
@@ -189,7 +210,7 @@ export default function WholesaleDayCloseModal({
                   background: 'var(--wa-chat-bg)',
                   border: '1px solid var(--wa-border)',
                   borderRadius: 12,
-                  padding: 14
+                  padding: isMobile ? 10 : 14
                 }}
               >
                 <div
@@ -199,10 +220,10 @@ export default function WholesaleDayCloseModal({
                     borderRadius: 10,
                     padding: '12px 14px',
                     fontFamily: 'monospace, Inter, sans-serif',
-                    fontSize: '0.78rem',
+                    fontSize: '0.76rem',
                     lineHeight: 1.55,
                     whiteSpace: 'pre-wrap',
-                    maxHeight: 310,
+                    maxHeight: isMobile ? 260 : 310,
                     overflowY: 'auto'
                   }}
                 >
@@ -214,38 +235,20 @@ export default function WholesaleDayCloseModal({
         </div>
 
         {/* Footer Actions */}
-        <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            {info?.is_closed ? (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleReopenDay}
-                disabled={busy}
-              >
-                🔓 Reopen Day (Unlock Edits)
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleCloseDay}
-                disabled={busy || loading}
-              >
-                {busy ? 'Closing...' : '🔒 1. Close Day & Lock Reporting'}
-              </button>
-            )}
-          </div>
-
+        <div
+          style={{
+            padding: isMobile ? '10px 12px max(14px, env(safe-area-inset-bottom)) 12px' : '14px 20px',
+            background: 'var(--bg-elevated)',
+            borderTop: '1px solid var(--border)',
+            display: 'flex',
+            flexDirection: isMobile ? 'column' : 'row',
+            justifyContent: 'space-between',
+            alignItems: isMobile ? 'stretch' : 'center',
+            flexWrap: 'wrap',
+            gap: 8
+          }}
+        >
           <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleCopyReport}
-              disabled={loading}
-            >
-              📋 Copy for WA Group
-            </button>
             <button
               type="button"
               className="btn btn-primary"
@@ -256,10 +259,43 @@ export default function WholesaleDayCloseModal({
                 await handleSendWhatsApp()
               }}
               disabled={busy || loading}
-              style={{ background: '#16a34a', borderColor: '#16a34a' }}
+              style={{ flex: isMobile ? 1 : undefined, justifyContent: 'center', background: '#16a34a', borderColor: '#16a34a' }}
             >
               📲 {info?.is_closed ? 'Send on WhatsApp' : 'Close Day & Send WhatsApp'}
             </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleCopyReport}
+              disabled={loading}
+              style={{ flex: isMobile ? 1 : undefined, justifyContent: 'center' }}
+            >
+              📋 Copy
+            </button>
+            {info?.is_closed ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleReopenDay}
+                disabled={busy}
+                style={{ flex: isMobile ? 1 : undefined, justifyContent: 'center' }}
+              >
+                🔓 Reopen Day
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleCloseDay}
+                disabled={busy || loading}
+                style={{ flex: isMobile ? 1 : undefined, justifyContent: 'center' }}
+              >
+                {busy ? 'Closing...' : '🔒 Close Only'}
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -422,51 +422,53 @@ export default function WholesaleMobileApp({
           flexShrink: 0
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
             <div
               style={{
-                width: 38,
-                height: 38,
-                borderRadius: 11,
+                width: 34,
+                height: 34,
+                borderRadius: 10,
                 background: 'rgba(255,255,255,0.2)',
                 border: '1px solid rgba(255,255,255,0.35)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontWeight: 900,
-                fontSize: '0.95rem',
+                fontSize: '0.86rem',
                 flexShrink: 0
               }}
             >
               TW
             </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontWeight: 900, fontSize: '1.08rem', letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap', minWidth: 0 }}>
+                <span style={{ fontWeight: 900, fontSize: '0.94rem', letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   TRACE Wholesale
                 </span>
                 <span
                   style={{
-                    fontSize: '0.68rem',
+                    fontSize: '0.62rem',
                     fontWeight: 800,
-                    padding: '2px 8px',
+                    padding: '1px 6px',
                     borderRadius: 99,
                     background: isSuperAdmin ? 'rgba(251,191,36,0.28)' : 'rgba(255,255,255,0.2)',
                     border: '1px solid rgba(255,255,255,0.38)',
-                    color: '#fff'
+                    color: '#fff',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0
                   }}
                 >
                   {isSuperAdmin ? '👑 Admin' : `👤 ${user?.username || 'Staff'}`}
                 </span>
               </div>
-              <div style={{ fontSize: '0.75rem', opacity: 0.92, fontWeight: 600, marginTop: 1 }}>
-                {isDayClosed ? '🔒 Day Closed' : '🟢 Reporting Open'} · {fmtDate(selectedDate)}
+              <div style={{ fontSize: '0.7rem', opacity: 0.9, fontWeight: 600, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {isDayClosed ? '🔒 Day Closed' : '🟢 Open'} · {fmtDate(selectedDate)}
               </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
             {!isStandalone && (
               <button
                 type="button"
@@ -475,14 +477,14 @@ export default function WholesaleMobileApp({
                   border: '1px solid rgba(167,243,208,0.7)',
                   background: 'rgba(16,185,129,0.3)',
                   color: '#ecfdf5',
-                  borderRadius: 9,
-                  padding: '6px 9px',
-                  fontSize: '0.75rem',
+                  borderRadius: 8,
+                  padding: '5px 7px',
+                  fontSize: '0.7rem',
                   fontWeight: 800,
                   cursor: 'pointer'
                 }}
               >
-                📲 Install
+                📲
               </button>
             )}
             <button
@@ -494,13 +496,13 @@ export default function WholesaleMobileApp({
                 border: '1px solid rgba(255,255,255,0.3)',
                 background: 'rgba(255,255,255,0.16)',
                 color: '#fff',
-                borderRadius: 9,
-                width: 34,
-                height: 34,
+                borderRadius: 8,
+                width: 31,
+                height: 31,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '0.92rem',
+                fontSize: '0.86rem',
                 cursor: 'pointer'
               }}
             >
@@ -514,13 +516,13 @@ export default function WholesaleMobileApp({
                 border: '1px solid rgba(255,255,255,0.3)',
                 background: 'rgba(255,255,255,0.16)',
                 color: '#fff',
-                borderRadius: 9,
-                width: 34,
-                height: 34,
+                borderRadius: 8,
+                width: 31,
+                height: 31,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '0.92rem',
+                fontSize: '0.86rem',
                 cursor: 'pointer'
               }}
             >
@@ -534,13 +536,13 @@ export default function WholesaleMobileApp({
                 border: '1px solid rgba(255,255,255,0.3)',
                 background: 'rgba(255,255,255,0.16)',
                 color: '#fff',
-                borderRadius: 9,
-                width: 34,
-                height: 34,
+                borderRadius: 8,
+                width: 31,
+                height: 31,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '0.88rem',
+                fontSize: '0.82rem',
                 cursor: 'pointer'
               }}
             >
@@ -555,12 +557,13 @@ export default function WholesaleMobileApp({
                   border: '1px solid rgba(255,255,255,0.35)',
                   background: 'rgba(15,23,42,0.38)',
                   color: '#fff',
-                  borderRadius: 9,
-                  height: 34,
-                  padding: '0 9px',
-                  fontSize: '0.74rem',
+                  borderRadius: 8,
+                  height: 31,
+                  padding: '0 7px',
+                  fontSize: '0.68rem',
                   fontWeight: 800,
-                  cursor: 'pointer'
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap'
                 }}
               >
                 ← ERP
@@ -576,13 +579,13 @@ export default function WholesaleMobileApp({
                   border: '1px solid rgba(255,255,255,0.3)',
                   background: 'rgba(239,68,68,0.34)',
                   color: '#fff',
-                  borderRadius: 9,
-                  width: 34,
-                  height: 34,
+                  borderRadius: 8,
+                  width: 31,
+                  height: 31,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  fontSize: '0.88rem',
+                  fontSize: '0.82rem',
                   cursor: 'pointer'
                 }}
               >
@@ -592,13 +595,13 @@ export default function WholesaleMobileApp({
           </div>
         </div>
 
-        {/* Compact Date Switcher Bar */}
+        {/* Compact Date Switcher Bar (zero date truncation on 360px+ screens) */}
         <div
           style={{
-            marginTop: 11,
+            marginTop: 9,
             display: 'flex',
             alignItems: 'center',
-            gap: 6
+            gap: 4
           }}
         >
           <button
@@ -609,11 +612,13 @@ export default function WholesaleMobileApp({
               background: 'rgba(255,255,255,0.16)',
               color: '#fff',
               borderRadius: 9,
-              height: 38,
-              padding: '0 12px',
+              width: 34,
+              height: 36,
+              padding: 0,
               fontWeight: 800,
-              fontSize: '0.9rem',
-              cursor: 'pointer'
+              fontSize: '0.84rem',
+              cursor: 'pointer',
+              flexShrink: 0
             }}
           >
             ◀
@@ -625,13 +630,13 @@ export default function WholesaleMobileApp({
             style={{
               flex: 1,
               minWidth: 0,
-              height: 38,
+              height: 36,
               borderRadius: 9,
               border: '1px solid rgba(255,255,255,0.32)',
               background: 'rgba(15,23,42,0.34)',
               color: '#fff',
-              padding: '0 10px',
-              fontSize: '0.88rem',
+              padding: '0 7px',
+              fontSize: '0.8rem',
               fontWeight: 800
             }}
           />
@@ -645,11 +650,12 @@ export default function WholesaleMobileApp({
               color: '#fff',
               opacity: selectedDate === todayPktDate() ? 0.65 : 1,
               borderRadius: 9,
-              height: 38,
-              padding: '0 10px',
+              height: 36,
+              padding: '0 8px',
               fontWeight: 800,
-              fontSize: '0.78rem',
-              cursor: 'pointer'
+              fontSize: '0.72rem',
+              cursor: 'pointer',
+              flexShrink: 0
             }}
           >
             Today
@@ -662,11 +668,13 @@ export default function WholesaleMobileApp({
               background: 'rgba(255,255,255,0.16)',
               color: '#fff',
               borderRadius: 9,
-              height: 38,
-              padding: '0 12px',
+              width: 34,
+              height: 36,
+              padding: 0,
               fontWeight: 800,
-              fontSize: '0.9rem',
-              cursor: 'pointer'
+              fontSize: '0.84rem',
+              cursor: 'pointer',
+              flexShrink: 0
             }}
           >
             ▶
@@ -679,12 +687,13 @@ export default function WholesaleMobileApp({
               background: isDayClosed ? '#16a34a' : 'rgba(15,23,42,0.42)',
               color: '#fff',
               borderRadius: 9,
-              height: 38,
-              padding: '0 11px',
+              height: 36,
+              padding: '0 9px',
               fontWeight: 800,
-              fontSize: '0.78rem',
+              fontSize: '0.73rem',
               whiteSpace: 'nowrap',
-              cursor: 'pointer'
+              cursor: 'pointer',
+              flexShrink: 0
             }}
           >
             {isDayClosed ? '📲 Report' : '🔒 Close'}
@@ -1133,57 +1142,57 @@ export default function WholesaleMobileApp({
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 4, borderTop: `1px solid ${borderCol}` }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', paddingTop: 6, borderTop: `1px solid ${borderCol}` }}>
                       {photos.length > 0 && (
                         <button
                           type="button"
                           onClick={() => onPreviewPhoto(photos[0], `Bill #${b.bill_number} — ${b.party_name || ''}`, photos)}
                           style={{
-                            padding: '6px 10px',
+                            padding: '6px 8px',
                             borderRadius: 8,
                             border: `1px solid ${borderCol}`,
                             background: elevBg,
                             color: 'var(--text-primary)',
-                            fontSize: '0.73rem',
+                            fontSize: '0.71rem',
                             fontWeight: 700,
                             cursor: 'pointer'
                           }}
                         >
-                          🖼️ Photo {photos.length > 1 ? `(${photos.length})` : ''}
+                          🖼️ Photo{photos.length > 1 ? ` (${photos.length})` : ''}
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => shareBillOnWhatsApp(b, addToast)}
                         style={{
-                          padding: '6px 10px',
+                          padding: '6px 8px',
                           borderRadius: 8,
                           border: '1px solid rgba(34,197,94,0.35)',
                           background: 'rgba(34,197,94,0.12)',
                           color: '#16a34a',
-                          fontSize: '0.73rem',
+                          fontSize: '0.71rem',
                           fontWeight: 800,
                           cursor: 'pointer'
                         }}
                       >
-                        💚 Share WA
+                        💚 WA
                       </button>
                       {b.party_id && (
                         <button
                           type="button"
                           onClick={() => setLedgerPartyId(b.party_id)}
                           style={{
-                            padding: '6px 10px',
+                            padding: '6px 8px',
                             borderRadius: 8,
                             border: `1px solid ${borderCol}`,
                             background: elevBg,
                             color: 'var(--text-primary)',
-                            fontSize: '0.73rem',
+                            fontSize: '0.71rem',
                             fontWeight: 700,
                             cursor: 'pointer'
                           }}
                         >
-                          📄 Ledger
+                          📒 Ledger
                         </button>
                       )}
                       {isAdmin && (
@@ -1191,12 +1200,12 @@ export default function WholesaleMobileApp({
                           type="button"
                           onClick={() => handleToggleBillVerify(b)}
                           style={{
-                            padding: '6px 10px',
+                            padding: '6px 8px',
                             borderRadius: 8,
                             border: `1px solid ${b.verified_by ? 'rgba(34,197,94,0.4)' : borderCol}`,
                             background: b.verified_by ? 'rgba(34,197,94,0.14)' : elevBg,
                             color: b.verified_by ? 'var(--green)' : 'var(--text-secondary)',
-                            fontSize: '0.73rem',
+                            fontSize: '0.71rem',
                             fontWeight: 800,
                             cursor: 'pointer'
                           }}
@@ -1210,12 +1219,12 @@ export default function WholesaleMobileApp({
                           onClick={() => handleDeleteBill(b)}
                           style={{
                             marginLeft: 'auto',
-                            padding: '6px 9px',
+                            padding: '6px 8px',
                             borderRadius: 8,
                             border: '1px solid rgba(239,68,68,0.35)',
                             background: 'rgba(239,68,68,0.1)',
                             color: 'var(--red)',
-                            fontSize: '0.73rem',
+                            fontSize: '0.71rem',
                             fontWeight: 800,
                             cursor: 'pointer'
                           }}

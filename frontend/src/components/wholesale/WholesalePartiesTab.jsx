@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react'
 import {
   WEEKDAY_OPTIONS,
   todayPktDate,
+  shiftPktDate,
   fmtRs,
   fmtDate,
   formatBalanceBadge,
@@ -86,8 +87,8 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1350, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 24, width: '100%', maxWidth: 480 }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1350, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+      <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 480, maxHeight: '92dvh', overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h3 style={{ margin: 0, fontSize: '1rem' }}>{isEdit ? `✏️ Edit Party — ${initialParty.name}` : '➕ Add Wholesale Party (Khata)'}</h3>
           <button className="btn btn-secondary btn-sm" onClick={onClose}>✕</button>
@@ -277,6 +278,27 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
   const [ledger, setLedger] = useState(null)
   const [loading, setLoading] = useState(true)
   const [deletingUid, setDeletingUid] = useState('')
+  const [isMobile, setIsMobile] = useState(() => {
+    try {
+      return window.innerWidth <= 768 || document.body.classList.contains('ws-mobile-pwa-active')
+    } catch (_) {
+      return false
+    }
+  })
+  const [showDateFilter, setShowDateFilter] = useState(false)
+  const [mobileViewMode, setMobileViewMode] = useState('cards') // 'cards' | 'table'
+  const [newestFirst, setNewestFirst] = useState(true)
+
+  useEffect(() => {
+    const syncMobile = () => {
+      try {
+        setIsMobile(window.innerWidth <= 768 || document.body.classList.contains('ws-mobile-pwa-active'))
+      } catch (_) {}
+    }
+    syncMobile()
+    window.addEventListener('resize', syncMobile)
+    return () => window.removeEventListener('resize', syncMobile)
+  }, [])
 
   const handleDeleteLedgerEntry = async (r) => {
     if (!r?.id || !isSuperAdmin) return
@@ -411,6 +433,696 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
       </div>
     `
     printHtmlDocument(`Khata Statement — ${p.name}`, bodyHtml)
+  }
+
+  const applyMobilePreset = (preset) => {
+    const today = todayPktDate()
+    if (preset === 'all') {
+      setFromDate('')
+      setToDate('')
+    } else if (preset === '7d') {
+      setFromDate(shiftPktDate(today, -6))
+      setToDate(today)
+    } else if (preset === '30d') {
+      setFromDate(shiftPktDate(today, -29))
+      setToDate(today)
+    } else if (preset === 'month') {
+      setFromDate(`${today.slice(0, 7)}-01`)
+      setToDate(today)
+    }
+  }
+
+  if (isMobile) {
+    const closingBadge = ledger ? formatBalanceBadge(ledger.closing_balance) : null
+    const openingBadge = ledger ? formatBalanceBadge(ledger.brought_forward) : null
+    const rawEntries = ledger?.entries || []
+    const displayEntries = newestFirst ? [...rawEntries].reverse() : rawEntries
+    const cleanTel = String(ledger?.party?.phone || '').replace(/[^\d+]/g, '')
+    const hasDateFilter = Boolean(fromDate || toDate)
+
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          width: '100vw',
+          height: '100dvh',
+          zIndex: 1120,
+          background: 'var(--bg-base)',
+          color: 'var(--text-primary)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden'
+        }}
+      >
+        {/* Sticky Mobile Native Header */}
+        <div
+          style={{
+            background: 'var(--bg-surface)',
+            borderBottom: '1px solid var(--border)',
+            paddingTop: 'max(12px, env(safe-area-inset-top))',
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingBottom: 11,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            flexShrink: 0,
+            boxShadow: '0 4px 16px rgba(0,0,0,0.22)'
+          }}
+        >
+          {/* Row 1: Back + Party Name + Call + Close */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back"
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+                fontSize: '1.05rem',
+                fontWeight: 900,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                flexShrink: 0
+              }}
+            >
+              ←
+            </button>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div
+                style={{
+                  fontWeight: 900,
+                  fontSize: '1.02rem',
+                  color: 'var(--text-primary)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                📒 {ledger?.party?.name || 'Loading Ledger...'}
+              </div>
+              {ledger?.party && (
+                <div
+                  style={{
+                    fontSize: '0.72rem',
+                    color: 'var(--text-muted)',
+                    marginTop: 1,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                  }}
+                >
+                  {String(ledger.party.party_type || '').replace(/_/g, ' ').toUpperCase()}
+                  {ledger.party.city ? ` · ${ledger.party.city}` : ''}
+                  {ledger.party.phone ? ` · ${ledger.party.phone}` : ''}
+                </div>
+              )}
+            </div>
+            {cleanTel && (
+              <a
+                href={`tel:${cleanTel}`}
+                title="Call Party"
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  border: '1px solid rgba(59,130,246,0.4)',
+                  background: 'rgba(59,130,246,0.14)',
+                  color: '#60a5fa',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  textDecoration: 'none',
+                  fontSize: '0.95rem',
+                  flexShrink: 0
+                }}
+              >
+                📞
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-elevated)',
+                color: 'var(--text-secondary)',
+                fontSize: '0.95rem',
+                fontWeight: 800,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                flexShrink: 0
+              }}
+            >
+              ✕
+            </button>
+          </div>
+
+          {/* Row 2: Hero Closing Balance + Period Totals */}
+          {ledger && closingBadge && (
+            <div
+              style={{
+                background: 'var(--bg-elevated)',
+                border: `1px solid ${closingBadge.border}`,
+                borderRadius: 12,
+                padding: '10px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--text-muted)', letterSpacing: '0.04em' }}>
+                  CLOSING BALANCE
+                </div>
+                <div
+                  className="tabular-nums"
+                  style={{
+                    fontSize: '1.22rem',
+                    fontWeight: 900,
+                    color: closingBadge.color,
+                    marginTop: 2,
+                    lineHeight: 1.15
+                  }}
+                >
+                  {closingBadge.text}
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0 }}>
+                <div className="tabular-nums" style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--green)' }}>
+                  Dr (+): {fmtRs(ledger.period_debit)}
+                </div>
+                <div className="tabular-nums" style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--red)' }}>
+                  Cr (-): {fmtRs(ledger.period_credit)}
+                </div>
+                <div className="tabular-nums" style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                  Opn: {openingBadge?.text}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Row 3: Compact 1-Row Action Strip */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 0.9fr 0.9fr auto', gap: 6 }}>
+            <button
+              type="button"
+              onClick={sendPartyWhatsappDirect}
+              disabled={loading || !ledger}
+              style={{
+                height: 38,
+                borderRadius: 10,
+                border: 'none',
+                background: '#16a34a',
+                color: '#fff',
+                fontWeight: 800,
+                fontSize: '0.78rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                opacity: loading || !ledger ? 0.55 : 1
+              }}
+            >
+              📲 WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={copyPartyWhatsappStatement}
+              disabled={loading || !ledger}
+              style={{
+                height: 38,
+                borderRadius: 10,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+                fontWeight: 800,
+                fontSize: '0.76rem',
+                cursor: 'pointer',
+                opacity: loading || !ledger ? 0.55 : 1
+              }}
+            >
+              📋 Copy
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              disabled={loading || !ledger}
+              style={{
+                height: 38,
+                borderRadius: 10,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+                fontWeight: 800,
+                fontSize: '0.76rem',
+                cursor: 'pointer',
+                opacity: loading || !ledger ? 0.55 : 1
+              }}
+            >
+              🖨️ PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDateFilter((v) => !v)}
+              title="Date Range Filter"
+              style={{
+                height: 38,
+                padding: '0 11px',
+                borderRadius: 10,
+                border: `1px solid ${showDateFilter || hasDateFilter ? 'var(--brand)' : 'var(--border)'}`,
+                background: showDateFilter || hasDateFilter ? 'rgba(99,102,241,0.18)' : 'var(--bg-elevated)',
+                color: showDateFilter || hasDateFilter ? '#818cf8' : 'var(--text-primary)',
+                fontWeight: 800,
+                fontSize: '0.78rem',
+                cursor: 'pointer'
+              }}
+            >
+              📅{hasDateFilter ? ' •' : ''}
+            </button>
+          </div>
+
+          {/* Collapsible Mobile Date Range Drawer */}
+          {(showDateFilter || hasDateFilter) && (
+            <div
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                borderRadius: 11,
+                padding: 9,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8
+              }}
+            >
+              <div style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
+                {[
+                  { id: 'all', label: 'All Time' },
+                  { id: '7d', label: '7 Days' },
+                  { id: '30d', label: '30 Days' },
+                  { id: 'month', label: 'This Month' }
+                ].map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => applyMobilePreset(p.id)}
+                    style={{
+                      flexShrink: 0,
+                      padding: '4px 10px',
+                      borderRadius: 99,
+                      border: '1px solid var(--border)',
+                      background: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.7rem',
+                      fontWeight: 800,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 700, marginBottom: 3 }}>From</div>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={fromDate}
+                    onChange={(e) => setFromDate(e.target.value)}
+                    style={{ width: '100%', padding: '6px 7px', fontSize: '0.78rem' }}
+                  />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 700, marginBottom: 3 }}>To</div>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={toDate}
+                    onChange={(e) => setToDate(e.target.value)}
+                    style={{ width: '100%', padding: '6px 7px', fontSize: '0.78rem' }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Scrollable Passbook Statement */}
+        <div
+          style={{
+            flex: 1,
+            overflowY: 'auto',
+            WebkitOverflowScrolling: 'touch',
+            padding: '10px 12px max(26px, env(safe-area-inset-bottom)) 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 9
+          }}
+        >
+          {/* Sub-bar: Count + Sort + View Toggle */}
+          {!loading && ledger && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--text-muted)' }}>
+                {rawEntries.length} {rawEntries.length === 1 ? 'Entry' : 'Entries'}
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => setNewestFirst((v) => !v)}
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: 99,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-secondary)',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {newestFirst ? '↓ Latest First' : '↑ Oldest First'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileViewMode((v) => (v === 'cards' ? 'table' : 'cards'))}
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: 99,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-secondary)',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {mobileViewMode === 'cards' ? '📊 Table' : '📱 Cards'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {loading ? (
+            <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+              Loading Khata Statement...
+            </div>
+          ) : mobileViewMode === 'table' ? (
+            <div style={{ overflowX: 'auto', background: 'var(--bg-surface)', borderRadius: 12, border: '1px solid var(--border)' }}>
+              <table style={{ width: '100%', minWidth: 640, borderCollapse: 'collapse' }}>
+                <thead style={{ background: 'var(--bg-elevated)' }}>
+                  <tr style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                    <th style={{ padding: '8px 10px' }}>Date</th>
+                    <th style={{ padding: '8px 10px' }}>Transaction</th>
+                    <th style={{ padding: '8px 10px' }}>Ref #</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Dr (+)</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Cr (-)</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr style={{ background: 'rgba(168,85,247,0.08)', fontSize: '0.75rem', fontWeight: 700 }}>
+                    <td style={{ padding: '8px 10px' }}>{fromDate || 'Opening'}</td>
+                    <td colSpan={4} style={{ padding: '8px 10px' }}>Opening / Brought Forward</td>
+                    <td style={{ padding: '8px 10px', textAlign: 'right', color: openingBadge?.color }}>{openingBadge?.text}</td>
+                  </tr>
+                  {displayEntries.map((r) => {
+                    const rb = formatBalanceBadge(r.running_balance)
+                    return (
+                      <tr key={r.uid} style={{ borderTop: '1px solid var(--border)', fontSize: '0.76rem' }}>
+                        <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>{fmtDate(r.tx_date)}</td>
+                        <td style={{ padding: '8px 10px', fontWeight: 700 }}>{r.type_label}</td>
+                        <td style={{ padding: '8px 10px' }}>{r.ref_no ? `#${r.ref_no}` : '—'}</td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--green)', fontWeight: 700 }}>
+                          {r.debit > 0 ? fmtRs(r.debit) : '—'}
+                        </td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--red)', fontWeight: 700 }}>
+                          {r.credit > 0 ? fmtRs(r.credit) : '—'}
+                        </td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 800, color: rb.color }}>{rb.text}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <>
+              {/* Opening Balance Strip at top if Oldest First */}
+              {!newestFirst && openingBadge && (
+                <div
+                  style={{
+                    background: 'rgba(139,92,246,0.12)',
+                    border: '1px solid rgba(139,92,246,0.3)',
+                    borderRadius: 12,
+                    padding: '10px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                      🏁 Opening / Brought Forward
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 1 }}>
+                      {fromDate ? fmtDate(fromDate) : 'Initial Balance'}
+                    </div>
+                  </div>
+                  <div className="tabular-nums" style={{ fontSize: '0.92rem', fontWeight: 900, color: openingBadge.color }}>
+                    {openingBadge.text}
+                  </div>
+                </div>
+              )}
+
+              {displayEntries.length === 0 ? (
+                <div
+                  style={{
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 14,
+                    padding: '32px 16px',
+                    textAlign: 'center',
+                    color: 'var(--text-muted)',
+                    fontSize: '0.86rem'
+                  }}
+                >
+                  Is period mein koi bill ya payment record nahi hai.
+                </div>
+              ) : (
+                displayEntries.map((r) => {
+                  const rb = formatBalanceBadge(r.running_balance)
+                  const isBoth = r.debit > 0 && r.credit > 0
+                  const isDebitOnly = r.debit > 0 && r.credit === 0
+                  const accentColor = isBoth ? '#6366f1' : isDebitOnly ? '#22c55e' : '#ef4444'
+                  const canDeleteNonDaybook =
+                    isSuperAdmin &&
+                    (r.source === 'bill' ||
+                      (r.source === 'daybook' && (/^Bill #/i.test(String(r.ref_no || '')) || /^Bill #\S+\s+—/i.test(String(r.description || '')))))
+
+                  return (
+                    <div
+                      key={r.uid}
+                      style={{
+                        background: 'var(--bg-surface)',
+                        border: '1px solid var(--border)',
+                        borderLeft: `4px solid ${accentColor}`,
+                        borderRadius: 13,
+                        padding: '11px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 7
+                      }}
+                    >
+                      {/* Top Row: Transaction + Amount */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-primary)', lineHeight: 1.25 }}>
+                            {r.type_label}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                            <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                              📅 {fmtDate(r.tx_date)}
+                            </span>
+                            {r.ref_no && (
+                              <span
+                                style={{
+                                  fontSize: '0.7rem',
+                                  fontWeight: 800,
+                                  padding: '1px 7px',
+                                  borderRadius: 6,
+                                  background: 'var(--bg-elevated)',
+                                  border: '1px solid var(--border)',
+                                  color: 'var(--text-secondary)',
+                                  fontFamily: 'monospace'
+                                }}
+                              >
+                                #{r.ref_no}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Bold Amount Block */}
+                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          {isBoth ? (
+                            <>
+                              <div className="tabular-nums" style={{ fontSize: '0.88rem', fontWeight: 900, color: 'var(--green)' }}>
+                                +{fmtRs(r.debit)} <span style={{ fontSize: '0.64rem' }}>Dr</span>
+                              </div>
+                              <div className="tabular-nums" style={{ fontSize: '0.84rem', fontWeight: 800, color: 'var(--red)', marginTop: 1 }}>
+                                -{fmtRs(r.credit)} <span style={{ fontSize: '0.64rem' }}>Cr</span>
+                              </div>
+                            </>
+                          ) : isDebitOnly ? (
+                            <>
+                              <div className="tabular-nums" style={{ fontSize: '1.06rem', fontWeight: 900, color: 'var(--green)' }}>
+                                +{fmtRs(r.debit)}
+                              </div>
+                              <div style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--green)', opacity: 0.85 }}>
+                                DEBIT (+Lene)
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="tabular-nums" style={{ fontSize: '1.06rem', fontWeight: 900, color: 'var(--red)' }}>
+                                -{fmtRs(r.credit)}
+                              </div>
+                              <div style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--red)', opacity: 0.85 }}>
+                                CREDIT (-Jama)
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Optional Note */}
+                      {r.description && (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                          {r.description}
+                        </div>
+                      )}
+
+                      {/* Bottom Row: Running Balance + Photo / Delete Actions */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          paddingTop: 7,
+                          borderTop: '1px solid var(--border)',
+                          flexWrap: 'wrap'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {r.photo_url && (
+                            <button
+                              type="button"
+                              onClick={() => onPreviewPhoto(r.photo_url, `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`)}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: 8,
+                                border: '1px solid var(--border)',
+                                background: 'var(--bg-elevated)',
+                                color: 'var(--text-primary)',
+                                fontSize: '0.73rem',
+                                fontWeight: 800,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              🖼️ View Slip
+                            </button>
+                          )}
+                          {canDeleteNonDaybook && (
+                            <button
+                              type="button"
+                              disabled={deletingUid === r.uid}
+                              onClick={() => handleDeleteLedgerEntry(r)}
+                              style={{
+                                padding: '5px 9px',
+                                borderRadius: 8,
+                                border: '1px solid rgba(239,68,68,0.35)',
+                                background: 'rgba(239,68,68,0.1)',
+                                color: 'var(--red)',
+                                fontSize: '0.73rem',
+                                fontWeight: 800,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {deletingUid === r.uid ? '...' : '🗑️'}
+                            </button>
+                          )}
+                        </div>
+
+                        <span
+                          className="tabular-nums"
+                          style={{
+                            marginLeft: 'auto',
+                            fontSize: '0.75rem',
+                            fontWeight: 900,
+                            padding: '4px 10px',
+                            borderRadius: 8,
+                            background: rb.bg,
+                            color: rb.color,
+                            border: `1px solid ${rb.border}`
+                          }}
+                        >
+                          Bal: {rb.text}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+
+              {/* Opening Balance Strip at bottom if Latest First */}
+              {newestFirst && openingBadge && (
+                <div
+                  style={{
+                    background: 'rgba(139,92,246,0.12)',
+                    border: '1px solid rgba(139,92,246,0.3)',
+                    borderRadius: 12,
+                    padding: '10px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                      🏁 Opening / Brought Forward
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 1 }}>
+                      {fromDate ? fmtDate(fromDate) : 'Initial Balance'}
+                    </div>
+                  </div>
+                  <div className="tabular-nums" style={{ fontSize: '0.92rem', fontWeight: 900, color: openingBadge.color }}>
+                    {openingBadge.text}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    )
   }
 
   return (
