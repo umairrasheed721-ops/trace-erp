@@ -321,8 +321,8 @@ export default function WholesaleBillBookTab({
       paid_online_ref: headerFields.paid_online_ref || '',
       notes: headerFields.notes ?? '',
       line_items: Array.isArray(updatedMc?.line_checks) ? updatedMc.line_checks : [],
-      photo_url: editingBill.photo_url || '',
-      extra_photos: editingBill.extra_photos || [],
+      photo_url: headerFields.photo_url !== undefined ? headerFields.photo_url : (editingBill.photo_url || ''),
+      extra_photos: Array.isArray(headerFields.extra_photos) ? headerFields.extra_photos : (editingBill.extra_photos || []),
       is_void: false,
       is_hold: isCreatingNew ? false : (canFinalizeHold ? false : editingBill.is_hold)
     }

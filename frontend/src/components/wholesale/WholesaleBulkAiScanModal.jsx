@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { useApp } from '../../context/AppContext'
 import {
   fmtRs,
   fmtDate,
   formatBalanceBadge,
   wsFetch,
-  compressImageToBase64
+  compressImageToBase64,
+  uploadCompressedPhoto
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleZoomableImage } from './WholesalePhotoViewer'
@@ -20,9 +22,12 @@ function countSameLenDigitDiff(a, b) {
   return diffs
 }
 
-export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, onClose, onApplyCorrection, onOpenNewParty, onDeleteBill = null }) {
+export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, token: tokenProp = '', addToast: addToastProp = null, onClose, onApplyCorrection, onOpenNewParty, onDeleteBill = null }) {
+  const appCtx = useApp()
+  const activeToken = tokenProp || appCtx?.token || ''
+  const notify = addToastProp || appCtx?.addToast
   const mc = data?.math_check || {}
-  const allPhotos = useMemo(() => {
+  const [allPhotos, setAllPhotos] = useState(() => {
     const out = []
     const seen = new Set()
     const rawList = Array.isArray(data?.all_photos) && data.all_photos.length > 0
@@ -36,9 +41,60 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       }
     }
     return out
-  }, [data])
+  })
   const [activePageIdx, setActivePageIdx] = useState(0)
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const photo = allPhotos[Math.min(activePageIdx, Math.max(0, allPhotos.length - 1))] || ''
+
+  const handlePhotoUpload = async (fileList, mode = 'append') => {
+    const files = Array.from(fileList || []).filter(Boolean)
+    if (files.length === 0) return
+    if (!activeToken) {
+      notify?.('Upload ke liye session token nahi mila — page reload karein', 'error')
+      return
+    }
+    setUploadingPhoto(true)
+    try {
+      const uploadedUrls = []
+      for (let i = 0; i < files.length; i++) {
+        const suffix = `${String(billNumber || 'bill').replace(/[^\w-]/g, '')}_${Date.now()}_${i + 1}`
+        const url = await uploadCompressedPhoto(files[i], `bill_${suffix}`, activeToken)
+        if (url) uploadedUrls.push(url)
+      }
+      if (uploadedUrls.length > 0) {
+        setAllPhotos((prev) => {
+          if (mode === 'replace' && prev.length > 0) {
+            const next = [...prev]
+            const idx = Math.min(activePageIdx, next.length - 1)
+            next[idx] = uploadedUrls[0]
+            for (let k = 1; k < uploadedUrls.length; k++) next.push(uploadedUrls[k])
+            return next
+          }
+          const merged = [...prev]
+          for (const u of uploadedUrls) {
+            if (!merged.includes(u)) merged.push(u)
+          }
+          setActivePageIdx(Math.max(0, merged.length - 1))
+          return merged
+        })
+        notify?.(`📷 ${uploadedUrls.length > 1 ? `${uploadedUrls.length} parchi photos` : 'Parchi photo'} attach ho gayi! Save karne ke liye Apply Changes dabayein.`, 'success')
+      }
+    } catch (err) {
+      notify?.(err.message || 'Photo upload fail ho gayi', 'error')
+    } finally {
+      setUploadingPhoto(false)
+    }
+  }
+
+  const handleRemoveCurrentPhoto = () => {
+    if (allPhotos.length === 0) return
+    if (!window.confirm(`Page ${activePageIdx + 1} ki photo is bill se hatani hai?`)) return
+    setAllPhotos((prev) => {
+      const next = prev.filter((_, i) => i !== activePageIdx)
+      setActivePageIdx((cur) => Math.max(0, Math.min(cur, next.length - 1)))
+      return next
+    })
+  }
 
   const [billNumber, setBillNumber] = useState(() => data?.bill_number || '')
   const [billDate, setBillDate] = useState(() => data?.bill_date || data?.detected_date || '')
@@ -307,7 +363,10 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         paid_cash: computed.cPaid,
         paid_online: computed.oPaid,
         paid_online_ref: onlineRef.trim(),
-        notes: notes.trim()
+        notes: notes.trim(),
+        photo_url: allPhotos[0] || '',
+        extra_photos: allPhotos.slice(1),
+        all_photos: allPhotos
       })
     }
     onClose()
@@ -336,7 +395,33 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
               Parchi dekh kar Bill #, Date, Party, Cash/Credit, aur Qty/Price sab yahin se correct karein.
             </div>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <label
+              className="btn btn-secondary btn-sm"
+              style={{
+                cursor: uploadingPhoto ? 'wait' : 'pointer',
+                borderColor: allPhotos.length > 0 ? 'rgba(34,197,94,0.5)' : 'rgba(99,102,241,0.55)',
+                background: allPhotos.length > 0 ? 'rgba(34,197,94,0.12)' : 'rgba(99,102,241,0.14)',
+                color: allPhotos.length > 0 ? 'var(--green)' : '#6366f1',
+                fontWeight: 800
+              }}
+              title="Bill parchi ki image attach ya extra page add karein"
+            >
+              {uploadingPhoto ? '⏳ Uploading...' : allPhotos.length > 0 ? `➕ Add Photo (${allPhotos.length})` : '📷 Attach Photo'}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={uploadingPhoto}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files?.length) handlePhotoUpload(e.target.files, 'append')
+                  e.target.value = ''
+                }}
+              />
+            </label>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
+          </div>
         </div>
 
         <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(260px, 38%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
@@ -376,6 +461,45 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                   )
                 }
               />
+              <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                <label className="btn btn-secondary btn-sm" style={{ flex: 1, justifyContent: 'center', cursor: uploadingPhoto ? 'wait' : 'pointer', fontSize: '0.72rem', fontWeight: 700 }}>
+                  {uploadingPhoto ? '⏳...' : '➕ Add Page'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={uploadingPhoto}
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      if (e.target.files?.length) handlePhotoUpload(e.target.files, 'append')
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+                <label className="btn btn-secondary btn-sm" style={{ flex: 1, justifyContent: 'center', cursor: uploadingPhoto ? 'wait' : 'pointer', fontSize: '0.72rem', fontWeight: 700 }}>
+                  🔄 Replace
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingPhoto}
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      if (e.target.files?.length) handlePhotoUpload(e.target.files, 'replace')
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleRemoveCurrentPhoto}
+                  disabled={uploadingPhoto}
+                  style={{ color: 'var(--red)', fontSize: '0.72rem', fontWeight: 700 }}
+                  title="Current page ki photo hatayein"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
           )}
 
@@ -962,17 +1086,41 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         </div>
 
         {/* Footer */}
-        <div style={{ padding: '12px 20px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: onDeleteBill ? 'space-between' : 'flex-end', alignItems: 'center', gap: 10 }}>
-          {onDeleteBill && (
-            <button
-              type="button"
+        <div style={{ padding: '12px 20px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {onDeleteBill && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ color: 'var(--red)' }}
+                onClick={onDeleteBill}
+              >
+                🗑️ Delete Bill
+              </button>
+            )}
+            <label
               className="btn btn-secondary btn-sm"
-              style={{ color: 'var(--red)' }}
-              onClick={onDeleteBill}
+              style={{
+                cursor: uploadingPhoto ? 'wait' : 'pointer',
+                borderColor: allPhotos.length > 0 ? 'rgba(34,197,94,0.45)' : 'rgba(99,102,241,0.5)',
+                color: allPhotos.length > 0 ? 'var(--green)' : '#6366f1',
+                fontWeight: 700
+              }}
             >
-              🗑️ Delete Bill
-            </button>
-          )}
+              {uploadingPhoto ? '⏳ Uploading...' : allPhotos.length > 0 ? `🖼️ Photos (${allPhotos.length}) · + Add` : '📷 Attach Parchi Image'}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={uploadingPhoto}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files?.length) handlePhotoUpload(e.target.files, 'append')
+                  e.target.value = ''
+                }}
+              />
+            </label>
+          </div>
           <div style={{ display: 'flex', gap: 10 }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
             {onApplyCorrection && (
@@ -2935,6 +3083,11 @@ export default function WholesaleBulkAiScanModal({
                 paid_online: pOnline,
                 paid_online_ref: headerFields.paid_online_ref || '',
                 total_amount: String(newTotal),
+                ...(headerFields.photo_url !== undefined ? {
+                  photo_url: headerFields.photo_url,
+                  extra_photos: Array.isArray(headerFields.extra_photos) ? headerFields.extra_photos : [],
+                  all_previews: Array.isArray(headerFields.all_photos) ? headerFields.all_photos : []
+                } : {}),
                 math_ok: updatedMc.math_ok,
                 math_summary: updatedMc.math_summary,
                 math_check: updatedMc

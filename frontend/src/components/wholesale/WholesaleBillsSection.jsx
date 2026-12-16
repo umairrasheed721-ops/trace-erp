@@ -1312,6 +1312,7 @@ export default function WholesaleBillsSection({
               if (headerFields.party_name_raw) setWalkinName(headerFields.party_name_raw)
             }
             if (headerFields.phone !== undefined) setCustomerPhone(headerFields.phone)
+            if (headerFields.photo_url !== undefined) setPhotoUrl(headerFields.photo_url)
             setNotes(headerFields.notes || '')
             setAmount(String(newTotal))
             setAiScanResult((prev) => (prev ? { ...prev, math_check: updatedMc } : prev))
