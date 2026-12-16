@@ -19,27 +19,30 @@ function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch,
   const cardImg = activeColorData.image_url || g.image_url || '';
 
   return (
-    <div className="eom-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+    <div className="eom-card" style={{ padding: 12, borderRadius: 12, display: 'flex', flexDirection: 'column', gap: 9 }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <div style={{
-          width: 52, height: 52, borderRadius: 12,
+          width: 40, height: 40, borderRadius: 9,
           background: 'var(--bg-elevated)', border: '1px solid var(--border)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0
         }}>
-          {cardImg ? <img src={cardImg} alt={g.parent_title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <span style={{ fontSize: '1.1rem' }}>🏷️</span>}
+          {cardImg ? <img src={cardImg} alt={g.parent_title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <span style={{ fontSize: '0.95rem' }}>🏷️</span>}
         </div>
-        <div style={{ minWidth: 0 }}>
-          <h4 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <h4
+            title={g.parent_title}
+            style={{ margin: 0, fontSize: '0.84rem', fontWeight: 800, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.25 }}
+          >
             {g.parent_title}
           </h4>
-          <span style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+          <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
             {colorKeys.length} Color{colorKeys.length > 1 ? 's' : ''} • {g.all_skus.length} Variant{g.all_skus.length > 1 ? 's' : ''}
           </span>
         </div>
       </div>
 
       {colorKeys.length > 0 && (
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)', padding: '10px 0' }}>
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)', padding: '7px 0' }}>
           {colorKeys.map(cName => {
             const isSelected = activeColor === cName;
             return (
@@ -48,12 +51,12 @@ function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch,
                 type="button"
                 onClick={() => setActiveColor(cName)}
                 style={{
-                  padding: '5px 12px',
+                  padding: '3px 9px',
                   borderRadius: 999,
                   background: isSelected ? '#6366f1' : 'var(--bg-elevated)',
                   color: isSelected ? '#fff' : 'var(--text-secondary)',
                   border: `1px solid ${isSelected ? '#6366f1' : 'var(--border-bright)'}`,
-                  fontSize: '0.76rem',
+                  fontSize: '0.7rem',
                   fontWeight: 700,
                   cursor: 'pointer'
                 }}
@@ -66,14 +69,13 @@ function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch,
       )}
 
       <div>
-        <div className="eom-label" style={{ marginBottom: 8 }}>
+        <div className="eom-label" style={{ marginBottom: 6, fontSize: '0.64rem' }}>
           Select Size for {activeColor}
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(122px, 1fr))', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(78px, 1fr))', gap: 6 }}>
           {activeColorData.sizes.map(sz => {
             const stockQty = Number(sz.inventory_qty ?? sz.stock ?? 0);
             const isOutOfStock = stockQty <= 0;
-            const unitCost = Number(sz.unit_cost ?? sz.landed_cost ?? 0);
             const sellPrice = Number(sz.selling_price || 0);
 
             return (
@@ -99,26 +101,26 @@ function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch,
                 style={{
                   background: isOutOfStock ? 'rgba(244,63,94,0.06)' : 'var(--bg-elevated)',
                   border: `1px solid ${isOutOfStock ? 'rgba(244,63,94,0.35)' : 'var(--border-bright)'}`,
-                  borderRadius: 12,
-                  padding: '9px 10px',
+                  borderRadius: 9,
+                  padding: '6px 5px',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 3,
+                  gap: 2,
                   cursor: 'pointer',
                   transition: 'border-color 0.15s ease'
                 }}
                 onMouseEnter={e => { e.currentTarget.style.borderColor = isOutOfStock ? '#f43f5e' : '#6366f1'; }}
                 onMouseLeave={e => { e.currentTarget.style.borderColor = isOutOfStock ? 'rgba(244,63,94,0.35)' : 'var(--border-bright)'; }}
               >
-                <div style={{ fontSize: '0.9rem', fontWeight: 800, color: isOutOfStock ? '#e11d48' : 'var(--text-primary)' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: isOutOfStock ? '#e11d48' : 'var(--text-primary)', lineHeight: 1.15 }}>
                   {sz.clean_size}
                 </div>
-                <div style={{ fontSize: '0.69rem', color: isOutOfStock ? '#e11d48' : '#10b981', fontWeight: 700 }}>
-                  {isOutOfStock ? '⚠️ Out of Stock' : `📦 Avail: ${stockQty}`}
+                <div style={{ fontSize: '0.62rem', color: isOutOfStock ? '#e11d48' : '#10b981', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  {isOutOfStock ? 'Out of Stock' : `Avail: ${stockQty}`}
                 </div>
                 {sellPrice > 0 && (
-                  <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                  <div style={{ fontSize: '0.62rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
                     Rs {sellPrice.toLocaleString()}
                   </div>
                 )}
@@ -398,58 +400,116 @@ const ItemsList = React.memo(({
         </div>
       </div>
 
-      {/* Hierarchical Product Selector Overlay */}
+      {/* Hierarchical Product Selector Full-Viewport Modal (prevents .eom-body clipping & zoomed-in feel) */}
       {showProductSearch && (
-        <div style={{
-          position: 'absolute', inset: 0,
-          background: 'var(--bg-base)',
-          zIndex: 3000,
-          display: 'flex', flexDirection: 'column',
-          padding: 24
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 14, marginBottom: 16 }}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              🔍 Smart Hierarchical Product Selector
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowProductSearch(false)}
-              style={{
-                background: 'var(--bg-elevated)', color: 'var(--text-primary)',
-                border: '1px solid var(--border-bright)', padding: '6px 14px',
-                borderRadius: 10, fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer'
-              }}
-            >
-              ✕ Close
-            </button>
-          </div>
-
-          <input
-            type="text"
-            placeholder="Search by Product Name, Color, Size, or SKU..."
-            value={productSearchQuery}
-            onChange={e => setProductSearchQuery(e.target.value)}
-            className="eom-input"
-            style={{ border: '2px solid #6366f1', padding: '12px 16px', fontSize: '0.95rem', marginBottom: 18 }}
-            autoFocus
-          />
-
-          <div style={{ flex: 1, overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
-            {filteredGroups.map(g => (
-              <ParentProductCard
-                key={g.parent_title}
-                g={g}
-                localItems={localItems}
-                setLocalItems={setLocalItems}
-                setShowProductSearch={setShowProductSearch}
-                productSearchQuery={productSearchQuery}
-              />
-            ))}
-            {!filteredGroups.length && (
-              <div style={{ gridColumn: '1/-1', textAlign: 'center', padding: 50, color: 'var(--text-muted)' }}>
-                <p style={{ margin: 0, fontSize: '0.98rem', fontWeight: 600 }}>No master products match your search criteria.</p>
+        <div
+          onClick={() => setShowProductSearch(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(3px)',
+            zIndex: 3500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 1180,
+              height: '88dvh',
+              maxHeight: '88dvh',
+              background: 'var(--bg-base)',
+              border: '1px solid var(--border-bright)',
+              borderRadius: 16,
+              boxShadow: '0 24px 60px rgba(0,0,0,0.4)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden'
+            }}
+          >
+            {/* Compact Sticky Header + Search */}
+            <div style={{
+              padding: '12px 16px',
+              background: 'var(--bg-surface)',
+              borderBottom: '1px solid var(--border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              flexShrink: 0
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                    🔍 Smart Hierarchical Product Selector
+                  </h3>
+                  <span style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: 99,
+                    background: 'rgba(99,102,241,0.12)',
+                    color: '#6366f1'
+                  }}>
+                    {filteredGroups.length} Products
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowProductSearch(false)}
+                  style={{
+                    background: 'var(--bg-elevated)', color: 'var(--text-primary)',
+                    border: '1px solid var(--border-bright)', padding: '5px 12px',
+                    borderRadius: 8, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer'
+                  }}
+                >
+                  ✕ Close
+                </button>
               </div>
-            )}
+
+              <input
+                type="text"
+                placeholder="Search by Product Name, Color, Size, or SKU..."
+                value={productSearchQuery}
+                onChange={e => setProductSearchQuery(e.target.value)}
+                className="eom-input"
+                style={{ border: '1.5px solid #6366f1', padding: '8px 12px', fontSize: '0.84rem' }}
+                autoFocus
+              />
+            </div>
+
+            {/* Unclipped Scrollable Product Grid */}
+            <div style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              padding: 14,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))',
+              gap: 12,
+              alignItems: 'start',
+              alignContent: 'start'
+            }}>
+              {filteredGroups.map(g => (
+                <ParentProductCard
+                  key={g.parent_title}
+                  g={g}
+                  localItems={localItems}
+                  setLocalItems={setLocalItems}
+                  setShowProductSearch={setShowProductSearch}
+                  productSearchQuery={productSearchQuery}
+                />
+              ))}
+              {!filteredGroups.length && (
+                <div style={{ gridColumn: '1/-1', textAlign: 'center', padding: 50, color: 'var(--text-muted)' }}>
+                  <p style={{ margin: 0, fontSize: '0.92rem', fontWeight: 600 }}>No master products match your search criteria.</p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
