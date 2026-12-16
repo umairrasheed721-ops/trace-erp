@@ -48,6 +48,8 @@ export default function WholesaleBillBookTab({
   const [editingBill, setEditingBill] = useState(null)
   const [ledgerPartyId, setLedgerPartyId] = useState(null)
   const [dayCloseTargetDate, setDayCloseTargetDate] = useState(null)
+  const [verifyingDate, setVerifyingDate] = useState('')
+  const [verifyingBillId, setVerifyingBillId] = useState(null)
 
   const loadTracker = useCallback(async (opts = {}) => {
     const mode = opts.mode || rangePreset
@@ -202,6 +204,50 @@ export default function WholesaleBillBookTab({
       await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
+    }
+  }
+
+  const handleToggleBillVerify = async (b) => {
+    if (!b?.id || (!isAdmin && !isSuperAdmin)) return
+    setVerifyingBillId(b.id)
+    try {
+      const res = await wsFetch(`/bills/${b.id}/verify`, { method: 'PUT', token })
+      const nextVerified = Boolean(res?.data?.is_verified)
+      addToast(
+        nextVerified
+          ? `🛡️ Bill #${b.bill_number} Admin Verified mark ho gaya!`
+          : `Bill #${b.bill_number} unverify ho gaya`,
+        nextVerified ? 'success' : 'info'
+      )
+      await Promise.all([loadTracker(), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setVerifyingBillId(null)
+    }
+  }
+
+  const handleVerifyDateBills = async (dateStr, remainingCount = 0) => {
+    if (!dateStr || dateStr === 'unassigned' || (!isAdmin && !isSuperAdmin)) return
+    const msg = remainingCount > 0
+      ? `Kya aap ${fmtDate(dateStr)} ke baaqi ${remainingCount} unverified bills (aur us din ki Day Book) ko 🛡️ Admin Verified mark karna chahte hain?`
+      : `Kya aap ${fmtDate(dateStr)} ke tamam bills (aur Day Book) ko 🛡️ Admin Verified mark karna chahte hain?`
+    if (!window.confirm(msg)) return
+    setVerifyingDate(dateStr)
+    try {
+      const res = await wsFetch('/verify-date', {
+        method: 'POST',
+        token,
+        body: { date: dateStr }
+      })
+      const bv = res?.data?.bills_verified || 0
+      const dv = res?.data?.daybook_verified || 0
+      addToast(`🛡️ ${fmtDate(dateStr)} verified! (${bv} bills, ${dv} Day Book entries)`, 'success')
+      await Promise.all([loadTracker(), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setVerifyingDate('')
     }
   }
 
@@ -457,8 +503,45 @@ export default function WholesaleBillBookTab({
   const stats = data?.stats || {}
   const holdBills = data?.hold_bills || []
   const closedDateSet = useMemo(() => new Set(data?.closed_dates || []), [data?.closed_dates])
+  const { verifyStats, dayVerifyMap } = useMemo(() => {
+    const byDate = new Map()
+    let totalVerified = 0
+    let totalUnverified = 0
+    for (const s of (data?.slots || [])) {
+      const dKey = s.group_date || s.bills?.[0]?.bill_date || 'unassigned'
+      if (!byDate.has(dKey)) {
+        byDate.set(dKey, { verifiableCount: 0, verifiedCount: 0, verifiers: new Set() })
+      }
+      const bucket = byDate.get(dKey)
+      for (const b of (s.bills || [])) {
+        if (!b || Number(b.is_void) === 1) continue
+        bucket.verifiableCount += 1
+        if (Number(b.is_verified) === 1) {
+          bucket.verifiedCount += 1
+          totalVerified += 1
+          if (b.verified_by) bucket.verifiers.add(String(b.verified_by).trim())
+        } else {
+          totalUnverified += 1
+        }
+      }
+    }
+    return {
+      verifyStats: { verified: totalVerified, unverified: totalUnverified, total: totalVerified + totalUnverified },
+      dayVerifyMap: byDate
+    }
+  }, [data?.slots])
+
   const slots = useMemo(
-    () => (data?.slots || []).filter((s) => statusFilter === 'all' || s.status === statusFilter),
+    () => (data?.slots || []).filter((s) => {
+      if (statusFilter === 'all') return true
+      if (statusFilter === 'verified') {
+        return (s.bills || []).some((b) => b && Number(b.is_void) === 0 && Number(b.is_verified) === 1)
+      }
+      if (statusFilter === 'unverified') {
+        return (s.bills || []).some((b) => b && Number(b.is_void) === 0 && Number(b.is_verified) !== 1)
+      }
+      return s.status === statusFilter
+    }),
     [data?.slots, statusFilter]
   )
 
@@ -530,7 +613,9 @@ export default function WholesaleBillBookTab({
         <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>✅ FINALIZED IN SERIES</div>
           <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--green)', marginTop: 4 }}>{stats.final_count || 0}</div>
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Range: #{data?.range?.from || 0} – #{data?.range?.to || 0}</div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+            Range: #{data?.range?.from || 0} – #{data?.range?.to || 0} • 🛡️ {verifyStats.verified}/{verifyStats.total} Verified
+          </div>
         </div>
         <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.35)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>⚠️ MISSING SERIAL GAPS</div>
@@ -745,6 +830,8 @@ export default function WholesaleBillBookTab({
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
           {[
             { id: 'all', label: `All (${data?.slots?.length || 0})` },
+            { id: 'unverified', label: `⏳ Unverified (${verifyStats.unverified || 0})` },
+            { id: 'verified', label: `🛡️ Verified (${verifyStats.verified || 0})` },
             { id: 'hold', label: `⏳ Hold (${stats.hold_count || 0})` },
             { id: 'missing', label: `⚠️ Missing (${stats.missing_count || 0})` },
             { id: 'final', label: `✅ Final (${stats.final_count || 0})` },
@@ -809,6 +896,33 @@ export default function WholesaleBillBookTab({
                       >
                         🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
                       </button>
+                    )}
+                    {b && Number(b.is_void) === 0 && (
+                      (isAdmin || isSuperAdmin) ? (
+                        <button
+                          type="button"
+                          disabled={verifyingBillId === b.id}
+                          onClick={() => handleToggleBillVerify(b)}
+                          title={Number(b.is_verified) === 1
+                            ? `Admin Verified${b.verified_by ? ` by ${b.verified_by}` : ''} — Click to Unverify`
+                            : 'Unverified — Click to Admin Verify this bill'}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            cursor: 'pointer',
+                            padding: 0,
+                            fontSize: '0.78rem',
+                            lineHeight: 1,
+                            opacity: verifyingBillId === b.id ? 0.5 : Number(b.is_verified) === 1 ? 1 : 0.55
+                          }}
+                        >
+                          {Number(b.is_verified) === 1 ? '🛡️' : '☑️'}
+                        </button>
+                      ) : Number(b.is_verified) === 1 ? (
+                        <span title={`Admin Verified${b.verified_by ? ` by ${b.verified_by}` : ''}`} style={{ fontSize: '0.75rem', lineHeight: 1 }}>
+                          🛡️
+                        </span>
+                      ) : null
                     )}
                     <span>{st.icon}</span>
                   </span>
@@ -918,11 +1032,17 @@ export default function WholesaleBillBookTab({
                 const firstNo = g.slots[0]?.bill_no
                 const lastNo = g.slots[g.slots.length - 1]?.bill_no
                 const wkDay = formatWeekday(g.date)
+                const vInfo = dayVerifyMap.get(g.date) || { verifiableCount: 0, verifiedCount: 0, verifiers: new Set() }
+                const isDayFullyVerified = vInfo.verifiableCount > 0 && vInfo.verifiedCount >= vInfo.verifiableCount
+                const isDayPartialVerified = vInfo.verifiedCount > 0 && vInfo.verifiedCount < vInfo.verifiableCount
+                const remainingUnverified = Math.max(0, vInfo.verifiableCount - vInfo.verifiedCount)
+                const verifierLabel = Array.from(vInfo.verifiers).join(', ')
                 return (
                   <div
                     key={g.date}
                     style={{
-                      border: '1px solid var(--border)',
+                      border: isDayFullyVerified ? '1px solid rgba(16,185,129,0.45)' : '1px solid var(--border)',
+                      borderLeft: isDayFullyVerified ? '4px solid #10b981' : isDayPartialVerified ? '4px solid #f59e0b' : '1px solid var(--border)',
                       borderRadius: 10,
                       overflow: 'hidden',
                       background: 'rgba(255,255,255,0.01)'
@@ -964,6 +1084,67 @@ export default function WholesaleBillBookTab({
                         {g.missingCount > 0 && <span style={{ color: 'var(--red)' }}>⚠️ {g.missingCount} Missing</span>}
                         {g.voidCount > 0 && <span style={{ color: 'var(--text-muted)' }}>🚫 {g.voidCount} Void</span>}
                         {g.dupCount > 0 && <span style={{ color: '#a855f7' }}>🟣 {g.dupCount} Dup</span>}
+
+                        {/* Day-Wise Admin Verification Status / 1-Click Verify Action */}
+                        {g.date !== 'unassigned' && vInfo.verifiableCount > 0 && (
+                          isDayFullyVerified ? (
+                            <span
+                              title={verifierLabel ? `Admin Verified by ${verifierLabel}` : 'Is din ke tamam bills Admin Verified hain'}
+                              style={{
+                                padding: '3px 10px',
+                                borderRadius: 6,
+                                fontSize: '0.71rem',
+                                fontWeight: 800,
+                                border: '1px solid rgba(16,185,129,0.5)',
+                                background: 'rgba(16,185,129,0.16)',
+                                color: '#10b981'
+                              }}
+                            >
+                              🛡️ Verified ({vInfo.verifiedCount}/{vInfo.verifiableCount})
+                            </span>
+                          ) : (isAdmin || isSuperAdmin) ? (
+                            <button
+                              type="button"
+                              disabled={verifyingDate === g.date}
+                              onClick={() => handleVerifyDateBills(g.date, remainingUnverified)}
+                              title={`${fmtDate(g.date)} ke baaqi ${remainingUnverified} bills (+ Day Book) ko 1 click me Admin Verified mark karein`}
+                              style={{
+                                padding: '3px 10px',
+                                borderRadius: 6,
+                                fontSize: '0.71rem',
+                                fontWeight: 800,
+                                cursor: verifyingDate === g.date ? 'wait' : 'pointer',
+                                border: isDayPartialVerified ? '1px solid rgba(245,158,11,0.55)' : '1px solid rgba(239,68,68,0.45)',
+                                background: isDayPartialVerified ? 'rgba(245,158,11,0.16)' : 'rgba(239,68,68,0.12)',
+                                color: isDayPartialVerified ? '#d97706' : 'var(--red)'
+                              }}
+                            >
+                              {verifyingDate === g.date
+                                ? '⏳ Verifying...'
+                                : isDayPartialVerified
+                                  ? `🛡️ ${vInfo.verifiedCount}/${vInfo.verifiableCount} • Verify Rest`
+                                  : `☑️ Verify Day (0/${vInfo.verifiableCount})`}
+                            </button>
+                          ) : (
+                            <span
+                              title={`Admin verification status: ${vInfo.verifiedCount} of ${vInfo.verifiableCount} bills verified`}
+                              style={{
+                                padding: '3px 10px',
+                                borderRadius: 6,
+                                fontSize: '0.71rem',
+                                fontWeight: 800,
+                                border: isDayPartialVerified ? '1px solid rgba(245,158,11,0.45)' : '1px solid rgba(239,68,68,0.35)',
+                                background: isDayPartialVerified ? 'rgba(245,158,11,0.12)' : 'rgba(239,68,68,0.09)',
+                                color: isDayPartialVerified ? '#d97706' : 'var(--red)'
+                              }}
+                            >
+                              {isDayPartialVerified
+                                ? `🛡️ ${vInfo.verifiedCount}/${vInfo.verifiableCount} Verified`
+                                : `⏳ Unverified (0/${vInfo.verifiableCount})`}
+                            </span>
+                          )
+                        )}
+
                         <span style={{ padding: '2px 9px', borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border)', fontWeight: 800, color: 'var(--text-primary)' }}>
                           Total: {fmtRs(g.totalAmount)}
                         </span>
