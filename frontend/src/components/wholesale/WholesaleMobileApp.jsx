@@ -76,12 +76,39 @@ export default function WholesaleMobileApp({
     if (!isSuperAdmin && mTab === 'home') setMTab('bills')
   }, [isSuperAdmin, mTab])
 
-  // Lock background desktop scroll while full-screen mobile app shell is active
+  // Lock background desktop layout & hide desktop sidebar/topbar cleanly while full-screen mobile app shell is active.
+  // Also auto-detect & compensate if Android Chrome has per-origin "Desktop site" (~980px portrait viewport) stuck ON!
+  const [desktopSiteOnPhone, setDesktopSiteOnPhone] = useState(false)
+  const [dismissDesktopSiteTip, setDismissDesktopSiteTip] = useState(false)
   useEffect(() => {
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    const htmlEl = document.documentElement
+    const bodyEl = document.body
+    htmlEl.classList.add('ws-mobile-pwa-active')
+    bodyEl.classList.add('ws-mobile-pwa-active')
+
+    const syncMobileScale = () => {
+      try {
+        const w = window.innerWidth || 0
+        const h = window.innerHeight || 0
+        const isCoarse = window.matchMedia?.('(pointer: coarse)')?.matches || (navigator.maxTouchPoints || 0) > 0
+        const isPortraitPhoneDesktopViewport = isCoarse && w >= 760 && h > w * 1.45
+        setDesktopSiteOnPhone(isPortraitPhoneDesktopViewport)
+        if (isPortraitPhoneDesktopViewport) {
+          const factor = Math.min(2.35, Math.max(1.55, w / 412))
+          htmlEl.style.fontSize = `${Math.round(16 * factor)}px`
+        } else {
+          htmlEl.style.fontSize = ''
+        }
+      } catch (_) {}
+    }
+
+    syncMobileScale()
+    window.addEventListener('resize', syncMobileScale)
     return () => {
-      document.body.style.overflow = prev
+      window.removeEventListener('resize', syncMobileScale)
+      htmlEl.classList.remove('ws-mobile-pwa-active')
+      bodyEl.classList.remove('ws-mobile-pwa-active')
+      htmlEl.style.fontSize = ''
     }
   }, [])
 
@@ -336,13 +363,14 @@ export default function WholesaleMobileApp({
 
   const aiReady = Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)
 
-  // Styling tokens
-  const cardBg = 'var(--bg-surface)'
-  const elevBg = 'var(--bg-elevated)'
-  const borderCol = 'var(--border)'
+  // Styling tokens (solid opaque backgrounds — never transparent!)
+  const baseBg = isDark ? '#0b1120' : '#f1f5f9'
+  const cardBg = isDark ? '#111827' : '#ffffff'
+  const elevBg = isDark ? '#1e293b' : '#f8fafc'
+  const borderCol = isDark ? 'rgba(148,163,184,0.18)' : '#e2e8f0'
   const brandGrad = isDark
-    ? 'linear-gradient(135deg, #312e81 0%, #4338ca 60%, #047857 100%)'
-    : 'linear-gradient(135deg, #3730a3 0%, #4f46e5 62%, #059669 100%)'
+    ? 'linear-gradient(135deg, #312e81 0%, #4338ca 58%, #047857 100%)'
+    : 'linear-gradient(135deg, #3730a3 0%, #4f46e5 60%, #059669 100%)'
 
   const navItems = isSuperAdmin
     ? [
@@ -365,13 +393,20 @@ export default function WholesaleMobileApp({
     <div
       style={{
         position: 'fixed',
-        inset: 0,
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        width: '100vw',
+        height: '100dvh',
         zIndex: 1010,
-        background: 'var(--bg-primary)',
+        background: baseBg,
+        color: 'var(--text-primary)',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
+        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+        fontSize: '0.95rem'
       }}
     >
       {/* ─── TOP APP BAR (Safe-area top aware) ─── */}
@@ -379,70 +414,70 @@ export default function WholesaleMobileApp({
         style={{
           background: brandGrad,
           color: '#ffffff',
-          paddingTop: 'max(10px, env(safe-area-inset-top))',
+          paddingTop: 'max(14px, env(safe-area-inset-top))',
           paddingLeft: 14,
           paddingRight: 14,
-          paddingBottom: 10,
-          boxShadow: '0 4px 16px rgba(0,0,0,0.22)',
+          paddingBottom: 12,
+          boxShadow: '0 4px 18px rgba(0,0,0,0.28)',
           flexShrink: 0
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <div
               style={{
-                width: 34,
-                height: 34,
-                borderRadius: 10,
-                background: 'rgba(255,255,255,0.18)',
-                border: '1px solid rgba(255,255,255,0.3)',
+                width: 38,
+                height: 38,
+                borderRadius: 11,
+                background: 'rgba(255,255,255,0.2)',
+                border: '1px solid rgba(255,255,255,0.35)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontWeight: 900,
-                fontSize: '0.88rem',
+                fontSize: '0.95rem',
                 flexShrink: 0
               }}
             >
               TW
             </div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ fontWeight: 900, fontSize: '0.98rem', letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 900, fontSize: '1.08rem', letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
                   TRACE Wholesale
                 </span>
                 <span
                   style={{
-                    fontSize: '0.62rem',
+                    fontSize: '0.68rem',
                     fontWeight: 800,
-                    padding: '2px 7px',
+                    padding: '2px 8px',
                     borderRadius: 99,
-                    background: isSuperAdmin ? 'rgba(251,191,36,0.25)' : 'rgba(255,255,255,0.2)',
-                    border: '1px solid rgba(255,255,255,0.35)',
+                    background: isSuperAdmin ? 'rgba(251,191,36,0.28)' : 'rgba(255,255,255,0.2)',
+                    border: '1px solid rgba(255,255,255,0.38)',
                     color: '#fff'
                   }}
                 >
                   {isSuperAdmin ? '👑 Admin' : `👤 ${user?.username || 'Staff'}`}
                 </span>
               </div>
-              <div style={{ fontSize: '0.67rem', opacity: 0.9, fontWeight: 600 }}>
+              <div style={{ fontSize: '0.75rem', opacity: 0.92, fontWeight: 600, marginTop: 1 }}>
                 {isDayClosed ? '🔒 Day Closed' : '🟢 Reporting Open'} · {fmtDate(selectedDate)}
               </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
             {!isStandalone && (
               <button
                 type="button"
                 onClick={handleInstallClick}
                 style={{
-                  border: '1px solid rgba(167,243,208,0.65)',
-                  background: 'rgba(16,185,129,0.28)',
+                  border: '1px solid rgba(167,243,208,0.7)',
+                  background: 'rgba(16,185,129,0.3)',
                   color: '#ecfdf5',
-                  borderRadius: 8,
-                  padding: '5px 8px',
-                  fontSize: '0.69rem',
+                  borderRadius: 9,
+                  padding: '6px 9px',
+                  fontSize: '0.75rem',
                   fontWeight: 800,
                   cursor: 'pointer'
                 }}
@@ -456,12 +491,16 @@ export default function WholesaleMobileApp({
               disabled={loading}
               aria-label="Refresh"
               style={{
-                border: '1px solid rgba(255,255,255,0.28)',
-                background: 'rgba(255,255,255,0.14)',
+                border: '1px solid rgba(255,255,255,0.3)',
+                background: 'rgba(255,255,255,0.16)',
                 color: '#fff',
-                borderRadius: 8,
-                padding: '5px 8px',
-                fontSize: '0.78rem',
+                borderRadius: 9,
+                width: 34,
+                height: 34,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '0.92rem',
                 cursor: 'pointer'
               }}
             >
@@ -472,12 +511,16 @@ export default function WholesaleMobileApp({
               onClick={toggleTheme}
               aria-label="Toggle theme"
               style={{
-                border: '1px solid rgba(255,255,255,0.28)',
-                background: 'rgba(255,255,255,0.14)',
+                border: '1px solid rgba(255,255,255,0.3)',
+                background: 'rgba(255,255,255,0.16)',
                 color: '#fff',
-                borderRadius: 8,
-                padding: '5px 8px',
-                fontSize: '0.78rem',
+                borderRadius: 9,
+                width: 34,
+                height: 34,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '0.92rem',
                 cursor: 'pointer'
               }}
             >
@@ -488,13 +531,16 @@ export default function WholesaleMobileApp({
               onClick={onSwitchToDesktop}
               title="Switch to Desktop View"
               style={{
-                border: '1px solid rgba(255,255,255,0.28)',
-                background: 'rgba(255,255,255,0.14)',
+                border: '1px solid rgba(255,255,255,0.3)',
+                background: 'rgba(255,255,255,0.16)',
                 color: '#fff',
-                borderRadius: 8,
-                padding: '5px 7px',
-                fontSize: '0.7rem',
-                fontWeight: 800,
+                borderRadius: 9,
+                width: 34,
+                height: 34,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '0.88rem',
                 cursor: 'pointer'
               }}
             >
@@ -506,12 +552,13 @@ export default function WholesaleMobileApp({
                 onClick={() => navigate('/')}
                 title="Back to Full ERP"
                 style={{
-                  border: '1px solid rgba(255,255,255,0.32)',
-                  background: 'rgba(15,23,42,0.32)',
+                  border: '1px solid rgba(255,255,255,0.35)',
+                  background: 'rgba(15,23,42,0.38)',
                   color: '#fff',
-                  borderRadius: 8,
-                  padding: '5px 8px',
-                  fontSize: '0.68rem',
+                  borderRadius: 9,
+                  height: 34,
+                  padding: '0 9px',
+                  fontSize: '0.74rem',
                   fontWeight: 800,
                   cursor: 'pointer'
                 }}
@@ -526,13 +573,16 @@ export default function WholesaleMobileApp({
                 }}
                 title="Logout"
                 style={{
-                  border: '1px solid rgba(255,255,255,0.28)',
-                  background: 'rgba(239,68,68,0.28)',
+                  border: '1px solid rgba(255,255,255,0.3)',
+                  background: 'rgba(239,68,68,0.34)',
                   color: '#fff',
-                  borderRadius: 8,
-                  padding: '5px 8px',
-                  fontSize: '0.7rem',
-                  fontWeight: 800,
+                  borderRadius: 9,
+                  width: 34,
+                  height: 34,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '0.88rem',
                   cursor: 'pointer'
                 }}
               >
@@ -545,7 +595,7 @@ export default function WholesaleMobileApp({
         {/* Compact Date Switcher Bar */}
         <div
           style={{
-            marginTop: 9,
+            marginTop: 11,
             display: 'flex',
             alignItems: 'center',
             gap: 6
@@ -555,13 +605,14 @@ export default function WholesaleMobileApp({
             type="button"
             onClick={() => setSelectedDate((d) => shiftPktDate(d, -1))}
             style={{
-              border: '1px solid rgba(255,255,255,0.25)',
-              background: 'rgba(255,255,255,0.14)',
+              border: '1px solid rgba(255,255,255,0.28)',
+              background: 'rgba(255,255,255,0.16)',
               color: '#fff',
-              borderRadius: 8,
-              padding: '6px 10px',
+              borderRadius: 9,
+              height: 38,
+              padding: '0 12px',
               fontWeight: 800,
-              fontSize: '0.78rem',
+              fontSize: '0.9rem',
               cursor: 'pointer'
             }}
           >
@@ -574,13 +625,13 @@ export default function WholesaleMobileApp({
             style={{
               flex: 1,
               minWidth: 0,
-              height: 32,
-              borderRadius: 8,
-              border: '1px solid rgba(255,255,255,0.3)',
-              background: 'rgba(15,23,42,0.3)',
+              height: 38,
+              borderRadius: 9,
+              border: '1px solid rgba(255,255,255,0.32)',
+              background: 'rgba(15,23,42,0.34)',
               color: '#fff',
               padding: '0 10px',
-              fontSize: '0.8rem',
+              fontSize: '0.88rem',
               fontWeight: 800
             }}
           />
@@ -589,14 +640,15 @@ export default function WholesaleMobileApp({
             onClick={() => setSelectedDate(todayPktDate())}
             disabled={selectedDate === todayPktDate()}
             style={{
-              border: '1px solid rgba(255,255,255,0.25)',
-              background: selectedDate === todayPktDate() ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.22)',
+              border: '1px solid rgba(255,255,255,0.28)',
+              background: selectedDate === todayPktDate() ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.24)',
               color: '#fff',
-              opacity: selectedDate === todayPktDate() ? 0.6 : 1,
-              borderRadius: 8,
-              padding: '6px 9px',
+              opacity: selectedDate === todayPktDate() ? 0.65 : 1,
+              borderRadius: 9,
+              height: 38,
+              padding: '0 10px',
               fontWeight: 800,
-              fontSize: '0.73rem',
+              fontSize: '0.78rem',
               cursor: 'pointer'
             }}
           >
@@ -606,13 +658,14 @@ export default function WholesaleMobileApp({
             type="button"
             onClick={() => setSelectedDate((d) => shiftPktDate(d, 1))}
             style={{
-              border: '1px solid rgba(255,255,255,0.25)',
-              background: 'rgba(255,255,255,0.14)',
+              border: '1px solid rgba(255,255,255,0.28)',
+              background: 'rgba(255,255,255,0.16)',
               color: '#fff',
-              borderRadius: 8,
-              padding: '6px 10px',
+              borderRadius: 9,
+              height: 38,
+              padding: '0 12px',
               fontWeight: 800,
-              fontSize: '0.78rem',
+              fontSize: '0.9rem',
               cursor: 'pointer'
             }}
           >
@@ -622,13 +675,14 @@ export default function WholesaleMobileApp({
             type="button"
             onClick={onOpenDayClose}
             style={{
-              border: '1px solid rgba(255,255,255,0.35)',
-              background: isDayClosed ? '#16a34a' : 'rgba(15,23,42,0.38)',
+              border: '1px solid rgba(255,255,255,0.38)',
+              background: isDayClosed ? '#16a34a' : 'rgba(15,23,42,0.42)',
               color: '#fff',
-              borderRadius: 8,
-              padding: '6px 9px',
+              borderRadius: 9,
+              height: 38,
+              padding: '0 11px',
               fontWeight: 800,
-              fontSize: '0.72rem',
+              fontSize: '0.78rem',
               whiteSpace: 'nowrap',
               cursor: 'pointer'
             }}
@@ -644,9 +698,47 @@ export default function WholesaleMobileApp({
           flex: 1,
           overflowY: 'auto',
           WebkitOverflowScrolling: 'touch',
-          padding: '12px 12px 92px 12px'
+          padding: '14px 14px 104px 14px'
         }}
       >
+        {desktopSiteOnPhone && !dismissDesktopSiteTip && (
+          <div
+            style={{
+              background: 'rgba(245,158,11,0.14)',
+              border: '1px solid rgba(245,158,11,0.42)',
+              borderRadius: 12,
+              padding: '10px 12px',
+              marginBottom: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              fontSize: '0.78rem',
+              lineHeight: 1.4
+            }}
+          >
+            <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+              📱 Chrome me <strong>"Desktop site"</strong> ON hai — full native phone layout ke liye Chrome <strong>⋮</strong> menu se <strong>Desktop site</strong> OFF karein.
+            </span>
+            <button
+              type="button"
+              onClick={() => setDismissDesktopSiteTip(true)}
+              style={{
+                border: '1px solid rgba(245,158,11,0.45)',
+                background: 'transparent',
+                color: '#f59e0b',
+                borderRadius: 8,
+                padding: '4px 8px',
+                fontSize: '0.74rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                flexShrink: 0
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {isDayClosed && (
           <div
             style={{
@@ -688,40 +780,40 @@ export default function WholesaleMobileApp({
 
         {/* ══════════════════ TAB 1: SUPER ADMIN HOME OVERVIEW ══════════════════ */}
         {isSuperAdmin && mTab === 'home' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {/* Quick Action Tiles */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Quick Action 2x2 Thumb-Friendly Tiles */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               {[
                 {
                   icon: '💵',
                   label: 'Cash / Vasooli',
+                  sub: 'IN / OUT Entry',
                   bg: 'rgba(16,185,129,0.14)',
-                  border: 'rgba(16,185,129,0.35)',
-                  color: '#10b981',
+                  border: 'rgba(16,185,129,0.38)',
                   onClick: () => setQuickCashSheet({ direction: 'in', partyId: '', partyName: '' })
                 },
                 {
                   icon: '🧾',
                   label: 'New Bill',
-                  bg: 'rgba(99,102,241,0.14)',
-                  border: 'rgba(99,102,241,0.35)',
-                  color: '#818cf8',
+                  sub: 'Sale / Vendor',
+                  bg: 'rgba(99,102,241,0.16)',
+                  border: 'rgba(99,102,241,0.4)',
                   onClick: () => setQuickBillSheet({ mode: 'sale' })
                 },
                 {
                   icon: '📷',
                   label: 'AI Bill Scan',
+                  sub: 'Camera Auto-Read',
                   bg: 'rgba(245,158,11,0.14)',
-                  border: 'rgba(245,158,11,0.35)',
-                  color: '#f59e0b',
+                  border: 'rgba(245,158,11,0.38)',
                   onClick: () => setAiBillModalMode('sale')
                 },
                 {
                   icon: '📖',
                   label: 'AI DayBook',
+                  sub: 'Scan Register Page',
                   bg: 'rgba(59,130,246,0.14)',
-                  border: 'rgba(59,130,246,0.35)',
-                  color: '#3b82f6',
+                  border: 'rgba(59,130,246,0.38)',
                   onClick: () => setShowDayBookAi(true)
                 }
               ].map((a) => (
@@ -731,62 +823,68 @@ export default function WholesaleMobileApp({
                   disabled={isDayClosed}
                   onClick={a.onClick}
                   style={{
-                    padding: '11px 6px',
-                    borderRadius: 12,
+                    padding: '13px 12px',
+                    borderRadius: 14,
                     border: `1px solid ${a.border}`,
                     background: a.bg,
                     display: 'flex',
-                    flexDirection: 'column',
                     alignItems: 'center',
-                    gap: 4,
+                    gap: 10,
+                    textAlign: 'left',
                     cursor: isDayClosed ? 'not-allowed' : 'pointer',
                     opacity: isDayClosed ? 0.5 : 1
                   }}
                 >
-                  <span style={{ fontSize: '1.25rem' }}>{a.icon}</span>
-                  <span style={{ fontSize: '0.66rem', fontWeight: 800, color: 'var(--text-primary)', textAlign: 'center', lineHeight: 1.15 }}>
-                    {a.label}
-                  </span>
+                  <span style={{ fontSize: '1.55rem', lineHeight: 1, flexShrink: 0 }}>{a.icon}</span>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 900, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+                      {a.label}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', marginTop: 2 }}>
+                      {a.sub}
+                    </div>
+                  </div>
                 </button>
               ))}
             </div>
 
             {/* Hero Expected Net Cash + Market Khata Position */}
-            <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 14, padding: 14 }}>
-              <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+            <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 16, padding: 16 }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
                 💰 Expected Net Shop Cash ({fmtDate(selectedDate)})
               </div>
               <div
                 className="tabular-nums"
                 style={{
-                  fontSize: '1.65rem',
+                  fontSize: '2rem',
                   fontWeight: 900,
                   marginTop: 4,
-                  color: (summary?.expected_shop_cash || 0) >= 0 ? 'var(--green)' : 'var(--red)'
+                  lineHeight: 1.15,
+                  color: (summary?.expected_shop_cash || 0) >= 0 ? '#22c55e' : '#ef4444'
                 }}
               >
                 {fmtRs(summary?.expected_shop_cash)}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 14 }}>
                 <div
                   onClick={() => { setPartyFilter('receivable'); setMTab('parties') }}
-                  style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 11, padding: '10px 11px', cursor: 'pointer' }}
+                  style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.32)', borderRadius: 12, padding: '12px', cursor: 'pointer' }}
                 >
-                  <div style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
                     📗 Market se Lene ({summary?.khata_totals?.receivable_parties_count || 0})
                   </div>
-                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: 'var(--green)', marginTop: 2 }}>
+                  <div className="tabular-nums" style={{ fontSize: '1.18rem', fontWeight: 900, color: '#22c55e', marginTop: 4 }}>
                     {fmtRs(summary?.khata_totals?.total_receivable)}
                   </div>
                 </div>
                 <div
                   onClick={() => { setPartyFilter('payable'); setMTab('parties') }}
-                  style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.28)', borderRadius: 11, padding: '10px 11px', cursor: 'pointer' }}
+                  style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.32)', borderRadius: 12, padding: '12px', cursor: 'pointer' }}
                 >
-                  <div style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
                     📕 Suppliers ko Dene ({summary?.khata_totals?.payable_parties_count || 0})
                   </div>
-                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: 'var(--red)', marginTop: 2 }}>
+                  <div className="tabular-nums" style={{ fontSize: '1.18rem', fontWeight: 900, color: '#ef4444', marginTop: 4 }}>
                     {fmtRs(summary?.khata_totals?.total_payable)}
                   </div>
                 </div>
@@ -794,11 +892,11 @@ export default function WholesaleMobileApp({
             </div>
 
             {/* Today's Sales & Purchases 2x2 Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               {[
-                { label: `💵 Cash Sales (${summary?.bills?.cash_sales_count || 0})`, val: fmtRs(summary?.bills?.cash_sales_total), color: 'var(--green)', tab: 'bills', mode: 'sale' },
+                { label: `💵 Cash Sales (${summary?.bills?.cash_sales_count || 0})`, val: fmtRs(summary?.bills?.cash_sales_total), color: '#22c55e', tab: 'bills', mode: 'sale' },
                 { label: `📒 Credit Sales (${summary?.bills?.credit_sales_count || 0})`, val: fmtRs(summary?.bills?.credit_sales_total), color: '#f59e0b', tab: 'bills', mode: 'sale' },
-                { label: `📦 Vendor Bills (${summary?.bills?.purchases_count || 0})`, val: fmtRs(summary?.bills?.purchases_total), color: 'var(--red)', tab: 'bills', mode: 'purchase' },
+                { label: `📦 Vendor Bills (${summary?.bills?.purchases_count || 0})`, val: fmtRs(summary?.bills?.purchases_total), color: '#ef4444', tab: 'bills', mode: 'purchase' },
                 { label: `🟢 Cash + Online IN`, val: fmtRs((summary?.daybook?.cash_in || 0) + (summary?.daybook?.online_in || 0)), color: '#3b82f6', tab: 'daybook' }
               ].map((k) => (
                 <button
@@ -812,13 +910,13 @@ export default function WholesaleMobileApp({
                     textAlign: 'left',
                     background: cardBg,
                     border: `1px solid ${borderCol}`,
-                    borderRadius: 12,
-                    padding: '11px 12px',
+                    borderRadius: 13,
+                    padding: '13px 14px',
                     cursor: 'pointer'
                   }}
                 >
-                  <div style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-muted)' }}>{k.label}</div>
-                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: k.color, marginTop: 3 }}>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{k.label}</div>
+                  <div className="tabular-nums" style={{ fontSize: '1.2rem', fontWeight: 900, color: k.color, marginTop: 4 }}>
                     {k.val}
                   </div>
                 </button>
@@ -826,31 +924,31 @@ export default function WholesaleMobileApp({
             </div>
 
             {/* Day Book IN/OUT Compact Strip */}
-            <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 13, padding: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 9 }}>
-                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+            <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 15, padding: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                   📒 Day Book Breakdown
                 </span>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
                   ✅ Verified {summary?.verification?.verified || 0}/{summary?.verification?.total || 0}
                 </span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <div style={{ background: elevBg, borderRadius: 9, padding: '8px 10px' }}>
-                  <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>🟢 Cash IN</div>
-                  <div className="tabular-nums" style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--green)' }}>{fmtRs(summary?.daybook?.cash_in)}</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
+                <div style={{ background: elevBg, borderRadius: 10, padding: '10px 12px' }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>🟢 Cash IN</div>
+                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#22c55e', marginTop: 2 }}>{fmtRs(summary?.daybook?.cash_in)}</div>
                 </div>
-                <div style={{ background: elevBg, borderRadius: 9, padding: '8px 10px' }}>
-                  <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>🏦 Online IN</div>
-                  <div className="tabular-nums" style={{ fontSize: '0.95rem', fontWeight: 800, color: '#3b82f6' }}>{fmtRs(summary?.daybook?.online_in)}</div>
+                <div style={{ background: elevBg, borderRadius: 10, padding: '10px 12px' }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>🏦 Online IN</div>
+                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#3b82f6', marginTop: 2 }}>{fmtRs(summary?.daybook?.online_in)}</div>
                 </div>
-                <div style={{ background: elevBg, borderRadius: 9, padding: '8px 10px' }}>
-                  <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>🔴 Cash OUT</div>
-                  <div className="tabular-nums" style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--red)' }}>{fmtRs(summary?.daybook?.cash_out)}</div>
+                <div style={{ background: elevBg, borderRadius: 10, padding: '10px 12px' }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>🔴 Cash OUT</div>
+                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#ef4444', marginTop: 2 }}>{fmtRs(summary?.daybook?.cash_out)}</div>
                 </div>
-                <div style={{ background: elevBg, borderRadius: 9, padding: '8px 10px' }}>
-                  <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>🏦 Online OUT</div>
-                  <div className="tabular-nums" style={{ fontSize: '0.95rem', fontWeight: 800, color: '#f97316' }}>{fmtRs(summary?.daybook?.online_out)}</div>
+                <div style={{ background: elevBg, borderRadius: 10, padding: '10px 12px' }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>🏦 Online OUT</div>
+                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#f97316', marginTop: 2 }}>{fmtRs(summary?.daybook?.online_out)}</div>
                 </div>
               </div>
               {(summary?.verification?.unverified || 0) > 0 && (
@@ -858,11 +956,49 @@ export default function WholesaleMobileApp({
                   type="button"
                   onClick={onVerifyAllDate}
                   className="btn btn-primary"
-                  style={{ width: '100%', marginTop: 10, justifyContent: 'center', fontWeight: 800 }}
+                  style={{ width: '100%', marginTop: 12, height: 42, justifyContent: 'center', fontWeight: 800, fontSize: '0.88rem' }}
                 >
                   ✅ Verify All Pending Entries ({summary.verification.unverified})
                 </button>
               )}
+            </div>
+
+            {/* Quick Navigation Shortcuts */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setMTab('vasooli')}
+                style={{
+                  background: cardBg,
+                  border: `1px solid ${borderCol}`,
+                  borderRadius: 14,
+                  padding: '13px 14px',
+                  textAlign: 'left',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ fontSize: '0.84rem', fontWeight: 900, color: 'var(--text-primary)' }}>💰 Vasooli Reminders</div>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#f59e0b', marginTop: 3 }}>
+                  {summary?.vasooli_due_today_count || 0} Due Today →
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMTab('parties')}
+                style={{
+                  background: cardBg,
+                  border: `1px solid ${borderCol}`,
+                  borderRadius: 14,
+                  padding: '13px 14px',
+                  textAlign: 'left',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ fontSize: '0.84rem', fontWeight: 900, color: 'var(--text-primary)' }}>👥 All Khata Parties</div>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#818cf8', marginTop: 3 }}>
+                  {parties.length} Total Parties →
+                </div>
+              </button>
             </div>
           </div>
         )}
@@ -1723,14 +1859,14 @@ export default function WholesaleMobileApp({
           zIndex: 1015,
           background: cardBg,
           borderTop: `1px solid ${borderCol}`,
-          paddingTop: 6,
-          paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
-          paddingLeft: 6,
-          paddingRight: 6,
+          paddingTop: 8,
+          paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+          paddingLeft: 8,
+          paddingRight: 8,
           display: 'grid',
           gridTemplateColumns: `repeat(${navItems.length}, 1fr)`,
-          gap: 4,
-          boxShadow: '0 -4px 18px rgba(0,0,0,0.16)'
+          gap: 6,
+          boxShadow: '0 -6px 22px rgba(0,0,0,0.28)'
         }}
       >
         {navItems.map((item) => {
@@ -1742,33 +1878,33 @@ export default function WholesaleMobileApp({
               onClick={() => setMTab(item.id)}
               style={{
                 border: 'none',
-                borderRadius: 10,
-                padding: '6px 2px',
-                background: active ? 'rgba(99,102,241,0.16)' : 'transparent',
-                color: active ? 'var(--brand)' : 'var(--text-secondary)',
+                borderRadius: 12,
+                padding: '8px 2px',
+                background: active ? 'rgba(99,102,241,0.22)' : 'transparent',
+                color: active ? '#818cf8' : 'var(--text-secondary)',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                gap: 2,
+                gap: 3,
                 cursor: 'pointer',
                 position: 'relative'
               }}
             >
-              <span style={{ fontSize: '1.15rem', lineHeight: 1 }}>{item.icon}</span>
-              <span style={{ fontSize: '0.66rem', fontWeight: active ? 900 : 700 }}>{item.label}</span>
+              <span style={{ fontSize: '1.35rem', lineHeight: 1 }}>{item.icon}</span>
+              <span style={{ fontSize: '0.74rem', fontWeight: active ? 900 : 700 }}>{item.label}</span>
               {item.badge > 0 && (
                 <span
                   style={{
                     position: 'absolute',
-                    top: 2,
-                    right: '18%',
-                    minWidth: 16,
-                    height: 16,
-                    padding: '0 4px',
+                    top: 3,
+                    right: '14%',
+                    minWidth: 18,
+                    height: 18,
+                    padding: '0 5px',
                     borderRadius: 99,
-                    background: item.id === 'vasooli' ? '#ef4444' : 'var(--brand)',
+                    background: item.id === 'vasooli' ? '#ef4444' : '#4f46e5',
                     color: '#fff',
-                    fontSize: '0.6rem',
+                    fontSize: '0.66rem',
                     fontWeight: 900,
                     display: 'flex',
                     alignItems: 'center',

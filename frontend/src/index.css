@@ -4182,3 +4182,37 @@ a.btn[href^="whatsapp:"]:hover {
   border-color: #6366f1 !important;
   box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.14);
 }
+
+/* ─── TRACE Wholesale Native Mobile PWA Shell (strictly scoped via body.ws-mobile-pwa-active) ─── */
+html.ws-mobile-pwa-active {
+  font-size: 16px;
+}
+
+html.ws-mobile-pwa-active,
+body.ws-mobile-pwa-active {
+  overflow: hidden !important;
+  width: 100% !important;
+  max-width: 100vw !important;
+  min-width: 0 !important;
+  background: var(--bg-base) !important;
+}
+
+body.ws-mobile-pwa-active .sidebar,
+body.ws-mobile-pwa-active .topbar,
+body.ws-mobile-pwa-active .price-drift-banner,
+body.ws-mobile-pwa-active .rto-risk-alert-banner {
+  display: none !important;
+}
+
+body.ws-mobile-pwa-active #root,
+body.ws-mobile-pwa-active .app-layout,
+body.ws-mobile-pwa-active .main-content,
+body.ws-mobile-pwa-active .page-content {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100% !important;
+  max-width: 100vw !important;
+  min-width: 0 !important;
+  min-height: 100dvh !important;
+  overflow-x: hidden !important;
+}
