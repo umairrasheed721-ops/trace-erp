@@ -1462,21 +1462,23 @@ export default function WholesaleBulkAiScanModal({
       if (!silent) addToast('Bill # likhna zaroori hai', 'error')
       return false
     }
-    if (row.payment_terms === 'credit' && !row.party_id) {
-      if (!silent) addToast(`Bill #${row.bill_number}: Credit bill ke liye Party select karein`, 'error')
+    const totAmt = Math.max(0, Number(row.total_amount || 0) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0)))
+    const retAmt = Number(row.return_amount ?? row.math_check?.return_less_detected) || 0
+    const isPureReturn = isSale && totAmt <= 0 && retAmt > 0
+
+    if ((row.payment_terms === 'credit' || isPureReturn) && !row.party_id) {
+      if (!silent) addToast(`Bill #${row.bill_number}: ${isPureReturn ? 'Wapsi / Return' : 'Credit'} bill ke liye Party select karein`, 'error')
       return false
     }
-    if (!row.total_amount || Number(row.total_amount) <= 0) {
+    if (!isPureReturn && (!row.total_amount || Number(row.total_amount) <= 0)) {
       if (!silent) addToast(`Bill #${row.bill_number}: Valid amount enter karein`, 'error')
       return false
     }
 
-    const totAmt = Math.max(0, Number(row.total_amount) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0)))
-    const retAmt = Number(row.return_amount ?? row.math_check?.return_less_detected) || 0
     const pCash = Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0
     const pOnline = Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0
     const outstanding = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
-    if (row.payment_terms === 'cash' && (pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(outstanding) > 1) {
+    if (!isPureReturn && row.payment_terms === 'cash' && (pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(outstanding) > 1) {
       if (!silent) {
         addToast(`⏳ Bill #${row.bill_number} ka payable (${fmtRs(Math.abs(outstanding))}) abhi clear nahi hai — Hold Queue mein shift kiya gaya`, 'warning')
       }
@@ -1491,28 +1493,35 @@ export default function WholesaleBulkAiScanModal({
         body: {
           bill_date: row.bill_date || selectedDate,
           bill_number: row.bill_number.trim(),
-          bill_category: isSale ? 'sale' : 'purchase',
-          payment_terms: row.payment_terms,
+          bill_category: isPureReturn ? 'sale_return' : (isSale ? 'sale' : 'purchase'),
+          payment_terms: isPureReturn ? 'credit' : row.payment_terms,
           party_id: row.party_id ? Number(row.party_id) : null,
           party_snapshot_name: !row.party_id ? (row.party_name_raw || '') : '',
           ai_raw_name: (row.party_name_raw || '').trim(),
           customer_phone: row.phone || '',
           update_party_phone: true,
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
-          total_amount: Math.max(0, Number(row.total_amount) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0))),
+          total_amount: isPureReturn ? retAmt : totAmt,
           extra_charges: Number(row.math_check?.extra_charges_detected) || 0,
           discount_amount: Number(row.discount_amount ?? row.math_check?.discount_less_detected) || 0,
-          return_amount: Number(row.return_amount ?? row.math_check?.return_less_detected) || 0,
-          paid_cash: Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0,
-          paid_online: Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0,
+          return_amount: isPureReturn ? 0 : retAmt,
+          paid_cash: isPureReturn ? 0 : pCash,
+          paid_online: isPureReturn ? 0 : pOnline,
           paid_online_ref: row.paid_online_ref ?? row.math_check?.online_ref_detected ?? '',
           photo_url: row.photo_url,
           extra_photos: Array.isArray(row.extra_photos) ? row.extra_photos : [],
-          notes: row.notes || ''
+          notes: row.notes || (isPureReturn ? 'Maal Wapsi / Return' : '')
         }
       })
       updateRow(row.uid, { status: 'saved' })
-      if (!silent) addToast(`✅ Bill #${row.bill_number} approved & saved!`, 'success')
+      if (!silent) {
+        addToast(
+          isPureReturn
+            ? `↩️ Sales Return #${row.bill_number} (-${fmtRs(retAmt)}) approved & posted!`
+            : `✅ Bill #${row.bill_number} approved & saved!`,
+          'success'
+        )
+      }
       if (onSavedAny) onSavedAny()
       return true
     } catch (err) {
@@ -1524,17 +1533,7 @@ export default function WholesaleBulkAiScanModal({
 
   const handleHoldRow = async (row, silent = false) => {
     const billNo = String(row.bill_number || '').trim() || `HOLD-${Date.now().toString().slice(-4)}`
-    const totAmt = Math.max(0, Number(row.total_amount) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0)))
     const retAmt = Number(row.return_amount ?? row.math_check?.return_less_detected) || 0
-    const pCash = Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0
-    const pOnline = Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0
-    const outstanding = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
-    if (row.payment_terms === 'cash' && (pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(outstanding) > 1) {
-      if (!silent) {
-        addToast(`⏳ Bill #${row.bill_number} ka payable (${fmtRs(Math.abs(outstanding))}) abhi clear nahi hai — Hold Queue mein shift kiya gaya`, 'warning')
-      }
-      return handleHoldRow(row, true)
-    }
 
     updateRow(row.uid, { status: 'saving', error: '' })
     try {
@@ -1551,6 +1550,7 @@ export default function WholesaleBulkAiScanModal({
           customer_phone: row.phone || '',
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
           total_amount: Math.max(0, Number(row.total_amount) || 0),
+          return_amount: Math.max(0, retAmt),
           is_hold: true,
           photo_url: row.photo_url || '',
           extra_photos: Array.isArray(row.extra_photos) ? row.extra_photos : [],
@@ -1596,11 +1596,13 @@ export default function WholesaleBulkAiScanModal({
   }
 
   const readyMathOkRows = rows.filter((r) => {
-    if (r.status !== 'ready' || !r.math_ok || !r.bill_number.trim() || !(Number(r.total_amount) > 0)) return false
-    if (r.payment_terms !== 'cash' && !r.party_id) return false
-    if (r.payment_terms === 'cash') {
+    const retAmt = Number(r.return_amount ?? r.math_check?.return_less_detected) || 0
+    const isPureReturn = isSale && !(Number(r.total_amount) > 0) && retAmt > 0
+    if (r.status !== 'ready' || !r.math_ok || !r.bill_number.trim()) return false
+    if (!isPureReturn && !(Number(r.total_amount) > 0)) return false
+    if ((r.payment_terms !== 'cash' || isPureReturn) && !r.party_id) return false
+    if (!isPureReturn && r.payment_terms === 'cash') {
       const totAmt = Math.max(0, Number(r.total_amount) - (r.discount_already_deducted ? 0 : (Number(r.discount_amount) || 0)))
-      const retAmt = Number(r.return_amount ?? r.math_check?.return_less_detected) || 0
       const pCash = Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0
       const pOnline = Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0
       if ((pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(totAmt - retAmt - pCash - pOnline) > 1) return false

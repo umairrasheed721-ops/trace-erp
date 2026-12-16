@@ -30,6 +30,7 @@ export default function WholesaleBillBookTab({
   const [finalizingBill, setFinalizingBill] = useState(null) // bill object
   const [finForm, setFinForm] = useState({
     bill_date: '',
+    bill_category: 'sale',
     payment_terms: 'credit',
     party_id: '',
     total_amount: '',
@@ -128,12 +129,19 @@ export default function WholesaleBillBookTab({
   }
 
   const openFinalizeModal = (bill) => {
+    const isPureReturn = bill.bill_category === 'sale_return' || (Number(bill.total_amount) <= 0 && Number(bill.return_amount) > 0)
+    const prefillAmt = Number(bill.total_amount) > 0
+      ? String(bill.total_amount)
+      : Number(bill.return_amount) > 0
+        ? String(bill.return_amount)
+        : ''
     setFinalizingBill(bill)
     setFinForm({
       bill_date: bill.bill_date || selectedDate,
-      payment_terms: bill.payment_terms === 'cash' ? 'cash' : 'credit',
+      bill_category: isPureReturn ? 'sale_return' : 'sale',
+      payment_terms: isPureReturn ? 'credit' : (bill.payment_terms === 'cash' ? 'cash' : 'credit'),
       party_id: bill.party_id ? String(bill.party_id) : '',
-      total_amount: Number(bill.total_amount) > 0 ? String(bill.total_amount) : '',
+      total_amount: prefillAmt,
       paid_cash: '',
       paid_online: '',
       paid_online_ref: '',
@@ -159,9 +167,11 @@ export default function WholesaleBillBookTab({
         token,
         body: {
           bill_date: finForm.bill_date,
+          bill_category: finForm.bill_category === 'sale_return' ? 'sale_return' : 'sale',
           payment_terms: finForm.payment_terms,
           party_id: finForm.party_id ? Number(finForm.party_id) : null,
           total_amount: amt,
+          return_amount: 0,
           paid_cash: Number(finForm.paid_cash) || 0,
           paid_online: Number(finForm.paid_online) || 0,
           paid_online_ref: finForm.paid_online_ref.trim(),
@@ -289,19 +299,23 @@ export default function WholesaleBillBookTab({
     const pOnline = Number(headerFields.paid_online) || 0
     const retAmt = Number(headerFields.return_amount) || 0
     const isCreatingNew = Boolean(editingBill.is_new_direct)
-    const canFinalizeHold = editingBill.is_hold && Number(newTotal) > 0 && (headerFields.party_id || headerFields.payment_terms === 'cash')
+    const isPureReturn = Number(newTotal) <= 0 && retAmt > 0
+    const effectiveCategory = isPureReturn ? 'sale_return' : (editingBill.bill_category || 'sale')
+    const effectiveTotal = isPureReturn ? retAmt : (Number(newTotal) || 0)
+    const effectiveRetAmt = isPureReturn ? 0 : retAmt
+    const canFinalizeHold = editingBill.is_hold && effectiveTotal > 0 && (headerFields.party_id || headerFields.payment_terms === 'cash')
     const payload = {
       bill_number: String(headerFields.bill_number || editingBill.bill_number || '').trim(),
       bill_date: headerFields.bill_date || editingBill.bill_date,
-      bill_category: editingBill.bill_category || 'sale',
+      bill_category: effectiveCategory,
       payment_terms: headerFields.payment_terms || editingBill.payment_terms || 'credit',
       party_id: headerFields.party_id ? Number(headerFields.party_id) : null,
       party_snapshot_name: !headerFields.party_id ? (headerFields.party_name_raw || '') : '',
       customer_phone: headerFields.phone || '',
-      total_amount: Number(newTotal) || 0,
+      total_amount: effectiveTotal,
       extra_charges: Number(updatedMc?.extra_charges_detected) || 0,
       discount_amount: Number(updatedMc?.discount_less_detected) || 0,
-      return_amount: retAmt,
+      return_amount: effectiveRetAmt,
       paid_cash: pCash,
       paid_online: pOnline,
       paid_online_ref: headerFields.paid_online_ref || '',
@@ -319,11 +333,13 @@ export default function WholesaleBillBookTab({
         body: payload
       })
       addToast(
-        isCreatingNew
-          ? `✅ Bill #${payload.bill_number} save ho kar Ledger mein post ho gaya!`
-          : canFinalizeHold
-            ? `✅ Bill #${payload.bill_number} finalized aur Ledger mein post ho gaya!`
-            : `✅ Bill #${payload.bill_number} & Ledger update ho gaya!`,
+        isPureReturn
+          ? `↩️ Sales Return #${payload.bill_number} (-${fmtRs(effectiveTotal)}) Khate mein post ho gaya!`
+          : isCreatingNew
+            ? `✅ Bill #${payload.bill_number} save ho kar Ledger mein post ho gaya!`
+            : canFinalizeHold
+              ? `✅ Bill #${payload.bill_number} finalized aur Ledger mein post ho gaya!`
+              : `✅ Bill #${payload.bill_number} & Ledger update ho gaya!`,
         'success'
       )
       setEditingBill(null)
@@ -1647,11 +1663,22 @@ export default function WholesaleBillBookTab({
       {finalizingBill && (
         <div onClick={() => setFinalizingBill(null)} style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <form onSubmit={handleFinalizeSubmit} onClick={(e) => e.stopPropagation()} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h3 style={{ margin: 0, fontSize: '1rem' }}>✅ Finalize & Post Bill #{finalizingBill.bill_number}</h3>
+            <h3 style={{ margin: 0, fontSize: '1rem' }}>
+              {finForm.bill_category === 'sale_return'
+                ? `↩️ Finalize & Post Sales Return #${finalizingBill.bill_number}`
+                : `✅ Finalize & Post Bill #${finalizingBill.bill_number}`}
+            </h3>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Final Bill Date *</label>
-                <input type="date" className="form-input" required value={finForm.bill_date} onChange={(e) => setFinForm({ ...finForm, bill_date: e.target.value })} />
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill Type *</label>
+                <select
+                  className="form-select"
+                  value={finForm.bill_category || 'sale'}
+                  onChange={(e) => setFinForm({ ...finForm, bill_category: e.target.value })}
+                >
+                  <option value="sale">🧾 Sales Bill (+Lene)</option>
+                  <option value="sale_return">↩️ Sales Return / Wapsi (-Jama)</option>
+                </select>
               </div>
               <div>
                 <label className="form-label" style={{ fontSize: '0.72rem' }}>Terms *</label>
@@ -1662,6 +1689,10 @@ export default function WholesaleBillBookTab({
               </div>
             </div>
             <div>
+              <label className="form-label" style={{ fontSize: '0.72rem' }}>Final Bill Date *</label>
+              <input type="date" className="form-input" required value={finForm.bill_date} onChange={(e) => setFinForm({ ...finForm, bill_date: e.target.value })} />
+            </div>
+            <div>
               <label className="form-label" style={{ fontSize: '0.72rem' }}>Party {finForm.payment_terms === 'credit' ? '*' : '(Optional)'}</label>
               <WholesalePartySearchSelect
                 parties={parties}
@@ -1670,25 +1701,33 @@ export default function WholesaleBillBookTab({
                 onChange={(val) => setFinForm({ ...finForm, party_id: val })}
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: finForm.bill_category === 'sale_return' ? '1fr' : '1fr 1fr 1fr', gap: 8 }}>
               <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Total Amount *</label>
+                <label className="form-label" style={{ fontSize: '0.72rem', color: finForm.bill_category === 'sale_return' ? '#e11d48' : undefined }}>
+                  {finForm.bill_category === 'sale_return' ? '↩️ Wapsi / Return Amount * (-Jama)' : 'Total Amount *'}
+                </label>
                 <input type="number" min="1" step="any" className="form-input" required value={finForm.total_amount} onChange={(e) => setFinForm({ ...finForm, total_amount: e.target.value })} />
               </div>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Cash Paid</label>
-                <input type="number" min="0" step="any" className="form-input" value={finForm.paid_cash} onChange={(e) => setFinForm({ ...finForm, paid_cash: e.target.value })} />
-              </div>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Online Paid</label>
-                <input type="number" min="0" step="any" className="form-input" value={finForm.paid_online} onChange={(e) => setFinForm({ ...finForm, paid_online: e.target.value })} />
-              </div>
+              {finForm.bill_category !== 'sale_return' && (
+                <>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Cash Paid</label>
+                    <input type="number" min="0" step="any" className="form-input" value={finForm.paid_cash} onChange={(e) => setFinForm({ ...finForm, paid_cash: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Online Paid</label>
+                    <input type="number" min="0" step="any" className="form-input" value={finForm.paid_online} onChange={(e) => setFinForm({ ...finForm, paid_online: e.target.value })} />
+                  </div>
+                </>
+              )}
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.72rem' }}>Online Ref (MR/MA)</label>
-                <input className="form-input" placeholder="Optional" value={finForm.paid_online_ref} onChange={(e) => setFinForm({ ...finForm, paid_online_ref: e.target.value })} />
-              </div>
+            <div style={{ display: 'grid', gridTemplateColumns: finForm.bill_category === 'sale_return' ? '1fr' : '1fr 1fr', gap: 8 }}>
+              {finForm.bill_category !== 'sale_return' && (
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Online Ref (MR/MA)</label>
+                  <input className="form-input" placeholder="Optional" value={finForm.paid_online_ref} onChange={(e) => setFinForm({ ...finForm, paid_online_ref: e.target.value })} />
+                </div>
+              )}
               <div>
                 <label className="form-label" style={{ fontSize: '0.72rem' }}>Note</label>
                 <input className="form-input" value={finForm.notes} onChange={(e) => setFinForm({ ...finForm, notes: e.target.value })} />
@@ -1718,8 +1757,17 @@ export default function WholesaleBillBookTab({
               </label>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setFinalizingBill(null)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={savingFin} style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}>
-                  {savingFin ? 'Posting...' : '✅ Finalize & Post'}
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={savingFin}
+                  style={{
+                    background: finForm.bill_category === 'sale_return' ? '#e11d48' : '#16a34a',
+                    borderColor: finForm.bill_category === 'sale_return' ? '#e11d48' : '#16a34a',
+                    fontWeight: 700
+                  }}
+                >
+                  {savingFin ? 'Posting...' : finForm.bill_category === 'sale_return' ? '↩️ Finalize Return' : '✅ Finalize & Post'}
                 </button>
               </div>
             </div>

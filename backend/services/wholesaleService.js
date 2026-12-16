@@ -910,7 +910,7 @@ function createBill(payload, actor = '') {
 
   const isVoid = payload.is_void ? 1 : 0;
   const isHold = !isVoid && payload.is_hold ? 1 : 0;
-  const category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
+  let category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : 'sale';
 
@@ -929,10 +929,17 @@ function createBill(payload, actor = '') {
     }
   }
   const requestedTerms = isVoid ? 'cash' : (payload.payment_terms === 'cash' ? 'cash' : 'credit');
-  const amount = isVoid ? 0 : Math.max(0, Number(payload.total_amount) || 0);
-  const returnAmount = isVoid ? 0 : Math.max(0, Number(payload.return_amount) || 0);
+  let amount = isVoid ? 0 : Math.max(0, Number(payload.total_amount) || 0);
+  let returnAmount = isVoid ? 0 : Math.max(0, Number(payload.return_amount) || 0);
   let paidCash = Math.max(0, Number(payload.paid_cash) || 0);
   let paidOnline = Math.max(0, Number(payload.paid_online) || 0);
+
+  // Auto-promote Pure Maal Wapsi (Sale = 0, Return > 0) to standalone sale_return so it never fails or sticks on Hold
+  if (!isVoid && !isHold && category === 'sale' && amount <= 0 && returnAmount > 0) {
+    category = 'sale_return';
+    amount = returnAmount;
+    returnAmount = 0;
+  }
 
   if (!isVoid && !isHold && (!Number.isFinite(amount) || amount <= 0)) {
     throw new Error('Bill amount 0 se bari honi chahiye');
@@ -1094,19 +1101,27 @@ function updateBill(id, payload, actor = '') {
 
   const isVoid = payload.is_void !== undefined ? (payload.is_void ? 1 : 0) : Number(existing.is_void || 0);
   const isHold = isVoid ? 0 : (payload.is_hold !== undefined ? (payload.is_hold ? 1 : 0) : Number(existing.is_hold || 0));
-  const category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
+  let category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : existing.bill_category;
   const requestedTerms = payload.payment_terms
     ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
     : existing.payment_terms;
 
-  const amount = isVoid
+  let amount = isVoid
     ? 0
     : (payload.total_amount !== undefined ? Math.max(0, Number(payload.total_amount) || 0) : Number(existing.total_amount));
-  const returnAmount = isVoid ? 0 : (payload.return_amount !== undefined ? Math.max(0, Number(payload.return_amount) || 0) : Number(existing.return_amount || 0));
+  let returnAmount = isVoid ? 0 : (payload.return_amount !== undefined ? Math.max(0, Number(payload.return_amount) || 0) : Number(existing.return_amount || 0));
   let paidCash = payload.paid_cash !== undefined ? Math.max(0, Number(payload.paid_cash) || 0) : Number(existing.paid_cash || 0);
   let paidOnline = payload.paid_online !== undefined ? Math.max(0, Number(payload.paid_online) || 0) : Number(existing.paid_online || 0);
+
+  // Auto-promote Pure Maal Wapsi (Sale = 0, Return > 0) to standalone sale_return when finalized/active
+  if (!isVoid && !isHold && category === 'sale' && amount <= 0 && returnAmount > 0) {
+    category = 'sale_return';
+    amount = returnAmount;
+    returnAmount = 0;
+  }
+
   if (!isVoid && !isHold && (!Number.isFinite(amount) || amount <= 0)) {
     throw new Error('Valid amount enter karein');
   }
@@ -1181,7 +1196,11 @@ function updateBill(id, payload, actor = '') {
     saveBillLineItems(billId, payload.line_items);
   }
 
-  // ↩️ Upsert linked Maal Wapsi / Sale Return if return_amount > 0
+  // ↩️ Upsert linked Maal Wapsi / Sale Return if return_amount > 0; clean stale linked -RET row if converted to standalone sale_return
+  if (category === 'sale_return' || isVoid || isHold || returnAmount <= 0) {
+    const staleRetNo = `${billNumber}-RET`;
+    db.prepare(`DELETE FROM wholesale_bills WHERE bill_category = 'sale_return' AND UPPER(TRIM(bill_number)) = UPPER(?)`).run(staleRetNo);
+  }
   if (!isVoid && !isHold && partyId && category === 'sale' && returnAmount > 0) {
     const retBillNo = `${billNumber}-RET`;
     const existingRet = db.prepare(`SELECT id FROM wholesale_bills WHERE bill_category = 'sale_return' AND UPPER(TRIM(bill_number)) = UPPER(?) LIMIT 1`).get(retBillNo);
@@ -3516,7 +3535,22 @@ function finalizeBill(id, payload = {}, actor = '') {
   const paymentTerms = payload.payment_terms
     ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
     : existing.payment_terms;
-  const amount = payload.total_amount !== undefined ? Number(payload.total_amount) : Number(existing.total_amount);
+  let nextCategory = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
+    ? payload.bill_category
+    : (existing.bill_category || 'sale');
+  let amount = payload.total_amount !== undefined ? Number(payload.total_amount) : Number(existing.total_amount);
+  let nextReturnAmount = payload.return_amount !== undefined ? Math.max(0, Number(payload.return_amount) || 0) : Math.max(0, Number(existing.return_amount) || 0);
+
+  // Auto-promote Pure Maal Wapsi Hold Bill (Sale = 0, Return > 0) into standalone sale_return on finalize
+  if (nextCategory === 'sale' && (!Number.isFinite(amount) || amount <= 0) && nextReturnAmount > 0) {
+    nextCategory = 'sale_return';
+    amount = nextReturnAmount;
+    nextReturnAmount = 0;
+  }
+  if (nextCategory === 'sale_return') {
+    nextReturnAmount = 0;
+  }
+
   if (!Number.isFinite(amount) || amount <= 0) {
     throw new Error('Finalize karne ke liye valid amount (0 se bari) enter karein');
   }
@@ -3543,21 +3577,28 @@ function finalizeBill(id, payload = {}, actor = '') {
     : (existing.extra_photos || '[]');
   db.prepare(`
     UPDATE wholesale_bills
-    SET bill_date = ?, payment_terms = ?, party_id = ?, party_snapshot_name = ?,
-        total_amount = ?, is_hold = 0, finalized_at = datetime('now', '+5 hours'),
+    SET bill_date = ?, bill_category = ?, payment_terms = ?, party_id = ?, party_snapshot_name = ?,
+        total_amount = ?, return_amount = ?, is_hold = 0, finalized_at = datetime('now', '+5 hours'),
         photo_url = ?, extra_photos = ?, notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
     billDate,
+    nextCategory,
     paymentTerms,
     partyId,
     partySnapshot,
     Math.round(amount * 100) / 100,
+    Math.round(nextReturnAmount * 100) / 100,
     String((payload.photo_url !== undefined && payload.photo_url !== '') ? payload.photo_url : (existing.photo_url || '')).trim(),
     nextFinExtraPhotosJson,
     String(payload.notes ?? existing.notes).trim(),
     billId
   );
+
+  // Prevent double return credit if finalized as standalone sale_return
+  if (nextCategory === 'sale_return' && existing.bill_number) {
+    db.prepare(`DELETE FROM wholesale_bills WHERE bill_category = 'sale_return' AND UPPER(TRIM(bill_number)) = UPPER(?)`).run(`${String(existing.bill_number).trim()}-RET`);
+  }
 
   // Split Cash/Online payment if collected on finalization (merges with existing Day Book rows)
   const paidCash = payload.paid_cash !== undefined ? Math.max(0, Number(payload.paid_cash) || 0) : Math.max(0, Number(existing.paid_cash) || 0);
@@ -3568,7 +3609,7 @@ function finalizeBill(id, payload = {}, actor = '') {
     billNumber: existing.bill_number,
     partyId,
     paymentTerms,
-    category: existing.bill_category,
+    category: nextCategory,
     isVoid: 0,
     isHold: 0,
     paidCash,
