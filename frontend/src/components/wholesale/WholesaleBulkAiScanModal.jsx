@@ -504,6 +504,112 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Saved / Already Posted Working Summary Banner (when editing an existing DB bill) */}
+            {data?.bill_id && data?.saved_snapshot && (() => {
+              const snap = data.saved_snapshot
+              const isRet = snap.bill_category === 'sale_return'
+              const isHoldBill = Boolean(snap.is_hold)
+              const isVoidBill = Boolean(snap.is_void)
+              const netAfterRet = Math.max(0, (snap.total_amount || 0) - (snap.return_amount || 0))
+              const totalPaid = (snap.paid_cash || 0) + (snap.paid_online || 0)
+              const baqaya = Math.max(0, Math.round((netAfterRet - totalPaid) * 100) / 100)
+              const bannerTheme = isVoidBill
+                ? { bg: 'rgba(148,163,184,0.12)', border: 'rgba(148,163,184,0.45)', titleColor: 'var(--text-secondary)', title: '🚫 VOID / CANCELLED BILL' }
+                : isHoldBill
+                  ? { bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.48)', titleColor: '#d97706', title: '⏳ CURRENTLY ON HOLD (Khate mein post nahi hua)' }
+                  : isRet
+                    ? { bg: 'rgba(225,29,72,0.1)', border: 'rgba(225,29,72,0.42)', titleColor: '#e11d48', title: '↩️ ALREADY POSTED AS SALES RETURN / WAPSI' }
+                    : { bg: 'rgba(16,185,129,0.1)', border: 'rgba(16,185,129,0.42)', titleColor: '#10b981', title: '✅ ALREADY SAVED & POSTED IN KHATA' }
+              return (
+                <div
+                  style={{
+                    background: bannerTheme.bg,
+                    border: `1px solid ${bannerTheme.border}`,
+                    borderRadius: 10,
+                    padding: '10px 13px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <span style={{ fontSize: '0.77rem', fontWeight: 900, color: bannerTheme.titleColor }}>
+                      {bannerTheme.title}
+                    </span>
+                    {!isVoidBill && !isHoldBill && (
+                      <span
+                        style={{
+                          fontSize: '0.68rem',
+                          fontWeight: 800,
+                          padding: '2px 8px',
+                          borderRadius: 99,
+                          background: snap.is_verified ? 'rgba(16,185,129,0.18)' : 'rgba(59,130,246,0.16)',
+                          color: snap.is_verified ? '#10b981' : '#2563eb',
+                          border: `1px solid ${snap.is_verified ? 'rgba(16,185,129,0.45)' : 'rgba(59,130,246,0.45)'}`
+                        }}
+                      >
+                        {snap.is_verified ? `🛡️ Admin Verified${snap.verified_by ? ` (${snap.verified_by})` : ''}` : '🔍 Unverified'}
+                      </span>
+                    )}
+                  </div>
+
+                  {!isVoidBill && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: '0.72rem', fontWeight: 700 }}>
+                      <span style={{ padding: '2px 8px', borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border)', color: isRet ? '#e11d48' : 'var(--text-primary)' }}>
+                        {isRet ? `Return: -${fmtRs(snap.total_amount)}` : `Saved Bill: ${fmtRs(snap.total_amount)}`}
+                      </span>
+                      <span style={{ padding: '2px 8px', borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                        {snap.payment_terms === 'cash' ? '💵 Cash Bill' : '📒 Credit / Khata'}
+                      </span>
+                      {snap.discount_amount > 0 && (
+                        <span style={{ padding: '2px 8px', borderRadius: 6, background: 'rgba(245,158,11,0.14)', color: '#d97706' }}>
+                          🏷️ Discount: -{fmtRs(snap.discount_amount)}
+                        </span>
+                      )}
+                      {snap.extra_charges > 0 && (
+                        <span style={{ padding: '2px 8px', borderRadius: 6, background: 'rgba(99,102,241,0.14)', color: '#6366f1' }}>
+                          ➕ Extra: +{fmtRs(snap.extra_charges)}
+                        </span>
+                      )}
+                      {snap.return_amount > 0 && (
+                        <span style={{ padding: '2px 8px', borderRadius: 6, background: 'rgba(225,29,72,0.12)', color: '#e11d48' }}>
+                          ↩️ Wapsi: -{fmtRs(snap.return_amount)}
+                        </span>
+                      )}
+                      {snap.paid_cash > 0 && (
+                        <span style={{ padding: '2px 8px', borderRadius: 6, background: 'rgba(34,197,94,0.14)', color: 'var(--green)' }}>
+                          💵 Cash Paid: {fmtRs(snap.paid_cash)}
+                        </span>
+                      )}
+                      {snap.paid_online > 0 && (
+                        <span style={{ padding: '2px 8px', borderRadius: 6, background: 'rgba(59,130,246,0.14)', color: '#2563eb' }}>
+                          🏦 Online Paid: {fmtRs(snap.paid_online)}{snap.paid_online_ref ? ` (${snap.paid_online_ref})` : ''}
+                        </span>
+                      )}
+                      {!isRet && !isHoldBill && (
+                        <span
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: 6,
+                            background: baqaya <= 1 ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)',
+                            color: baqaya <= 1 ? '#10b981' : '#d97706'
+                          }}
+                        >
+                          {baqaya <= 1 ? '✅ Rs. 0 Settled' : `⏳ Baqaya: ${fmtRs(baqaya)} Lene`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)' }}>
+                    {isHoldBill
+                      ? 'Yeh bill abhi Hold par hai — details verify kar ke neeche se Finalize / Save karein.'
+                      : 'Pehlay ki saved working neeche loaded hai — dubara entry ki zaroorat nahi, sirf koi change karna ho tab Save dabayein.'}
+                  </div>
+                </div>
+              )
+            })()}
+
             {/* Editable Bill Header Details */}
             <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 14px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: 10 }}>
               <div>
@@ -1129,9 +1235,13 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 className="btn btn-primary"
                 onClick={handleApply}
                 disabled={computed.grossSaleTotal <= 0 && computed.ret <= 0}
-                style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                style={{ background: data?.bill_category === 'sale_return' ? '#e11d48' : '#16a34a', borderColor: data?.bill_category === 'sale_return' ? '#e11d48' : '#16a34a', fontWeight: 700 }}
               >
-                ✅ Apply Changes ({fmtRs(computed.grossSaleTotal)}{computed.ret > 0 ? ` − Wapsi ${fmtRs(computed.ret)}` : ''})
+                {data?.bill_id && !data?.is_hold
+                  ? data?.bill_category === 'sale_return'
+                    ? `💾 Save Return Updates (-${fmtRs(computed.grossSaleTotal)})`
+                    : `💾 Save Updates (${fmtRs(computed.grossSaleTotal)}${computed.ret > 0 ? ` − Wapsi ${fmtRs(computed.ret)}` : ''})`
+                  : `✅ Apply Changes (${fmtRs(computed.grossSaleTotal)}${computed.ret > 0 ? ` − Wapsi ${fmtRs(computed.ret)}` : ''})`}
               </button>
             )}
           </div>

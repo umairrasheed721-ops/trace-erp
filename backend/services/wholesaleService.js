@@ -795,13 +795,109 @@ function attachLineItemsToBills(bills) {
     byBill.get(r.bill_id).push(r);
   }
 
+  // Batch-enrich linked -RET returns and linked Day Book IN payments so Edit view restores exact posted working
+  const distinctDates = Array.from(new Set(bills.map((b) => String(b.bill_date || '').trim()).filter(Boolean)));
+  const linkedRetMap = new Map(); // UPPER(baseBillNo) -> amount
+  const linkedPayMap = new Map(); // `${date}|${cleanBillNo}` -> { cash, online, ref }
+
+  if (distinctDates.length > 0 && distinctDates.length <= 120) {
+    const datePh = distinctDates.map(() => '?').join(',');
+    try {
+      const retRows = db.prepare(`
+        SELECT bill_number, total_amount
+        FROM wholesale_bills
+        WHERE bill_category = 'sale_return'
+          AND COALESCE(is_void, 0) = 0
+          AND bill_number LIKE '%-RET'
+          AND bill_date IN (${datePh})
+      `).all(...distinctDates);
+      for (const rr of retRows) {
+        const base = String(rr.bill_number || '').replace(/-RET$/i, '').trim().toUpperCase();
+        if (base) linkedRetMap.set(base, (linkedRetMap.get(base) || 0) + (Number(rr.total_amount) || 0));
+      }
+
+      const dbRows = db.prepare(`
+        SELECT entry_date, party_id, payment_mode, amount, reference_no, description
+        FROM wholesale_daybook
+        WHERE direction = 'in'
+          AND payment_mode IN ('cash', 'online')
+          AND entry_date IN (${datePh})
+        ORDER BY id ASC
+      `).all(...distinctDates);
+      for (const dr of dbRows) {
+        const bNo = extractBillNoFromDayBookText(dr.description, dr.reference_no, Boolean(dr.party_id));
+        if (!bNo) continue;
+        const key = `${dr.entry_date}|${bNo}`;
+        if (!linkedPayMap.has(key)) linkedPayMap.set(key, { cash: 0, online: 0, ref: '' });
+        const acc = linkedPayMap.get(key);
+        const amt = Number(dr.amount) || 0;
+        if (dr.payment_mode === 'online') {
+          acc.online = Math.round((acc.online + amt) * 100) / 100;
+          const rStr = String(dr.reference_no || '').trim();
+          if (rStr && !/^Bill\s*#/i.test(rStr) && !acc.ref) acc.ref = rStr;
+        } else {
+          acc.cash = Math.round((acc.cash + amt) * 100) / 100;
+        }
+      }
+    } catch (_) {
+      // Non-fatal enrichment fallback
+    }
+  }
+
   return bills.map((b) => {
     const extra = parseExtraPhotos(b.extra_photos);
+    const items = byBill.get(b.id) || [];
+    const cleanNo = String(b.bill_number || '').trim();
+    const linkedRet = linkedRetMap.get(cleanNo.toUpperCase()) || 0;
+    const linkedPay = linkedPayMap.get(`${b.bill_date}|${cleanNo}`) || { cash: 0, online: 0, ref: '' };
+
+    const linesSum = Math.round(items.reduce((sum, l) => {
+      const q = Number(l.qty);
+      const r = Number(l.rate);
+      const hasQR = Number.isFinite(q) && Number.isFinite(r) && q > 0 && r > 0;
+      const lineVal = hasQR ? Math.round(q * r * 100) / 100 : (Number(l.written_amount) || Number(l.expected_amount) || 0);
+      return sum + lineVal;
+    }, 0) * 100) / 100;
+
+    const savedTotal = Number(b.total_amount) || 0;
+    let effDiscount = Number(b.discount_amount) || 0;
+    let effExtra = Number(b.extra_charges) || 0;
+    const effReturn = Number(b.return_amount) > 0 ? Number(b.return_amount) : linkedRet;
+    const effPaidCash = Number(b.paid_cash) > 0 ? Number(b.paid_cash) : linkedPay.cash;
+    const effPaidOnline = Number(b.paid_online) > 0 ? Number(b.paid_online) : linkedPay.online;
+    const effPaidOnlineRef = String(b.paid_online_ref || '').trim() || linkedPay.ref;
+
+    // For legacy bills saved before Migration #19 where discount/extra column stayed 0 while line_items sum differs from saved total:
+    if (
+      b.bill_category === 'sale' &&
+      Number(b.is_void || 0) === 0 &&
+      Number(b.is_hold || 0) === 0 &&
+      items.length > 0 &&
+      savedTotal > 0 &&
+      effDiscount === 0 &&
+      effExtra === 0 &&
+      effReturn === 0
+    ) {
+      const diff = Math.round((linesSum - savedTotal) * 100) / 100;
+      if (diff > 1) {
+        effDiscount = diff;
+      } else if (diff < -1) {
+        effExtra = Math.abs(diff);
+      }
+    }
+
     return {
       ...b,
       extra_photos: extra,
       all_photos: buildAllPhotos(b.photo_url, extra),
-      line_items: byBill.get(b.id) || []
+      line_items: items,
+      saved_lines_sum: linesSum,
+      effective_discount_amount: effDiscount,
+      effective_extra_charges: effExtra,
+      effective_return_amount: effReturn,
+      effective_paid_cash: effPaidCash,
+      effective_paid_online: effPaidOnline,
+      effective_paid_online_ref: effPaidOnlineRef
     };
   });
 }

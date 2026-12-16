@@ -264,6 +264,27 @@ export default function WholesaleBillBookTab({
   const openEditModal = (b) => {
     if (!b?.id) return
     const items = Array.isArray(b.line_items) ? b.line_items : []
+    const savedTotal = Number(b.total_amount) || 0
+    const effExtra = Number(b.effective_extra_charges ?? b.extra_charges) || 0
+    const effDiscount = Number(b.effective_discount_amount ?? b.discount_amount) || 0
+    const effReturn = Number(b.effective_return_amount ?? b.return_amount) || 0
+    let effPaidCash = Number(b.effective_paid_cash ?? b.paid_cash) || 0
+    const effPaidOnline = Number(b.effective_paid_online ?? b.paid_online) || 0
+    const effOnlineRef = String(b.effective_paid_online_ref ?? b.paid_online_ref ?? '').trim()
+
+    // For settled Cash Sale bills with zero split Day Book entry, reflect full Cash Paid so Edit doesn't look unpaid
+    const isSettledCashSale =
+      (b.bill_category || 'sale') === 'sale' &&
+      b.payment_terms === 'cash' &&
+      !b.is_void &&
+      !b.is_hold &&
+      savedTotal > 0 &&
+      effPaidCash === 0 &&
+      effPaidOnline === 0
+    if (isSettledCashSale) {
+      effPaidCash = savedTotal
+    }
+
     setEditingBill({
       bill_id: b.id,
       bill_number: String(b.bill_number || ''),
@@ -279,16 +300,35 @@ export default function WholesaleBillBookTab({
       all_photos: Array.isArray(b.all_photos) && b.all_photos.length > 0 ? b.all_photos : (b.photo_url ? [b.photo_url] : []),
       is_void: Boolean(b.is_void),
       is_hold: Boolean(b.is_hold),
+      is_verified: Boolean(b.is_verified),
+      verified_by: b.verified_by || '',
+      saved_snapshot: {
+        total_amount: savedTotal,
+        lines_sum: Number(b.saved_lines_sum) || 0,
+        extra_charges: effExtra,
+        discount_amount: effDiscount,
+        return_amount: effReturn,
+        paid_cash: effPaidCash,
+        paid_online: effPaidOnline,
+        paid_online_ref: effOnlineRef,
+        payment_terms: b.payment_terms || 'credit',
+        bill_category: b.bill_category || 'sale',
+        is_void: Boolean(b.is_void),
+        is_hold: Boolean(b.is_hold),
+        is_verified: Boolean(b.is_verified),
+        verified_by: b.verified_by || '',
+        settled_cash_auto: isSettledCashSale
+      },
       math_check: {
         line_checks: items,
-        extra_charges_detected: Number(b.extra_charges) || 0,
-        discount_less_detected: Number(b.discount_amount) || 0,
-        return_less_detected: Number(b.return_amount) || 0,
-        cash_paid_detected: Number(b.paid_cash) || 0,
-        online_paid_detected: Number(b.paid_online) || 0,
-        online_ref_detected: b.paid_online_ref || '',
-        written_new_bill_total: Number(b.total_amount) || 0,
-        calculated_new_bill_total: Number(b.total_amount) || 0
+        extra_charges_detected: effExtra,
+        discount_less_detected: effDiscount,
+        return_less_detected: effReturn,
+        cash_paid_detected: effPaidCash,
+        online_paid_detected: effPaidOnline,
+        online_ref_detected: effOnlineRef,
+        written_new_bill_total: savedTotal,
+        calculated_new_bill_total: savedTotal
       }
     })
   }
