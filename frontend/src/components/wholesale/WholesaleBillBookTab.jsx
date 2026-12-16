@@ -830,23 +830,32 @@ export default function WholesaleBillBookTab({
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
           {[
             { id: 'all', label: `All (${data?.slots?.length || 0})` },
-            { id: 'unverified', label: `⏳ Unverified (${verifyStats.unverified || 0})` },
-            { id: 'verified', label: `🛡️ Verified (${verifyStats.verified || 0})` },
+            { id: 'unverified', label: `🔍 Unverified (${verifyStats.unverified || 0})`, accent: '#2563eb', softBg: 'rgba(59,130,246,0.12)', softBorder: 'rgba(59,130,246,0.45)' },
+            { id: 'verified', label: `🛡️ Verified (${verifyStats.verified || 0})`, accent: '#10b981', softBg: 'rgba(16,185,129,0.12)', softBorder: 'rgba(16,185,129,0.45)' },
             { id: 'hold', label: `⏳ Hold (${stats.hold_count || 0})` },
             { id: 'missing', label: `⚠️ Missing (${stats.missing_count || 0})` },
             { id: 'final', label: `✅ Final (${stats.final_count || 0})` },
             { id: 'void', label: `🚫 Void (${stats.void_count || 0})` },
             { id: 'duplicate', label: `🟣 Duplicate (${stats.duplicate_count || 0})` }
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              className={`btn btn-sm ${statusFilter === f.id ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setStatusFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
+          ].map((f) => {
+            const isActive = statusFilter === f.id
+            const customStyle = f.accent
+              ? isActive
+                ? { background: f.accent, borderColor: f.accent, color: '#fff' }
+                : { background: f.softBg, borderColor: f.softBorder, color: f.accent }
+              : undefined
+            return (
+              <button
+                key={f.id}
+                type="button"
+                className={`btn btn-sm ${isActive ? 'btn-primary' : 'btn-secondary'}`}
+                style={customStyle}
+                onClick={() => setStatusFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            )
+          })}
         </div>
 
         {/* Serial Grid (Date-Wise Grouped or Flat) */}
@@ -856,15 +865,25 @@ export default function WholesaleBillBookTab({
           <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-muted)' }}>Is filter/date range mein koi bill serial nahi mila.</div>
         ) : (() => {
           const renderSlotCard = (s, inferredDate = '') => {
-            const st = slotColors[s.status] || slotColors.final
+            const baseSt = slotColors[s.status] || slotColors.final
             const b = s.bills?.[0]
+            const isFinalUnverified = s.status === 'final' && b && Number(b.is_verified) !== 1
+            const st = isFinalUnverified
+              ? {
+                  bg: 'rgba(59,130,246,0.12)',
+                  border: 'rgba(59,130,246,0.72)',
+                  color: '#2563eb',
+                  icon: '🔍',
+                  dashed: true
+                }
+              : baseSt
             const targetGapDate = inferredDate && inferredDate !== 'unassigned' ? inferredDate : selectedDate
             return (
               <div
                 key={s.bill_no}
                 style={{
                   background: st.bg,
-                  border: `1px solid ${st.border}`,
+                  border: st.dashed ? `1.5px dashed ${st.border}` : `1px solid ${st.border}`,
                   borderRadius: 8,
                   padding: '8px 9px',
                   fontSize: '0.74rem',
@@ -941,6 +960,44 @@ export default function WholesaleBillBookTab({
                       b.party_name || 'Walk-in'
                     )}
                     <div style={{ color: 'var(--text-muted)' }}>{fmtDate(b.bill_date)} • {b.total_amount > 0 ? fmtRs(b.total_amount) : s.status.toUpperCase()}</div>
+                    {isFinalUnverified && (
+                      <div style={{ marginTop: 4 }}>
+                        {(isAdmin || isSuperAdmin) ? (
+                          <button
+                            type="button"
+                            disabled={verifyingBillId === b.id}
+                            onClick={() => handleToggleBillVerify(b)}
+                            style={{
+                              width: '100%',
+                              fontSize: '0.64rem',
+                              padding: '2px 6px',
+                              borderRadius: 5,
+                              border: '1px solid rgba(37,99,235,0.55)',
+                              background: 'rgba(37,99,235,0.16)',
+                              color: '#2563eb',
+                              cursor: 'pointer',
+                              fontWeight: 800
+                            }}
+                          >
+                            {verifyingBillId === b.id ? '⏳...' : '☑️ Verify Bill'}
+                          </button>
+                        ) : (
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              fontSize: '0.62rem',
+                              padding: '1px 6px',
+                              borderRadius: 4,
+                              background: 'rgba(37,99,235,0.15)',
+                              color: '#2563eb',
+                              fontWeight: 800
+                            }}
+                          >
+                            🔍 Unverified
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div style={{ fontSize: '0.67rem', color: 'var(--red)', fontWeight: 600 }}>Not Entered</div>
@@ -1041,8 +1098,8 @@ export default function WholesaleBillBookTab({
                   <div
                     key={g.date}
                     style={{
-                      border: isDayFullyVerified ? '1px solid rgba(16,185,129,0.45)' : '1px solid var(--border)',
-                      borderLeft: isDayFullyVerified ? '4px solid #10b981' : isDayPartialVerified ? '4px solid #f59e0b' : '1px solid var(--border)',
+                      border: isDayFullyVerified ? '1px solid rgba(16,185,129,0.45)' : vInfo.verifiableCount > 0 ? '1px solid rgba(59,130,246,0.38)' : '1px solid var(--border)',
+                      borderLeft: isDayFullyVerified ? '4px solid #10b981' : vInfo.verifiableCount > 0 ? '4px solid #2563eb' : '1px solid var(--border)',
                       borderRadius: 10,
                       overflow: 'hidden',
                       background: 'rgba(255,255,255,0.01)'
@@ -1114,15 +1171,15 @@ export default function WholesaleBillBookTab({
                                 fontSize: '0.71rem',
                                 fontWeight: 800,
                                 cursor: verifyingDate === g.date ? 'wait' : 'pointer',
-                                border: isDayPartialVerified ? '1px solid rgba(245,158,11,0.55)' : '1px solid rgba(239,68,68,0.45)',
-                                background: isDayPartialVerified ? 'rgba(245,158,11,0.16)' : 'rgba(239,68,68,0.12)',
-                                color: isDayPartialVerified ? '#d97706' : 'var(--red)'
+                                border: '1px solid rgba(37,99,235,0.55)',
+                                background: 'rgba(59,130,246,0.15)',
+                                color: '#2563eb'
                               }}
                             >
                               {verifyingDate === g.date
                                 ? '⏳ Verifying...'
                                 : isDayPartialVerified
-                                  ? `🛡️ ${vInfo.verifiedCount}/${vInfo.verifiableCount} • Verify Rest`
+                                  ? `🔍 ${vInfo.verifiedCount}/${vInfo.verifiableCount} • Verify ${remainingUnverified} Left`
                                   : `☑️ Verify Day (0/${vInfo.verifiableCount})`}
                             </button>
                           ) : (
@@ -1133,14 +1190,14 @@ export default function WholesaleBillBookTab({
                                 borderRadius: 6,
                                 fontSize: '0.71rem',
                                 fontWeight: 800,
-                                border: isDayPartialVerified ? '1px solid rgba(245,158,11,0.45)' : '1px solid rgba(239,68,68,0.35)',
-                                background: isDayPartialVerified ? 'rgba(245,158,11,0.12)' : 'rgba(239,68,68,0.09)',
-                                color: isDayPartialVerified ? '#d97706' : 'var(--red)'
+                                border: '1px solid rgba(59,130,246,0.45)',
+                                background: 'rgba(59,130,246,0.12)',
+                                color: '#2563eb'
                               }}
                             >
                               {isDayPartialVerified
-                                ? `🛡️ ${vInfo.verifiedCount}/${vInfo.verifiableCount} Verified`
-                                : `⏳ Unverified (0/${vInfo.verifiableCount})`}
+                                ? `🔍 ${vInfo.verifiedCount}/${vInfo.verifiableCount} Verified`
+                                : `🔍 Unverified (0/${vInfo.verifiableCount})`}
                             </span>
                           )
                         )}
