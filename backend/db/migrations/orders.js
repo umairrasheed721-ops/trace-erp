@@ -1927,6 +1927,31 @@ module.exports = [
     } catch (e) {
       console.error('Migration #69 failed:', e.message);
     }
+  },
+
+  // 70. Inbound Confirmation Bridge Clicks queue (handles early Thank-You clicks before Shopify webhook sync)
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS inbound_confirm_clicks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          store_id INTEGER,
+          shop_domain TEXT,
+          shopify_order_id TEXT,
+          order_ref TEXT,
+          source TEXT NOT NULL,
+          clicked_at TEXT NOT NULL,
+          matched_order_id INTEGER,
+          user_agent TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_inbound_clicks_unmatched
+          ON inbound_confirm_clicks(matched_order_id, store_id, shopify_order_id);
+        CREATE INDEX IF NOT EXISTS idx_inbound_clicks_ref
+          ON inbound_confirm_clicks(matched_order_id, order_ref);
+      `);
+    } catch (e) {
+      console.error('Migration #70 failed:', e.message);
+    }
   }
 ];
 

@@ -37,6 +37,147 @@ function detectInboundConfirmSource(tags) {
   return null;
 }
 
+function nowPktSql() {
+  return new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+}
+
+/**
+ * Apply an inbound confirmation click (from Email button or Thank-You / Order Status bridge)
+ * to a local order row:
+ *  - Never writes to frozen store (1i7tnb-bb.myshopify.com / is_frozen = 1)
+ *  - Never downgrades Booked / In Transit / Delivered / Returned / Cancelled
+ *  - Upgrades Pending/empty untracked orders -> Confirmed + Ready to Book + Inbound tag
+ *  - Always attributes confirm_source ('inbound_email' | 'inbound_wa') on non-cancelled orders
+ */
+function applyInboundConfirmToOrder(orderRow, source = 'inbound_wa', clickedAt = null, { pushToShopify = true } = {}) {
+  if (!orderRow || !orderRow.id) return { applied: false, confirmed: false };
+  const normSource = source === 'inbound_email' ? 'inbound_email' : 'inbound_wa';
+  const stampAt = clickedAt || nowPktSql();
+
+  const store = orderRow.store_id
+    ? db.prepare('SELECT id, shop_domain, access_token, COALESCE(is_frozen, 0) AS is_frozen FROM stores WHERE id = ?').get(orderRow.store_id)
+    : null;
+  if (store && (Number(store.is_frozen) === 1 || isFrozenStore(store.shop_domain))) {
+    return { applied: false, confirmed: false, frozen: true };
+  }
+
+  const curStatus = lower(orderRow.delivery_status);
+  if (['cancelled', 'void', 'voided'].includes(curStatus)) {
+    return { applied: false, confirmed: false };
+  }
+
+  const inboundTag = normSource === 'inbound_email' ? 'Email Confirmed' : 'Inbound Confirmed';
+  const tagParts = String(orderRow.tags || '').split(',').map(t => t.trim()).filter(Boolean);
+  const addTagIfMissing = (tagName) => {
+    if (!tagParts.some(t => t.toLowerCase() === tagName.toLowerCase())) tagParts.push(tagName);
+  };
+  addTagIfMissing(inboundTag);
+
+  const isPendingUntracked = !isTracked(orderRow.tracking_number) && ['pending', ''].includes(curStatus);
+  if (isPendingUntracked) {
+    addTagIfMissing('Ready to Book');
+  }
+  const nextTags = tagParts.join(', ');
+
+  if (isPendingUntracked) {
+    db.prepare(`
+      UPDATE orders
+      SET delivery_status = 'Confirmed',
+          tags = ?,
+          confirm_source = ?,
+          confirmed_at = COALESCE(NULLIF(confirmed_at, ''), ?),
+          status_date = ?
+      WHERE id = ?
+        AND (delivery_status IS NULL OR TRIM(delivery_status) = '' OR LOWER(TRIM(delivery_status)) = 'pending')
+    `).run(nextTags, normSource, stampAt, stampAt, orderRow.id);
+  } else {
+    db.prepare(`
+      UPDATE orders
+      SET tags = ?,
+          confirm_source = CASE
+            WHEN LOWER(COALESCE(confirm_source, '')) IN ('inbound_email', 'inbound_wa') THEN confirm_source
+            ELSE ?
+          END,
+          confirmed_at = COALESCE(NULLIF(confirmed_at, ''), ?)
+      WHERE id = ?
+    `).run(nextTags, normSource, stampAt, orderRow.id);
+  }
+
+  try {
+    const { broadcast } = require('../sse');
+    broadcast('order_updated', { storeId: orderRow.store_id, shopifyOrderId: orderRow.shopify_order_id });
+  } catch (_) {}
+
+  // Non-blocking Shopify tag push so redirect latency stays <15ms
+  if (
+    pushToShopify &&
+    store &&
+    store.access_token &&
+    store.access_token !== 'PENDING' &&
+    store.shop_domain &&
+    !lower(store.shop_domain).endsWith('.local') &&
+    orderRow.shopify_order_id
+  ) {
+    const tenantId = tenantContext.getStore() || 'default';
+    const tagsToPush = isPendingUntracked ? ['Ready to Book', inboundTag] : [inboundTag];
+    setImmediate(() => {
+      tenantContext.run(tenantId, async () => {
+        try {
+          const { updateShopifyOrderTag } = require('../engines/shopify');
+          for (const t of tagsToPush) {
+            await updateShopifyOrderTag(store, orderRow.shopify_order_id, t, 'add').catch(() => {});
+          }
+        } catch (err) {
+          console.warn('[InboundBridge] Shopify tag sync warning:', err.message);
+        }
+      });
+    });
+  }
+
+  return { applied: true, confirmed: isPendingUntracked, source: normSource };
+}
+
+/**
+ * Resolve any unmatched early inbound click (e.g. customer clicked Thank-You button 2s after checkout
+ * before Shopify's orders/create webhook inserted the row into SQLite).
+ */
+function reconcilePendingInboundClicks(storeId, orderRow, { pushToShopify = true } = {}) {
+  if (!orderRow || !orderRow.id) return false;
+  try {
+    const hasTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='inbound_confirm_clicks'").get();
+    if (!hasTable) return false;
+
+    const cleanOid = String(orderRow.shopify_order_id || '').replace(/\D/g, '');
+    const cleanRef = String(orderRow.ref_number || '').trim().replace(/^#/, '').toUpperCase();
+    if (!cleanOid && !cleanRef) return false;
+
+    const click = db.prepare(`
+      SELECT id, source, clicked_at
+      FROM inbound_confirm_clicks
+      WHERE matched_order_id IS NULL
+        AND (store_id IS NULL OR store_id = ?)
+        AND (
+          (? != '' AND shopify_order_id = ?)
+          OR (? != '' AND UPPER(LTRIM(TRIM(COALESCE(order_ref, '')), '#')) = ?)
+        )
+      ORDER BY id ASC
+      LIMIT 1
+    `).get(storeId, cleanOid, cleanOid, cleanRef, cleanRef);
+
+    if (!click) return false;
+    const res = applyInboundConfirmToOrder(orderRow, click.source, click.clicked_at, { pushToShopify });
+    if (res.applied) {
+      db.prepare('UPDATE inbound_confirm_clicks SET matched_order_id = ?, store_id = COALESCE(store_id, ?) WHERE id = ?')
+        .run(orderRow.id, storeId, click.id);
+      console.log(`⚡ [InboundBridge] Reconciled pending ${click.source} click #${click.id} -> order ${orderRow.ref_number || orderRow.id}`);
+      return true;
+    }
+  } catch (err) {
+    console.warn('[InboundBridge] reconcilePendingInboundClicks warning:', err.message);
+  }
+  return false;
+}
+
 function stripReadyTag(tags) {
   return String(tags || '')
     .split(',')
@@ -209,13 +350,19 @@ function reconcileOrderRow(row, { pushToShopify = true, shopifyOrder = null, rea
   return { confirmed: inboundConfirmed, removed: false };
 }
 
-const ROW_COLUMNS = 'id, store_id, shopify_order_id, tags, tracking_number, delivery_status, confirm_source';
+const ROW_COLUMNS = 'id, store_id, shopify_order_id, ref_number, tags, tracking_number, delivery_status, confirm_source';
 
 function reconcileByShopifyId(storeId, shopifyOrderId, shopifyOrder = null) {
   try {
     const row = db.prepare(`SELECT ${ROW_COLUMNS} FROM orders WHERE store_id = ? AND shopify_order_id = ?`)
       .get(storeId, String(shopifyOrderId));
-    return reconcileOrderRow(row, { shopifyOrder, reason: 'webhook_sync' });
+    if (row) {
+      reconcilePendingInboundClicks(storeId, row, { pushToShopify: true });
+    }
+    const freshRow = row
+      ? db.prepare(`SELECT ${ROW_COLUMNS} FROM orders WHERE id = ?`).get(row.id)
+      : null;
+    return reconcileOrderRow(freshRow, { shopifyOrder, reason: 'webhook_sync' });
   } catch (err) {
     console.warn('[ReadyTagSync] reconcileByShopifyId error:', err.message);
     return { confirmed: false, removed: false };
@@ -234,13 +381,55 @@ function clearReadyTagAfterBooking(orderId) {
   }
 }
 
-/** Store-wide local reconcile (runs after every Shopify refresh). Only scans tagged rows. */
+/** Store-wide local reconcile (runs after every Shopify refresh). Only scans tagged rows + pending inbound clicks. */
 function reconcileStore(storeId, shopifyMap = null) {
   let confirmed = 0, removed = 0;
   try {
+    // 1. Drain any unmatched early inbound clicks for this store (e.g. Thank-You click before order sync)
+    try {
+      const hasClicks = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='inbound_confirm_clicks'").get();
+      if (hasClicks) {
+        const pendingClicks = db.prepare(`
+          SELECT id, shopify_order_id, order_ref, source, clicked_at
+          FROM inbound_confirm_clicks
+          WHERE matched_order_id IS NULL AND (store_id IS NULL OR store_id = ?)
+          ORDER BY id ASC
+          LIMIT 100
+        `).all(storeId);
+        for (const click of pendingClicks) {
+          const cleanOid = String(click.shopify_order_id || '').replace(/\D/g, '');
+          const cleanRef = String(click.order_ref || '').trim().replace(/^#/, '');
+          let matched = null;
+          if (cleanOid) {
+            matched = db.prepare(`SELECT ${ROW_COLUMNS} FROM orders WHERE store_id = ? AND shopify_order_id = ? LIMIT 1`).get(storeId, cleanOid);
+          }
+          if (!matched && cleanRef) {
+            matched = db.prepare(`SELECT ${ROW_COLUMNS} FROM orders WHERE store_id = ? AND (ref_number = ? OR ref_number = ?) LIMIT 1`).get(storeId, `#${cleanRef}`, cleanRef);
+          }
+          if (matched) {
+            const rIn = applyInboundConfirmToOrder(matched, click.source, click.clicked_at, { pushToShopify: true });
+            if (rIn.applied) {
+              db.prepare('UPDATE inbound_confirm_clicks SET matched_order_id = ?, store_id = COALESCE(store_id, ?) WHERE id = ?')
+                .run(matched.id, storeId, click.id);
+              if (rIn.confirmed) confirmed++;
+            }
+          }
+        }
+      }
+    } catch (clickErr) {
+      console.warn('[ReadyTagSync] pending inbound clicks sweep notice:', clickErr.message);
+    }
+
+    // 2. Scan Ready to Book / Inbound tagged rows
     const rows = db.prepare(`
       SELECT ${ROW_COLUMNS} FROM orders
-      WHERE store_id = ? AND tags IS NOT NULL AND LOWER(tags) LIKE '%ready to book%'
+      WHERE store_id = ? AND tags IS NOT NULL AND (
+        LOWER(tags) LIKE '%ready to book%'
+        OR LOWER(tags) LIKE '%inbound confirm%'
+        OR LOWER(tags) LIKE '%email confirm%'
+        OR LOWER(tags) LIKE '%wa inbound%'
+        OR LOWER(tags) LIKE '%whatsapp confirm%'
+      )
     `).all(storeId);
     for (const row of rows) {
       const shopifyOrder = shopifyMap ? shopifyMap[String(row.shopify_order_id)] || null : null;
@@ -442,6 +631,9 @@ async function runHistoricalCleanup({ storeIds, days = 30, actor = 'ReadyTagClea
 module.exports = {
   hasReadyTag,
   stripReadyTag,
+  detectInboundConfirmSource,
+  applyInboundConfirmToOrder,
+  reconcilePendingInboundClicks,
   reconcileOrderRow,
   reconcileByShopifyId,
   reconcileStore,

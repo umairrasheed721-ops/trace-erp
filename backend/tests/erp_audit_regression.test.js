@@ -772,3 +772,82 @@ test('R4.1: Day-Wise Inbound & CS Confirmation Performance — attribution & 1-t
   assert.equal(cpRes.status, 200);
   assert.equal(cpRes.json?.days?.length, 2);
 });
+
+test('R4.2: Smart Inbound Bridge Redirect (/inbound-confirm-redirect) — instant email confirm, early Thank-You click queue, bot & frozen guards, no open redirect', async () => {
+  const { reconcileByShopifyId } = require('../services/readyTagSync');
+  const today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10);
+
+  const brStore = db.prepare('INSERT INTO stores (store_name, shop_domain, access_token) VALUES (?, ?, ?)').run('Bridge Store', 'bridge-test.local', 'tok_b');
+  const brSid = Number(brStore.lastInsertRowid);
+
+  // 1. Existing Pending order -> Email click -> 302 to wa.me + Confirmed + inbound_email
+  const insEmail = db.prepare(
+    `INSERT INTO orders (store_id, shopify_order_id, ref_number, customer_name, phone, price, cost, delivery_status, order_date, tags)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(brSid, '888001', '#BR-1', 'Email Buyer', '03001234567', 2500, 900, 'Pending', today, '');
+  const emailOid = Number(insEmail.lastInsertRowid);
+
+  const res1 = await httpRequest(
+    'GET',
+    '/api/public/inbound-confirm-redirect?shop=bridge-test.local&oid=888001&order=%23BR-1&source=email&wa=923196926012&text=Salam%20confirm'
+  );
+  assert.equal(res1.status, 302);
+  assert.ok(String(res1.headers.location || '').startsWith('https://wa.me/923196926012?text='), `Unexpected redirect: ${res1.headers.location}`);
+  const after1 = db.prepare('SELECT delivery_status, confirm_source, tags FROM orders WHERE id = ?').get(emailOid);
+  assert.equal(after1.delivery_status, 'Confirmed');
+  assert.equal(after1.confirm_source, 'inbound_email');
+  assert.ok(String(after1.tags).includes('Email Confirmed'));
+  assert.ok(String(after1.tags).includes('Ready to Book'));
+
+  // 2. Early Thank-You click BEFORE order arrives in SQLite -> queued -> auto-matched when webhook inserts order
+  const resEarly = await httpRequest(
+    'GET',
+    '/api/public/inbound-confirm-redirect?shop=bridge-test.local&oid=888002&order=%23BR-2&source=thankyou&wa=03196926012&text=Confirm%20me'
+  );
+  assert.equal(resEarly.status, 302);
+  assert.ok(String(resEarly.headers.location || '').startsWith('https://wa.me/923196926012?text='));
+  const pendingClick = db.prepare('SELECT * FROM inbound_confirm_clicks WHERE shopify_order_id = ?').get('888002');
+  assert.ok(pendingClick && pendingClick.matched_order_id === null, 'Early click must be queued unmatched');
+
+  const insEarly = db.prepare(
+    `INSERT INTO orders (store_id, shopify_order_id, ref_number, customer_name, phone, price, cost, delivery_status, order_date, tags)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(brSid, '888002', '#BR-2', 'Early Buyer', '03007654321', 3100, 1000, 'Pending', today, '');
+  const earlyOid = Number(insEarly.lastInsertRowid);
+  reconcileByShopifyId(brSid, '888002');
+
+  const afterEarly = db.prepare('SELECT delivery_status, confirm_source, tags FROM orders WHERE id = ?').get(earlyOid);
+  assert.equal(afterEarly.delivery_status, 'Confirmed');
+  assert.equal(afterEarly.confirm_source, 'inbound_wa');
+  assert.ok(String(afterEarly.tags).includes('Inbound Confirmed'));
+  const matchedClick = db.prepare('SELECT matched_order_id FROM inbound_confirm_clicks WHERE shopify_order_id = ?').get('888002');
+  assert.equal(matchedClick.matched_order_id, earlyOid);
+
+  // 3. Preview bot & HEAD must NOT mutate DB
+  const insBot = db.prepare(
+    `INSERT INTO orders (store_id, shopify_order_id, ref_number, customer_name, phone, price, cost, delivery_status, order_date, tags)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(brSid, '888003', '#BR-3', 'Bot Buyer', '03005555555', 1800, 600, 'Pending', today, '');
+  const botOid = Number(insBot.lastInsertRowid);
+
+  const resHead = await httpRequest('HEAD', '/api/public/inbound-confirm-redirect?shop=bridge-test.local&oid=888003&source=email&wa=923196926012');
+  assert.equal(resHead.status, 200);
+  const resBot = await httpRequest('GET', '/api/public/inbound-confirm-redirect?shop=bridge-test.local&oid=888003&source=email&wa=923196926012', null, { 'User-Agent': 'WhatsApp/2.23.20 A' });
+  assert.equal(resBot.status, 302);
+  assert.equal(db.prepare('SELECT delivery_status, confirm_source FROM orders WHERE id = ?').get(botOid).delivery_status, 'Pending');
+
+  // 4. Frozen store order must NOT be mutated
+  const insFrozen = db.prepare(
+    `INSERT INTO orders (store_id, shopify_order_id, ref_number, customer_name, phone, price, cost, delivery_status, order_date, tags)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(frozenAceStoreId, '888004', '#BR-4', 'Frozen Buyer', '03004444444', 1800, 600, 'Pending', today, '');
+  const frozenOid = Number(insFrozen.lastInsertRowid);
+  const resFrz = await httpRequest('GET', '/api/public/inbound-confirm-redirect?shop=1i7tnb-bb.myshopify.com&oid=888004&source=email&wa=923196926012');
+  assert.equal(resFrz.status, 302);
+  assert.equal(db.prepare('SELECT delivery_status FROM orders WHERE id = ?').get(frozenOid).delivery_status, 'Pending');
+
+  // 5. Open-redirect protection: non-phone wa param must NEVER redirect to arbitrary URL
+  const resEvil = await httpRequest('GET', '/api/public/inbound-confirm-redirect?wa=https://evil.example.com&order=%23BR-9');
+  assert.equal(resEvil.status, 200);
+  assert.equal(resEvil.headers.location, undefined);
+});

@@ -284,6 +284,138 @@ router.get('/confirm-order/:token', (req, res) => {
   }
 });
 
+// ─── SMART INBOUND WHATSAPP CONFIRMATION BRIDGE (Option 1 — Email & Thank-You Page) ───
+// Captures real-time inbound source ('inbound_email' | 'inbound_wa') in <15ms, auto-confirms Pending
+// orders (or queues click if Thank-You click arrives before Shopify webhook), then 302 redirects to wa.me.
+const INBOUND_BOT_UA_RE = /facebookexternalhit|whatsapp\/|slackbot|telegrambot|discordbot|linkedinbot|twitterbot|pinterest|safelinks|barracuda|proofpoint|mimecast|google-inspectiontool|mediapartners-google|bingbot|baiduspider|yandexbot/i;
+
+function normalizeWaDigits(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('03') && digits.length === 11) return '92' + digits.slice(1);
+  if (digits.startsWith('3') && digits.length === 10) return '92' + digits;
+  return digits.length >= 8 && digits.length <= 15 ? digits : '';
+}
+
+router.head('/inbound-confirm-redirect', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendStatus(200);
+});
+
+router.get('/inbound-confirm-redirect', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+  const rawShop = String(req.query.shop || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const rawOid = String(req.query.oid || req.query.order_id || '').replace(/\D/g, '');
+  const rawOrder = String(req.query.order || req.query.ref || '').trim().slice(0, 64);
+  const rawSource = String(req.query.source || 'email').trim().toLowerCase();
+  const rawWa = normalizeWaDigits(req.query.wa || req.query.phone || '');
+  const rawText = String(req.query.text || '').slice(0, 1500);
+  const ua = String(req.headers['user-agent'] || '').slice(0, 240);
+
+  const confirmSource = (rawSource === 'email' || rawSource === 'inbound_email')
+    ? 'inbound_email'
+    : 'inbound_wa';
+
+  const isPreviewBot = INBOUND_BOT_UA_RE.test(ua);
+
+  // Strict open-redirect protection: ONLY ever redirect to https://wa.me/<digits>
+  const targetWaUrl = rawWa
+    ? `https://wa.me/${rawWa}${rawText ? `?text=${encodeURIComponent(rawText)}` : ''}`
+    : '';
+
+  if (!isPreviewBot && (rawOid || rawOrder)) {
+    try {
+      // 1. Resolve store (strictly excluding frozen 1i7tnb-bb.myshopify.com / is_frozen = 1)
+      let store = null;
+      if (rawShop) {
+        const matched = db.prepare(`
+          SELECT id, store_name, shop_domain, COALESCE(is_frozen, 0) AS is_frozen
+          FROM stores
+          WHERE LOWER(TRIM(COALESCE(shop_domain, ''))) = ?
+             OR LOWER(TRIM(COALESCE(store_name, ''))) = ?
+          LIMIT 1
+        `).get(rawShop, rawShop);
+        if (matched && isStoreFrozen(matched)) {
+          // Never mutate frozen stores — still redirect cleanly
+          return targetWaUrl ? res.redirect(302, targetWaUrl) : res.send('<h1>Order Recorded</h1>');
+        }
+        store = matched || null;
+      }
+
+      // 2. Locate order in local DB (by shopify_order_id primary, ref_number fallback)
+      const cleanRef = rawOrder.replace(/^#/, '');
+      const withHash = cleanRef ? `#${cleanRef}` : '';
+      let orderRow = null;
+
+      if (rawOid) {
+        orderRow = store
+          ? db.prepare('SELECT id, store_id, shopify_order_id, ref_number, tags, tracking_number, delivery_status, confirm_source FROM orders WHERE store_id = ? AND shopify_order_id = ? LIMIT 1').get(store.id, rawOid)
+          : db.prepare(`
+              SELECT o.id, o.store_id, o.shopify_order_id, o.ref_number, o.tags, o.tracking_number, o.delivery_status, o.confirm_source
+              FROM orders o JOIN stores s ON s.id = o.store_id
+              WHERE o.shopify_order_id = ? AND COALESCE(s.is_frozen, 0) = 0 AND LOWER(COALESCE(s.shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+              LIMIT 1
+            `).get(rawOid);
+      }
+
+      if (!orderRow && cleanRef) {
+        orderRow = store
+          ? db.prepare('SELECT id, store_id, shopify_order_id, ref_number, tags, tracking_number, delivery_status, confirm_source FROM orders WHERE store_id = ? AND (ref_number = ? OR ref_number = ?) ORDER BY id DESC LIMIT 1').get(store.id, withHash, cleanRef)
+          : db.prepare(`
+              SELECT o.id, o.store_id, o.shopify_order_id, o.ref_number, o.tags, o.tracking_number, o.delivery_status, o.confirm_source
+              FROM orders o JOIN stores s ON s.id = o.store_id
+              WHERE (o.ref_number = ? OR o.ref_number = ?) AND COALESCE(s.is_frozen, 0) = 0 AND LOWER(COALESCE(s.shop_domain, '')) != '1i7tnb-bb.myshopify.com'
+              ORDER BY o.id DESC LIMIT 1
+            `).get(withHash, cleanRef);
+      }
+
+      const pktNow = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+      const resolvedStoreId = orderRow ? orderRow.store_id : (store ? store.id : null);
+
+      // 3. Apply confirmation immediately if order exists; otherwise queue click for webhook arrival
+      let matchedOrderId = null;
+      if (orderRow) {
+        const { applyInboundConfirmToOrder } = require('../services/readyTagSync');
+        const applyRes = applyInboundConfirmToOrder(orderRow, confirmSource, pktNow, { pushToShopify: true });
+        if (applyRes.applied) matchedOrderId = orderRow.id;
+      }
+
+      // 4. Persist audit / pending-match click row (idempotent deduplication within same minute)
+      const hasClicksTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='inbound_confirm_clicks'").get();
+      if (hasClicksTable) {
+        const dup = db.prepare(`
+          SELECT id FROM inbound_confirm_clicks
+          WHERE source = ?
+            AND ((? != '' AND shopify_order_id = ?) OR (? != '' AND order_ref = ?))
+            AND substr(clicked_at, 1, 16) = substr(?, 1, 16)
+          LIMIT 1
+        `).get(confirmSource, rawOid, rawOid, rawOrder, rawOrder, pktNow);
+
+        if (!dup) {
+          db.prepare(`
+            INSERT INTO inbound_confirm_clicks (store_id, shop_domain, shopify_order_id, order_ref, source, clicked_at, matched_order_id, user_agent)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(resolvedStoreId, rawShop || null, rawOid || null, rawOrder || null, confirmSource, pktNow, matchedOrderId, ua);
+        }
+      }
+    } catch (err) {
+      console.error('❌ [InboundBridge] Error processing click (still redirecting cleanly):', err.message);
+    }
+  }
+
+  if (targetWaUrl) {
+    return res.redirect(302, targetWaUrl);
+  }
+
+  return res.send(`
+    <div style="font-family: sans-serif; text-align: center; padding: 50px;">
+      <h1 style="color: #059669;">✅ Order Confirmed!</h1>
+      <p>Thank you! Your order ${rawOrder || ''} confirmation has been received by our dispatch team.</p>
+    </div>
+  `);
+});
+
 // --- 🐞 PUBLIC CRASH REPORTING ---
 router.post('/crash-report', (req, res) => {
   try {
