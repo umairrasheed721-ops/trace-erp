@@ -1,19 +1,27 @@
 const clients = new Set();
 const tenantClients = new Map();
 
+function flushSse(res) {
+  try { if (typeof res.flush === 'function') res.flush(); } catch (_) {}
+}
+
 function addClient(req, res) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': 'no-cache, no-transform',
     'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',
   });
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
   
   // Initial connection heartbeat
   res.write(':\n\n');
+  flushSse(res);
 
   // Keep alive ping every 25 seconds (prevent Heroku/Railway timeout)
   const timer = setInterval(() => {
     res.write(':\n\n');
+    flushSse(res);
   }, 25000);
 
   clients.add(res);
@@ -27,16 +35,20 @@ function addClient(req, res) {
 function addTenantClient(tenantId, req, res) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': 'no-cache, no-transform',
     'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',
   });
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
   // Initial connection heartbeat
   res.write(':\n\n');
+  flushSse(res);
 
   // Keep alive ping every 25 seconds
   const timer = setInterval(() => {
     res.write(':\n\n');
+    flushSse(res);
   }, 25000);
 
   if (!tenantClients.has(tenantId)) {
@@ -63,6 +75,7 @@ function broadcast(event, data) {
   clients.forEach(c => {
     try {
       c.write(payload);
+      flushSse(c);
     } catch (e) {
       // silent
     }
@@ -78,6 +91,7 @@ function broadcast(event, data) {
         set.forEach(c => {
           try {
             c.write(payload);
+            flushSse(c);
           } catch (e) {
             // silent
           }
@@ -89,6 +103,7 @@ function broadcast(event, data) {
         set.forEach(c => {
           try {
             c.write(payload);
+            flushSse(c);
           } catch (e) {
             // silent
           }

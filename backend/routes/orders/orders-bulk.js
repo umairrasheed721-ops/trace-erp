@@ -937,7 +937,56 @@ router.post('/call-lock', (req, res) => {
   }
 });
 
-// POST /api/orders/call-push-phone — Push active Power Dialer order to same agent's open Mobile Companion screen via SSE
+// Bounded in-memory last-push cache for Mobile SIM Companion fallback (Rule 9: max 50 users, 10m TTL)
+const LATEST_DIAL_PUSHES = new Map();
+const MAX_DIAL_PUSH_CACHE = 50;
+const DIAL_PUSH_TTL_MS = 10 * 60 * 1000;
+
+function getDialPushKeys(user) {
+  const keys = [];
+  if (user?.id !== undefined && user?.id !== null && String(user.id) !== '') {
+    keys.push(`id:${user.id}`);
+  }
+  const uname = String(user?.username || user?.name || '').trim().toLowerCase();
+  if (uname) keys.push(`u:${uname}`);
+  return keys;
+}
+
+function saveLatestDialPush(user, payload) {
+  const now = Date.now();
+  if (LATEST_DIAL_PUSHES.size >= MAX_DIAL_PUSH_CACHE) {
+    for (const [k, v] of LATEST_DIAL_PUSHES.entries()) {
+      if (!v || (now - v.pushedAt) > DIAL_PUSH_TTL_MS) LATEST_DIAL_PUSHES.delete(k);
+    }
+    if (LATEST_DIAL_PUSHES.size >= MAX_DIAL_PUSH_CACHE) {
+      const oldestKey = LATEST_DIAL_PUSHES.keys().next().value;
+      if (oldestKey) LATEST_DIAL_PUSHES.delete(oldestKey);
+    }
+  }
+  for (const k of getDialPushKeys(user)) {
+    LATEST_DIAL_PUSHES.set(k, payload);
+  }
+}
+
+// GET /api/orders/call-push-latest — Mobile Companion fallback fetch (handles sleep/reconnect or push-before-open)
+router.get('/call-push-latest', (req, res) => {
+  const since = Number(req.query.since) || 0;
+  const now = Date.now();
+  let match = null;
+  for (const k of getDialPushKeys(req.user)) {
+    const entry = LATEST_DIAL_PUSHES.get(k);
+    if (entry && (now - entry.pushedAt) <= DIAL_PUSH_TTL_MS) {
+      match = entry;
+      break;
+    }
+  }
+  if (!match || (since && match.pushedAt <= since)) {
+    return res.json({ success: true, push: null });
+  }
+  return res.json({ success: true, push: match });
+});
+
+// POST /api/orders/call-push-phone — Push active Power Dialer order to same agent's open Mobile Companion screen via SSE + fallback cache
 router.post('/call-push-phone', (req, res) => {
   const { store_id, order_id } = req.body || {};
   const oid = Number(order_id);
@@ -973,8 +1022,9 @@ router.post('/call-push-phone', (req, res) => {
         last_call_outcome: order.last_call_outcome || '',
       }
     };
+    saveLatestDialPush(req.user, payload);
     broadcast('cs_dial_push', payload);
-    res.json({ success: true, message: `Pushed ${payload.order.ref_number} to Mobile Companion` });
+    res.json({ success: true, pushedAt: payload.pushedAt, message: `Pushed ${payload.order.ref_number} to Mobile Companion` });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

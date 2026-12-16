@@ -992,11 +992,45 @@ export function MobileDialerCompanionModal({
   show,
   onClose,
   pushedOrder,
+  onPushedOrder,
   onOrderUpdated,
 }) {
-  const { addToast, token } = useApp()
+  const { addToast, token, user } = useApp()
   const [busy, setBusy] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const lastPushedAtRef = useRef(0)
   const authToken = token || localStorage.getItem('trace_token') || ''
+
+  const fetchLatestPush = useCallback(async (manual = false) => {
+    if (!authToken) return
+    if (manual) setChecking(true)
+    try {
+      const res = await fetch(`/api/orders/call-push-latest?since=${lastPushedAtRef.current}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      })
+      if (!res.ok) return
+      const data = await res.json().catch(() => ({}))
+      if (data?.success && data.push?.order) {
+        lastPushedAtRef.current = Number(data.push.pushedAt) || Date.now()
+        if (typeof onPushedOrder === 'function') onPushedOrder(data.push.order)
+        try { navigator.vibrate?.([120, 60, 120]) } catch (_) {}
+      } else if (manual) {
+        addToast('No new push found yet — click 📱 Push to Phone on laptop', 'info', 2200)
+      }
+    } catch (_) {
+      // silent retry on next tick
+    } finally {
+      if (manual) setChecking(false)
+    }
+  }, [authToken, onPushedOrder, addToast])
+
+  // Instant + 2.5s backup sync ONLY while Mobile Companion modal is open (zero background load when closed)
+  useEffect(() => {
+    if (!show || !authToken) return
+    fetchLatestPush(false)
+    const timer = setInterval(() => fetchLatestPush(false), 2500)
+    return () => clearInterval(timer)
+  }, [show, authToken, fetchLatestPush])
 
   if (!show) return null
 
@@ -1032,12 +1066,22 @@ export function MobileDialerCompanionModal({
       position: 'fixed', inset: 0, zIndex: 10050, background: 'var(--bg-surface)',
       display: 'flex', flexDirection: 'column', padding: 18, overflowY: 'auto',
     }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 8px #10b981' }} />
           <strong style={{ fontSize: '1.05rem', color: 'var(--text-primary)' }}>📱 Mobile SIM Companion</strong>
+          {user?.username && (
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+              👤 {user.username}
+            </span>
+          )}
         </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Exit</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={checking} onClick={() => fetchLatestPush(true)}>
+            {checking ? '⏳...' : '🔄 Check'}
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Exit</button>
+        </div>
       </div>
 
       {!pushedOrder ? (

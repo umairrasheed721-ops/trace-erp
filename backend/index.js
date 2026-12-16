@@ -9,11 +9,19 @@ const { DB_DIR } = require('./db');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-// ⚡ GZIP COMPRESSION — cuts API response sizes 60-80%
+// ⚡ GZIP COMPRESSION — cuts API response sizes 60-80% (STRICTLY skip SSE streams so events flush immediately!)
 try {
   const compression = require('compression');
-  app.use(compression({ level: 6, threshold: 1024 }));
-  console.log('✅ Gzip compression enabled');
+  app.use(compression({
+    level: 6,
+    threshold: 1024,
+    filter: (req, res) => {
+      if (req.path === '/api/live' || req.path === '/api/public/sse' || req.path === '/api/sync/stream') return false;
+      if (String(req.headers.accept || '').includes('text/event-stream')) return false;
+      return compression.filter(req, res);
+    },
+  }));
+  console.log('✅ Gzip compression enabled (SSE excluded)');
 } catch (_) {
   console.warn('⚠️ compression module not found, running without gzip');
 }

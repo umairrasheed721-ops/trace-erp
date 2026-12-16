@@ -56,7 +56,13 @@ export default function SearchTool() {
   const [advanceVerifyOrder, setAdvanceVerifyOrder] = useState(null)
   const [callQueueState, setCallQueueState] = useState({ show: false, orders: [] })
   const [activeCallLocks, setActiveCallLocks] = useState({})
-  const [showMobileCompanion, setShowMobileCompanion] = useState(false)
+  const [showMobileCompanion, setShowMobileCompanion] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('phone_mode') === '1'
+    } catch (_) {
+      return false
+    }
+  })
   const [pushedDialOrder, setPushedDialOrder] = useState(null)
   const [scanningAdvances, setScanningAdvances] = useState(false)
   const userRef = useRef(user)
@@ -2484,6 +2490,7 @@ export default function SearchTool() {
         show={showMobileCompanion}
         onClose={() => setShowMobileCompanion(false)}
         pushedOrder={pushedDialOrder}
+        onPushedOrder={setPushedDialOrder}
         onOrderUpdated={(updatedOrder) => {
           if (updatedOrder?.id) {
             handleLocalOrderUpdate(updatedOrder)
