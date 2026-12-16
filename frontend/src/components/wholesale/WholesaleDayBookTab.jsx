@@ -1104,15 +1104,16 @@ export default function WholesaleDayBookTab({
                           <td style={{ padding: '10px 12px', textAlign: 'center' }}>
                             <button
                               type="button"
-                              onClick={() => isAdmin && handleToggleVerify(e)}
-                              disabled={!isAdmin}
+                              onClick={() => isSuperAdmin && handleToggleVerify(e)}
+                              disabled={!isSuperAdmin}
+                              title={isSuperAdmin ? 'Click to toggle Verified' : 'Super Admin Verification Only'}
                               style={{
                                 border: 'none',
                                 borderRadius: 12,
                                 padding: '3px 8px',
                                 fontSize: '0.68rem',
                                 fontWeight: 700,
-                                cursor: isAdmin ? 'pointer' : 'default',
+                                cursor: isSuperAdmin ? 'pointer' : 'default',
                                 background: e.is_verified ? 'rgba(34,197,94,0.15)' : 'var(--bg-elevated)',
                                 color: e.is_verified ? 'var(--green)' : 'var(--text-muted)'
                               }}

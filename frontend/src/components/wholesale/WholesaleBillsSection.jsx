@@ -1110,16 +1110,16 @@ export default function WholesaleBillsSection({
                       <td style={{ padding: '10px 14px', textAlign: 'center' }}>
                         <button
                           type="button"
-                          onClick={() => isAdmin && handleToggleVerify(b)}
-                          disabled={!isAdmin}
-                          title={isAdmin ? 'Click to toggle Verified' : 'Verified by Admin'}
+                          onClick={() => isSuperAdmin && handleToggleVerify(b)}
+                          disabled={!isSuperAdmin}
+                          title={isSuperAdmin ? 'Click to toggle Verified' : 'Super Admin Verification Only'}
                           style={{
                             border: 'none',
                             borderRadius: 12,
                             padding: '3px 9px',
                             fontSize: '0.7rem',
                             fontWeight: 700,
-                            cursor: isAdmin ? 'pointer' : 'default',
+                            cursor: isSuperAdmin ? 'pointer' : 'default',
                             background: b.is_verified ? 'rgba(34,197,94,0.15)' : 'var(--bg-elevated)',
                             color: b.is_verified ? 'var(--green)' : 'var(--text-muted)'
                           }}

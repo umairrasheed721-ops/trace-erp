@@ -218,7 +218,7 @@ export default function WholesaleBillBookTab({
   }
 
   const handleToggleBillVerify = async (b) => {
-    if (!b?.id || (!isAdmin && !isSuperAdmin)) return
+    if (!b?.id || !isSuperAdmin) return
     setVerifyingBillId(b.id)
     try {
       const res = await wsFetch(`/bills/${b.id}/verify`, { method: 'PUT', token })
@@ -238,7 +238,7 @@ export default function WholesaleBillBookTab({
   }
 
   const handleVerifyDateBills = async (dateStr, remainingCount = 0) => {
-    if (!dateStr || dateStr === 'unassigned' || (!isAdmin && !isSuperAdmin)) return
+    if (!dateStr || dateStr === 'unassigned' || !isSuperAdmin) return
     const msg = remainingCount > 0
       ? `Kya aap ${fmtDate(dateStr)} ke baaqi ${remainingCount} unverified bills (aur us din ki Day Book) ko 🛡️ Admin Verified mark karna chahte hain?`
       : `Kya aap ${fmtDate(dateStr)} ke tamam bills (aur Day Book) ko 🛡️ Admin Verified mark karna chahte hain?`
@@ -985,14 +985,14 @@ export default function WholesaleBillBookTab({
                       </button>
                     )}
                     {b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && (
-                      (isAdmin || isSuperAdmin) ? (
+                      isSuperAdmin ? (
                         <button
                           type="button"
                           disabled={verifyingBillId === b.id}
                           onClick={() => handleToggleBillVerify(b)}
                           title={Number(b.is_verified) === 1
-                            ? `Admin Verified${b.verified_by ? ` by ${b.verified_by}` : ''} — Click to Unverify`
-                            : 'Unverified — Click to Admin Verify this bill'}
+                            ? `Super Admin Verified${b.verified_by ? ` by ${b.verified_by}` : ''} — Click to Unverify`
+                            : 'Unverified — Click to Super Admin Verify this bill'}
                           style={{
                             border: 'none',
                             background: 'transparent',
@@ -1053,7 +1053,7 @@ export default function WholesaleBillBookTab({
                     )}
                     {isFinalUnverified && (
                       <div style={{ marginTop: 4 }}>
-                        {(isAdmin || isSuperAdmin) ? (
+                        {isSuperAdmin ? (
                           <button
                             type="button"
                             disabled={verifyingBillId === b.id}
@@ -1255,12 +1255,12 @@ export default function WholesaleBillBookTab({
                             >
                               🛡️ Verified ({vInfo.verifiedCount}/{vInfo.verifiableCount})
                             </span>
-                          ) : (isAdmin || isSuperAdmin) ? (
+                          ) : isSuperAdmin ? (
                             <button
                               type="button"
                               disabled={verifyingDate === g.date}
                               onClick={() => handleVerifyDateBills(g.date, remainingUnverified)}
-                              title={`${fmtDate(g.date)} ke baaqi ${remainingUnverified} bills (+ Day Book) ko 1 click me Admin Verified mark karein`}
+                              title={`${fmtDate(g.date)} ke baaqi ${remainingUnverified} bills (+ Day Book) ko 1 click me Super Admin Verified mark karein`}
                               style={{
                                 padding: '3px 10px',
                                 borderRadius: 6,

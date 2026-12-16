@@ -599,7 +599,7 @@ export default function WholesaleManager() {
                 <span style={{ fontSize: '0.78rem' }}>
                   ✅ Cross-Checked: <strong>{summary?.verification?.verified || 0}</strong> / {summary?.verification?.total || 0} entries
                 </span>
-                {isAdmin && (summary?.verification?.unverified || 0) > 0 && (
+                {isSuperAdmin && (summary?.verification?.unverified || 0) > 0 && (
                   <button type="button" className="btn btn-primary btn-sm" onClick={handleVerifyAllDate}>
                     ✅ Verify All ({summary.verification.unverified})
                   </button>

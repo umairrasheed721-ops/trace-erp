@@ -380,8 +380,8 @@ router.get('/audit-logs', (req, res) => {
 
 router.post('/verify-date', (req, res) => {
   try {
-    if (req.user.role !== 'admin' && req.user.role !== 'manager') {
-      return res.status(403).json({ success: false, message: 'Sirf Admin cross-check verify kar sakta hai' });
+    if (!isAdminUser(req)) {
+      return res.status(403).json({ success: false, message: 'Verification authority sirf Super Admin ke paas hai' });
     }
     const data = svc.verifyAllForDate(req.body?.date, resolveActor(req));
     res.json({ success: true, data, message: 'Tamam entries verified mark ho gayin' });
@@ -530,8 +530,8 @@ router.put('/bills/:id/void', (req, res) => {
 
 router.put('/bills/:id/verify', (req, res) => {
   try {
-    if (req.user.role !== 'admin' && req.user.role !== 'manager') {
-      return res.status(403).json({ success: false, message: 'Sirf Admin verify kar sakta hai' });
+    if (!isAdminUser(req)) {
+      return res.status(403).json({ success: false, message: 'Verification authority sirf Super Admin ke paas hai' });
     }
     const data = svc.toggleBillVerify(req.params.id, resolveActor(req));
     res.json({ success: true, data });
@@ -599,8 +599,8 @@ router.put('/daybook/:id', (req, res) => {
 
 router.put('/daybook/:id/verify', (req, res) => {
   try {
-    if (req.user.role !== 'admin' && req.user.role !== 'manager') {
-      return res.status(403).json({ success: false, message: 'Sirf Admin verify kar sakta hai' });
+    if (!isAdminUser(req)) {
+      return res.status(403).json({ success: false, message: 'Verification authority sirf Super Admin ke paas hai' });
     }
     const data = svc.toggleDayBookVerify(req.params.id, resolveActor(req));
     res.json({ success: true, data });

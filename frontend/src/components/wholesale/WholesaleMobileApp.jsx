@@ -294,7 +294,7 @@ export default function WholesaleMobileApp({
   )
 
   const handleToggleBillVerify = async (bill) => {
-    if (!isAdmin) return
+    if (!isSuperAdmin) return
     try {
       await wsFetch(`/bills/${bill.id}/verify`, { method: 'PUT', token })
       await onRefresh()
@@ -316,7 +316,7 @@ export default function WholesaleMobileApp({
   }
 
   const handleToggleDbVerify = async (entry) => {
-    if (!isAdmin) return
+    if (!isSuperAdmin) return
     try {
       await wsFetch(`/daybook/${entry.id}/verify`, { method: 'PUT', token })
       await onRefresh()
@@ -1218,7 +1218,7 @@ export default function WholesaleMobileApp({
                           📒 Ledger
                         </button>
                       )}
-                      {isAdmin && (
+                      {isSuperAdmin && (
                         <button
                           type="button"
                           onClick={() => handleToggleBillVerify(b)}
@@ -1406,7 +1406,7 @@ export default function WholesaleMobileApp({
                       </div>
                     </div>
 
-                    {(e.photo_url || e.party_id || isAdmin || (isSuperAdmin && !isDayClosed)) && (
+                    {(e.photo_url || e.party_id || isSuperAdmin) && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 5, borderTop: `1px solid ${borderCol}` }}>
                         {e.photo_url && (
                           <button
@@ -1426,7 +1426,7 @@ export default function WholesaleMobileApp({
                             📄 Ledger
                           </button>
                         )}
-                        {isAdmin && (
+                        {isSuperAdmin && (
                           <button
                             type="button"
                             onClick={() => handleToggleDbVerify(e)}
