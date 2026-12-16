@@ -914,17 +914,18 @@ function createBill(payload, actor = '') {
     ? payload.bill_category
     : 'sale';
 
-  // Hard-block duplicate shop Sale Bill # across all dates (Void/Hold/Final) so khata kabhi double na ho
-  if (category === 'sale') {
+  // Hard-block duplicate shop Bill Book serial # across all dates (Sale or Sales Return) so khata kabhi double na ho
+  if (category === 'sale' || category === 'sale_return') {
     const dup = db.prepare(`
-      SELECT id, bill_date, COALESCE(is_void, 0) AS is_void, COALESCE(is_hold, 0) AS is_hold
+      SELECT id, bill_date, bill_category, COALESCE(is_void, 0) AS is_void, COALESCE(is_hold, 0) AS is_hold
       FROM wholesale_bills
-      WHERE bill_category = 'sale' AND UPPER(TRIM(bill_number)) = UPPER(?)
+      WHERE bill_category IN ('sale', 'sale_return') AND UPPER(TRIM(bill_number)) = UPPER(?)
       LIMIT 1
     `).get(billNumber);
     if (dup) {
+      const catLabel = dup.bill_category === 'sale_return' ? 'Sales Return' : 'Sale Bill';
       const tag = Number(dup.is_void) === 1 ? 'VOID' : Number(dup.is_hold) === 1 ? 'HOLD' : 'Saved';
-      throw new Error(`Duplicate Block: Sale Bill #${billNumber} pehle se ${dup.bill_date} par (${tag}) maujood hai — dobara save nahi ho sakta!`);
+      throw new Error(`Duplicate Block: ${catLabel} #${billNumber} pehle se ${dup.bill_date} par (${tag}) maujood hai — dobara save nahi ho sakta!`);
     }
   }
   const requestedTerms = isVoid ? 'cash' : (payload.payment_terms === 'cash' ? 'cash' : 'credit');
@@ -3608,7 +3609,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
       COALESCE(p.city, '') AS party_city
     FROM wholesale_bills b
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
-    WHERE b.bill_category = 'sale'
+    WHERE b.bill_category IN ('sale', 'sale_return')
     ORDER BY b.bill_date ASC, b.id ASC
   `).all();
   const rows = attachLineItemsToBills(rawRows);
@@ -3687,7 +3688,13 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
         rawSlots.push({ bill_no: n, status: 'duplicate', bills: hits, group_date: hits[0]?.bill_date || '' });
       } else {
         const b = hits[0];
-        const st = Number(b.is_void) === 1 ? 'void' : Number(b.is_hold) === 1 ? 'hold' : 'final';
+        const st = Number(b.is_void) === 1
+          ? 'void'
+          : Number(b.is_hold) === 1
+            ? 'hold'
+            : b.bill_category === 'sale_return'
+              ? 'return'
+              : 'final';
         rawSlots.push({ bill_no: n, status: st, bills: [b], group_date: b.bill_date || '' });
       }
     }
@@ -3716,12 +3723,14 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
     : rawSlots;
 
   let finalCount = 0;
+  let returnCount = 0;
   let holdCount = 0;
   let voidCount = 0;
   let missingCount = 0;
   let dupCount = 0;
   for (const s of slots) {
     if (s.status === 'final') finalCount += 1;
+    else if (s.status === 'return') returnCount += 1;
     else if (s.status === 'hold') holdCount += 1;
     else if (s.status === 'void') voidCount += 1;
     else if (s.status === 'missing') missingCount += 1;
@@ -3747,6 +3756,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
     stats: {
       total_in_range: slots.length,
       final_count: finalCount,
+      return_count: returnCount,
       hold_count: holdCount,
       void_count: voidCount,
       missing_count: missingCount,

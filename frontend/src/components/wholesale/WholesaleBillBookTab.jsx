@@ -258,6 +258,7 @@ export default function WholesaleBillBookTab({
       bill_id: b.id,
       bill_number: String(b.bill_number || ''),
       bill_date: b.bill_date || selectedDate,
+      bill_category: b.bill_category || 'sale',
       payment_terms: b.payment_terms || 'credit',
       party_id: b.party_id ? String(b.party_id) : '',
       party_name_raw: b.party_snapshot_name || b.party_name || '',
@@ -292,7 +293,7 @@ export default function WholesaleBillBookTab({
     const payload = {
       bill_number: String(headerFields.bill_number || editingBill.bill_number || '').trim(),
       bill_date: headerFields.bill_date || editingBill.bill_date,
-      bill_category: 'sale',
+      bill_category: editingBill.bill_category || 'sale',
       payment_terms: headerFields.payment_terms || editingBill.payment_terms || 'credit',
       party_id: headerFields.party_id ? Number(headerFields.party_id) : null,
       party_snapshot_name: !headerFields.party_id ? (headerFields.party_name_raw || '') : '',
@@ -336,6 +337,7 @@ export default function WholesaleBillBookTab({
     setDirectEntry({
       bill_no: String(billNo),
       bill_date: slotDate || selectedDate,
+      bill_category: 'sale',
       payment_terms: 'credit',
       party_id: '',
       party_name_raw: '',
@@ -424,7 +426,7 @@ export default function WholesaleBillBookTab({
         body: {
           bill_date: directEntry.bill_date || selectedDate,
           bill_number: String(directEntry.bill_no).trim(),
-          bill_category: 'sale',
+          bill_category: directEntry.bill_category === 'sale_return' ? 'sale_return' : 'sale',
           payment_terms: effectiveTerms,
           party_id: directEntry.party_id ? Number(directEntry.party_id) : null,
           party_snapshot_name: !directEntry.party_id ? (directEntry.party_name_raw || '').trim() : '',
@@ -554,6 +556,8 @@ export default function WholesaleBillBookTab({
           date: dKey,
           slots: [],
           finalCount: 0,
+          returnCount: 0,
+          returnAmount: 0,
           holdCount: 0,
           missingCount: 0,
           voidCount: 0,
@@ -564,6 +568,7 @@ export default function WholesaleBillBookTab({
       const g = map.get(dKey)
       g.slots.push(s)
       if (s.status === 'final') g.finalCount += 1
+      else if (s.status === 'return') g.returnCount += 1
       else if (s.status === 'hold') g.holdCount += 1
       else if (s.status === 'missing') g.missingCount += 1
       else if (s.status === 'void') g.voidCount += 1
@@ -571,7 +576,11 @@ export default function WholesaleBillBookTab({
 
       const b = s.bills?.[0]
       if (b && Number(b.is_void) === 0) {
-        g.totalAmount += Number(b.total_amount) || 0
+        if (b.bill_category === 'sale_return') {
+          g.returnAmount += Number(b.total_amount) || 0
+        } else {
+          g.totalAmount += Number(b.total_amount) || 0
+        }
       }
     }
     const arr = Array.from(map.values()).sort((a, b) => {
@@ -595,6 +604,7 @@ export default function WholesaleBillBookTab({
 
   const slotColors = {
     final: { bg: 'rgba(34,197,94,0.14)', border: 'rgba(34,197,94,0.4)', color: 'var(--green)', icon: '✅' },
+    return: { bg: 'rgba(225,29,72,0.12)', border: 'rgba(225,29,72,0.48)', color: '#e11d48', icon: '↩️' },
     hold: { bg: 'rgba(245,158,11,0.18)', border: 'rgba(245,158,11,0.55)', color: '#d97706', icon: '⏳' },
     missing: { bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.45)', color: 'var(--red)', icon: '⚠️' },
     void: { bg: 'rgba(148,163,184,0.15)', border: 'rgba(148,163,184,0.4)', color: 'var(--text-muted)', icon: '🚫' },
@@ -835,6 +845,7 @@ export default function WholesaleBillBookTab({
             { id: 'hold', label: `⏳ Hold (${stats.hold_count || 0})` },
             { id: 'missing', label: `⚠️ Missing (${stats.missing_count || 0})` },
             { id: 'final', label: `✅ Final (${stats.final_count || 0})` },
+            ...(stats.return_count > 0 ? [{ id: 'return', label: `↩️ Return (${stats.return_count})`, accent: '#e11d48', softBg: 'rgba(225,29,72,0.12)', softBorder: 'rgba(225,29,72,0.45)' }] : []),
             { id: 'void', label: `🚫 Void (${stats.void_count || 0})` },
             { id: 'duplicate', label: `🟣 Duplicate (${stats.duplicate_count || 0})` }
           ].map((f) => {
@@ -867,13 +878,14 @@ export default function WholesaleBillBookTab({
           const renderSlotCard = (s, inferredDate = '') => {
             const baseSt = slotColors[s.status] || slotColors.final
             const b = s.bills?.[0]
-            const isFinalUnverified = s.status === 'final' && b && Number(b.is_verified) !== 1
+            const isReturnBill = s.status === 'return' || b?.bill_category === 'sale_return'
+            const isFinalUnverified = (s.status === 'final' || s.status === 'return') && b && Number(b.is_verified) !== 1
             const st = isFinalUnverified
               ? {
                   bg: 'rgba(59,130,246,0.12)',
                   border: 'rgba(59,130,246,0.72)',
                   color: '#2563eb',
-                  icon: '🔍',
+                  icon: isReturnBill ? '↩️' : '🔍',
                   dashed: true
                 }
               : baseSt
@@ -959,7 +971,16 @@ export default function WholesaleBillBookTab({
                     ) : (
                       b.party_name || 'Walk-in'
                     )}
-                    <div style={{ color: 'var(--text-muted)' }}>{fmtDate(b.bill_date)} • {b.total_amount > 0 ? fmtRs(b.total_amount) : s.status.toUpperCase()}</div>
+                    <div style={{ color: isReturnBill ? '#e11d48' : 'var(--text-muted)', fontWeight: isReturnBill ? 800 : 400 }}>
+                      {fmtDate(b.bill_date)} • {b.total_amount > 0 ? `${isReturnBill ? '-' : ''}${fmtRs(b.total_amount)}` : s.status.toUpperCase()}
+                    </div>
+                    {isReturnBill && (
+                      <div style={{ marginTop: 2 }}>
+                        <span style={{ display: 'inline-block', fontSize: '0.6rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(225,29,72,0.14)', color: '#e11d48', fontWeight: 800 }}>
+                          ↩️ WAPSI / RETURN
+                        </span>
+                      </div>
+                    )}
                     {isFinalUnverified && (
                       <div style={{ marginTop: 4 }}>
                         {(isAdmin || isSuperAdmin) ? (
@@ -1137,6 +1158,11 @@ export default function WholesaleBillBookTab({
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.72rem', fontWeight: 700 }}>
                         {g.finalCount > 0 && <span style={{ color: 'var(--green)' }}>✅ {g.finalCount} Final</span>}
+                        {g.returnCount > 0 && (
+                          <span style={{ color: '#e11d48', padding: '2px 7px', borderRadius: 5, background: 'rgba(225,29,72,0.12)', border: '1px solid rgba(225,29,72,0.35)' }}>
+                            ↩️ {g.returnCount} Return (-{fmtRs(g.returnAmount)})
+                          </span>
+                        )}
                         {g.holdCount > 0 && <span style={{ color: '#d97706' }}>⏳ {g.holdCount} Hold</span>}
                         {g.missingCount > 0 && <span style={{ color: 'var(--red)' }}>⚠️ {g.missingCount} Missing</span>}
                         {g.voidCount > 0 && <span style={{ color: 'var(--text-muted)' }}>🚫 {g.voidCount} Void</span>}
@@ -1306,6 +1332,7 @@ export default function WholesaleBillBookTab({
                         bill_id: null,
                         bill_number: String(cur.bill_no || ''),
                         bill_date: cur.bill_date || selectedDate,
+                        bill_category: cur.bill_category || 'sale',
                         payment_terms: cur.payment_terms || 'credit',
                         party_id: cur.party_id || '',
                         party_name_raw: cur.party_name_raw || '',
@@ -1334,14 +1361,13 @@ export default function WholesaleBillBookTab({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
-                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill # *</label>
-                  <input className="form-input" required value={directEntry.bill_no} onChange={(e) => setDirectEntry({ ...directEntry, bill_no: e.target.value })} style={{ fontWeight: 800 }} />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill Date *</label>
-                  <input type="date" className="form-input" required value={directEntry.bill_date} onChange={(e) => setDirectEntry({ ...directEntry, bill_date: e.target.value })} />
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill Type *</label>
+                  <select className="form-select" value={directEntry.bill_category || 'sale'} onChange={(e) => setDirectEntry({ ...directEntry, bill_category: e.target.value })}>
+                    <option value="sale">🧾 Sales Bill (+Lene)</option>
+                    <option value="sale_return">↩️ Sales Return / Wapsi (-Jama)</option>
+                  </select>
                 </div>
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Terms *</label>
@@ -1349,6 +1375,17 @@ export default function WholesaleBillBookTab({
                     <option value="credit">📒 Credit / Khata</option>
                     <option value="cash">💵 Cash</option>
                   </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill # *</label>
+                  <input className="form-input" required value={directEntry.bill_no} onChange={(e) => setDirectEntry({ ...directEntry, bill_no: e.target.value })} style={{ fontWeight: 800 }} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Bill Date *</label>
+                  <input type="date" className="form-input" required value={directEntry.bill_date} onChange={(e) => setDirectEntry({ ...directEntry, bill_date: e.target.value })} />
                 </div>
               </div>
 
