@@ -519,5 +519,37 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #21 (comprehensive bill-daybook dedup) failed:', e.message);
     }
+  },
+  // 22. Sync Admin verification status from parent sale bills onto linked -RET sale_return rows
+  (db) => {
+    try {
+      const result = db.prepare(`
+        UPDATE wholesale_bills
+        SET is_verified = 1,
+            verified_by = COALESCE(
+              (SELECT p.verified_by FROM wholesale_bills p
+               WHERE p.bill_category = 'sale'
+                 AND p.is_verified = 1
+                 AND UPPER(TRIM(p.bill_number)) || '-RET' = UPPER(TRIM(wholesale_bills.bill_number))
+               LIMIT 1),
+              'admin'
+            ),
+            updated_at = datetime('now', '+5 hours')
+        WHERE bill_category = 'sale_return'
+          AND COALESCE(is_verified, 0) = 0
+          AND UPPER(TRIM(bill_number)) LIKE '%-RET'
+          AND EXISTS (
+            SELECT 1 FROM wholesale_bills p
+            WHERE p.bill_category = 'sale'
+              AND p.is_verified = 1
+              AND UPPER(TRIM(p.bill_number)) || '-RET' = UPPER(TRIM(wholesale_bills.bill_number))
+          )
+      `).run();
+      if (result.changes > 0) {
+        console.log(`✅ [Wholesale Migration #22] Auto-synced verification onto ${result.changes} linked -RET return bill(s).`);
+      }
+    } catch (e) {
+      console.error('Wholesale Migration #22 (sync -RET verification) failed:', e.message);
+    }
   }
 ];

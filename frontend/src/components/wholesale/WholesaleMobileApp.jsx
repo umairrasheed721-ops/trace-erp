@@ -1087,13 +1087,16 @@ export default function WholesaleMobileApp({
             ) : (
               activeBills.map((b) => {
                 const photos = [b.photo_url, ...(Array.isArray(b.extra_photos) ? b.extra_photos : [])].filter(Boolean)
+                const isReturnBill = b.bill_category === 'sale_return' || b.bill_category === 'purchase_return'
+                const linkedWapsi = !isReturnBill ? (Number(b.effective_return_amount ?? b.return_amount) || 0) : 0
+                const netAfterWapsi = Math.max(0, (Number(b.total_amount) || 0) - linkedWapsi)
                 return (
                   <div
                     key={b.id}
                     style={{
                       background: cardBg,
-                      border: `1px solid ${borderCol}`,
-                      borderLeft: `4px solid ${b.payment_terms === 'cash' ? '#10b981' : '#f59e0b'}`,
+                      border: `1px solid ${isReturnBill ? 'rgba(225,29,72,0.38)' : borderCol}`,
+                      borderLeft: `4px solid ${isReturnBill ? '#e11d48' : b.payment_terms === 'cash' ? '#10b981' : '#f59e0b'}`,
                       borderRadius: 13,
                       padding: 12,
                       display: 'flex',
@@ -1104,19 +1107,34 @@ export default function WholesaleMobileApp({
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 900, fontSize: '0.88rem', color: 'var(--brand)' }}>#{b.bill_number || b.id}</span>
-                          <span
-                            style={{
-                              fontSize: '0.66rem',
-                              fontWeight: 800,
-                              padding: '2px 7px',
-                              borderRadius: 99,
-                              background: b.payment_terms === 'cash' ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)',
-                              color: b.payment_terms === 'cash' ? '#10b981' : '#f59e0b'
-                            }}
-                          >
-                            {b.payment_terms === 'cash' ? '💵 Cash' : '📒 Credit'}
-                          </span>
+                          <span style={{ fontWeight: 900, fontSize: '0.88rem', color: isReturnBill ? '#e11d48' : 'var(--brand)' }}>#{b.bill_number || b.id}</span>
+                          {isReturnBill ? (
+                            <span
+                              style={{
+                                fontSize: '0.66rem',
+                                fontWeight: 800,
+                                padding: '2px 7px',
+                                borderRadius: 99,
+                                background: 'rgba(225,29,72,0.14)',
+                                color: '#e11d48'
+                              }}
+                            >
+                              ↩️ Wapsi / Return
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                fontSize: '0.66rem',
+                                fontWeight: 800,
+                                padding: '2px 7px',
+                                borderRadius: 99,
+                                background: b.payment_terms === 'cash' ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)',
+                                color: b.payment_terms === 'cash' ? '#10b981' : '#f59e0b'
+                              }}
+                            >
+                              {b.payment_terms === 'cash' ? '💵 Cash' : '📒 Credit'}
+                            </span>
+                          )}
                           {b.is_hold ? (
                             <span style={{ fontSize: '0.65rem', fontWeight: 800, padding: '2px 6px', borderRadius: 99, background: 'rgba(239,68,68,0.16)', color: 'var(--red)' }}>
                               ⏸️ HOLD
@@ -1133,11 +1151,16 @@ export default function WholesaleMobileApp({
                         )}
                       </div>
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                        <div className="tabular-nums" style={{ fontSize: '1.05rem', fontWeight: 900, color: billMode === 'sale' ? 'var(--green)' : 'var(--red)' }}>
-                          {fmtRs(b.total_amount)}
+                        <div className="tabular-nums" style={{ fontSize: '1.05rem', fontWeight: 900, color: isReturnBill ? '#e11d48' : billMode === 'sale' ? 'var(--green)' : 'var(--red)' }}>
+                          {isReturnBill ? `-${fmtRs(b.total_amount)}` : fmtRs(b.total_amount)}
                         </div>
-                        <div style={{ fontSize: '0.67rem', color: b.verified_by ? 'var(--green)' : 'var(--text-muted)', fontWeight: 700, marginTop: 2 }}>
-                          {b.verified_by ? '✅ Verified' : '⏳ Pending'}
+                        {linkedWapsi > 0 && (
+                          <div className="tabular-nums" style={{ fontSize: '0.66rem', fontWeight: 800, color: '#e11d48', marginTop: 1 }}>
+                            ↩️ −{fmtRs(linkedWapsi)} · Net {fmtRs(netAfterWapsi)}
+                          </div>
+                        )}
+                        <div style={{ fontSize: '0.67rem', color: (b.is_verified || b.verified_by) ? 'var(--green)' : 'var(--text-muted)', fontWeight: 700, marginTop: 2 }}>
+                          {(b.is_verified || b.verified_by) ? '✅ Verified' : '⏳ Pending'}
                         </div>
                       </div>
                     </div>

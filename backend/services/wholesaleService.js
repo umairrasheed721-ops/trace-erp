@@ -1397,14 +1397,25 @@ function toggleBillVoid(id, actor = '') {
 
 function toggleBillVerify(id, actor = '') {
   const billId = Number(id);
-  const existing = db.prepare('SELECT id, is_verified FROM wholesale_bills WHERE id = ?').get(billId);
+  const existing = db.prepare('SELECT id, bill_number, bill_category, is_verified FROM wholesale_bills WHERE id = ?').get(billId);
   if (!existing) throw new Error('Bill nahi mila');
   const nextVal = existing.is_verified ? 0 : 1;
+  const verifier = nextVal ? actor : '';
   db.prepare(`
     UPDATE wholesale_bills
     SET is_verified = ?, verified_by = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
-  `).run(nextVal, nextVal ? actor : '', billId);
+  `).run(nextVal, verifier, billId);
+
+  // Also sync verification status onto linked #<bill_number>-RET return row so it never stays stuck Pending
+  if (existing.bill_category === 'sale' && existing.bill_number) {
+    const retNo = `${String(existing.bill_number).trim()}-RET`;
+    db.prepare(`
+      UPDATE wholesale_bills
+      SET is_verified = ?, verified_by = ?, updated_at = datetime('now', '+5 hours')
+      WHERE bill_category = 'sale_return' AND UPPER(TRIM(bill_number)) = UPPER(?)
+    `).run(nextVal, verifier, retNo);
+  }
   return { id: billId, is_verified: nextVal };
 }
 
@@ -2389,7 +2400,7 @@ function verifyAllForDate(dateStr, actor = '') {
   const r1 = db.prepare(`
     UPDATE wholesale_bills
     SET is_verified = 1, verified_by = ?, updated_at = datetime('now', '+5 hours')
-    WHERE bill_date = ? AND is_verified = 0
+    WHERE bill_date = ? AND is_verified = 0 AND COALESCE(is_hold, 0) = 0
   `).run(actor, d);
   const r2 = db.prepare(`
     UPDATE wholesale_daybook

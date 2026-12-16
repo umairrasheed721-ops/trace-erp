@@ -572,7 +572,7 @@ export default function WholesaleBillBookTab({
       }
       const bucket = byDate.get(dKey)
       for (const b of (s.bills || [])) {
-        if (!b || Number(b.is_void) === 1) continue
+        if (!b || Number(b.is_void) === 1 || Number(b.is_hold) === 1) continue
         bucket.verifiableCount += 1
         if (Number(b.is_verified) === 1) {
           bucket.verifiedCount += 1
@@ -593,10 +593,10 @@ export default function WholesaleBillBookTab({
     () => (data?.slots || []).filter((s) => {
       if (statusFilter === 'all') return true
       if (statusFilter === 'verified') {
-        return (s.bills || []).some((b) => b && Number(b.is_void) === 0 && Number(b.is_verified) === 1)
+        return (s.bills || []).some((b) => b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && Number(b.is_verified) === 1)
       }
       if (statusFilter === 'unverified') {
-        return (s.bills || []).some((b) => b && Number(b.is_void) === 0 && Number(b.is_verified) !== 1)
+        return (s.bills || []).some((b) => b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && Number(b.is_verified) !== 1)
       }
       return s.status === statusFilter
     }),
@@ -984,7 +984,7 @@ export default function WholesaleBillBookTab({
                         🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
                       </button>
                     )}
-                    {b && Number(b.is_void) === 0 && (
+                    {b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && (
                       (isAdmin || isSuperAdmin) ? (
                         <button
                           type="button"
@@ -1027,9 +1027,23 @@ export default function WholesaleBillBookTab({
                     ) : (
                       b.party_name || 'Walk-in'
                     )}
-                    <div style={{ color: isReturnBill ? '#e11d48' : 'var(--text-muted)', fontWeight: isReturnBill ? 800 : 400 }}>
-                      {fmtDate(b.bill_date)} • {b.total_amount > 0 ? `${isReturnBill ? '-' : ''}${fmtRs(b.total_amount)}` : s.status.toUpperCase()}
+                    <div style={{ color: isReturnBill ? '#e11d48' : 'var(--text-muted)', fontWeight: isReturnBill ? 800 : 600, fontSize: '0.66rem', display: 'flex', justifyContent: 'space-between', gap: 4 }}>
+                      <span>{fmtDate(b.bill_date).slice(0, 5)}</span>
+                      <span className="tabular-nums" style={{ color: isReturnBill ? '#e11d48' : 'var(--text-primary)', fontWeight: 800 }}>
+                        {b.total_amount > 0 ? `${isReturnBill ? '-' : ''}${fmtRs(b.total_amount)}` : s.status.toUpperCase()}
+                      </span>
                     </div>
+                    {!isReturnBill && Number(b.effective_return_amount ?? b.return_amount) > 0 && (() => {
+                      const wAmt = Number(b.effective_return_amount ?? b.return_amount) || 0
+                      const netAmt = Math.max(0, (Number(b.total_amount) || 0) - wAmt)
+                      return (
+                        <div style={{ marginTop: 2 }} title={`Sale ${fmtRs(b.total_amount)} − Wapsi ${fmtRs(wAmt)} = Net ${fmtRs(netAmt)} Khate me`}>
+                          <span style={{ display: 'inline-block', fontSize: '0.59rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(225,29,72,0.12)', color: '#e11d48', fontWeight: 800 }}>
+                            ↩️ −{fmtRs(wAmt)} · Net {fmtRs(netAmt)}
+                          </span>
+                        </div>
+                      )
+                    })()}
                     {isReturnBill && (
                       <div style={{ marginTop: 2 }}>
                         <span style={{ display: 'inline-block', fontSize: '0.6rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(225,29,72,0.14)', color: '#e11d48', fontWeight: 800 }}>
