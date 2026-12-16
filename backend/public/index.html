@@ -3,15 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="TRACE ERP - Multi-store Shopify order management and courier tracking system" />
+    <link rel="manifest" href="/wholesale-manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/ws-apple-180.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#4338ca" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="TRACE Wholesale" />
+    <meta name="description" content="TRACE ERP & Wholesale - Digital Khata, Bills, Day Book, Vasooli & Multi-store ERP" />
     <title>TRACE ERP</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="/assets/index-z1_kGPxL.js"></script>
+    <script type="module" crossorigin src="/assets/index-BmDo-Rpp.js"></script>
     <link rel="stylesheet" crossorigin href="/assets/index-Cnq2q_Ci.css">
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+        });
+      }
+    </script>
   </body>
 </html>

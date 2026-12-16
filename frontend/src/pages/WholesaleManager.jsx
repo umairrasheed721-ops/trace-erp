@@ -23,6 +23,7 @@ import {
   WholesaleDriveSettingsModal
 } from '../components/wholesale/WholesaleOpsTabs'
 import { WholesalePhotoLightbox } from '../components/wholesale/WholesalePhotoViewer'
+import WholesaleMobileApp from '../components/wholesale/WholesaleMobileApp'
 
 export default function WholesaleManager() {
   const { token, user, addToast } = useApp()
@@ -66,6 +67,47 @@ export default function WholesaleManager() {
   const [tallyTemplate, setTallyTemplate] = useState('')
   const [waMode, setWaModeState] = useState(() => getWaMode())
   const [lightbox, setLightbox] = useState(null) // { photos: string[], index: number, title }
+
+  // Responsive TRACE Wholesale Mobile App mode (auto on mobile <= 820px, installed PWA standalone, or ?mobile=1)
+  const [isMobileViewport, setIsMobileViewport] = useState(() => {
+    try {
+      return window.innerWidth <= 820
+    } catch (_) {
+      return false
+    }
+  })
+  const [viewOverride, setViewOverride] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('mobile')
+      if (q === '1') return 'mobile'
+      if (q === '0') return 'desktop'
+      return sessionStorage.getItem('trace_ws_view_mode') || ''
+    } catch (_) {
+      return ''
+    }
+  })
+
+  useEffect(() => {
+    const onResize = () => {
+      try { setIsMobileViewport(window.innerWidth <= 820) } catch (_) {}
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const isStandalonePwa = (() => {
+    try {
+      return window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true
+    } catch (_) {
+      return false
+    }
+  })()
+
+  const showMobileApp = viewOverride === 'mobile' || (viewOverride !== 'desktop' && (isMobileViewport || isStandalonePwa))
+  const switchViewMode = (mode) => {
+    setViewOverride(mode)
+    try { sessionStorage.setItem('trace_ws_view_mode', mode) } catch (_) {}
+  }
 
   const openLightbox = useCallback((url, title, photos = null) => {
     const rawList = Array.isArray(photos) && photos.length > 0 ? photos : [url]
@@ -151,6 +193,37 @@ export default function WholesaleManager() {
 
   return (
     <div style={{ maxWidth: 1420, margin: '0 auto' }}>
+      {showMobileApp ? (
+        <WholesaleMobileApp
+          selectedDate={selectedDate}
+          setSelectedDate={setSelectedDate}
+          isDayClosed={isDayClosed}
+          isAdmin={isAdmin}
+          isSuperAdmin={isSuperAdmin}
+          summary={summary}
+          bills={bills}
+          daybookData={daybookData}
+          parties={parties}
+          aiSettings={aiSettings}
+          tallyTemplate={tallyTemplate}
+          loading={loading}
+          token={token}
+          addToast={addToast}
+          onRefresh={refreshAll}
+          onVerifyAllDate={handleVerifyAllDate}
+          onReopenDay={handleReopenDay}
+          onOpenDayClose={() => setShowDayCloseModal(true)}
+          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
+            party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
+            defaultType: type,
+            onCreated
+          })}
+          onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
+          onPreviewPhoto={openLightbox}
+          onSwitchToDesktop={() => switchViewMode('desktop')}
+        />
+      ) : (
+      <>
       {/* Top Header & Date Switcher */}
       <div
         style={{
@@ -225,6 +298,16 @@ export default function WholesaleManager() {
             title="Next Day"
           >
             Next ▶
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => switchViewMode('mobile')}
+            title="Open TRACE Wholesale Mobile App View (PWA)"
+            style={{ borderColor: 'rgba(99,102,241,0.45)', color: 'var(--brand)', fontWeight: 800 }}
+          >
+            📱 Mobile App
           </button>
 
           <button
@@ -676,6 +759,8 @@ export default function WholesaleManager() {
           token={token}
           addToast={addToast}
         />
+      )}
+      </>
       )}
 
       {/* Add / Edit Party Modal */}
