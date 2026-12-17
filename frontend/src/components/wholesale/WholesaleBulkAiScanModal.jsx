@@ -10,6 +10,7 @@ import {
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleZoomableImage } from './WholesalePhotoViewer'
+import { useIsCompactViewport } from './useCompactViewport'
 
 function countSameLenDigitDiff(a, b) {
   const sa = String(Math.round(Number(a) || 0))
@@ -23,6 +24,8 @@ function countSameLenDigitDiff(a, b) {
 }
 
 export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true, token: tokenProp = '', addToast: addToastProp = null, onClose, onApplyCorrection, onOpenNewParty, onDeleteBill = null }) {
+  const isMobile = useIsCompactViewport(768)
+  const [showMobilePhoto, setShowMobilePhoto] = useState(true)
   const appCtx = useApp()
   const activeToken = tokenProp || appCtx?.token || ''
   const notify = addToastProp || appCtx?.addToast
@@ -373,29 +376,31 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: photo ? 1120 : 720, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1380, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isMobile ? 0 : 16 }}>
+      <div style={{ background: 'var(--bg-surface)', border: isMobile ? 'none' : '1px solid var(--border-bright)', borderRadius: isMobile ? 0 : 'var(--radius-lg)', width: '100%', maxWidth: isMobile ? '100%' : (photo ? 1120 : 720), height: isMobile ? '100dvh' : 'auto', maxHeight: isMobile ? '100dvh' : '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ flexShrink: 0, padding: isMobile ? '10px 12px' : '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-              🔍 Side-by-Side Bill Review & Calculation Editor
+            <h3 style={{ margin: 0, fontSize: isMobile ? '0.92rem' : '1rem', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {isMobile ? '🔍 Edit Bill' : '🔍 Side-by-Side Bill Review & Calculation Editor'}
               <span
                 style={{
-                  fontSize: '0.72rem',
-                  padding: '2px 9px',
+                  fontSize: '0.68rem',
+                  padding: '2px 8px',
                   borderRadius: 10,
                   background: computed.mathOk ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)',
                   color: computed.mathOk ? 'var(--green)' : 'var(--red)'
                 }}
               >
-                {computed.mathOk ? '✅ MATH OK' : '🔴 MATH MISMATCH'}
+                {computed.mathOk ? '✅ MATH OK' : '🔴 MISMATCH'}
               </span>
             </h3>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 2 }}>
-              Parchi dekh kar Bill #, Date, Party, Cash/Credit, aur Qty/Price sab yahin se correct karein.
-            </div>
+            {!isMobile && (
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                Parchi dekh kar Bill #, Date, Party, Cash/Credit, aur Qty/Price sab yahin se correct karein.
+              </div>
+            )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <label
               className="btn btn-secondary btn-sm"
               style={{
@@ -403,11 +408,12 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 borderColor: allPhotos.length > 0 ? 'rgba(34,197,94,0.5)' : 'rgba(99,102,241,0.55)',
                 background: allPhotos.length > 0 ? 'rgba(34,197,94,0.12)' : 'rgba(99,102,241,0.14)',
                 color: allPhotos.length > 0 ? 'var(--green)' : '#6366f1',
-                fontWeight: 800
+                fontWeight: 800,
+                padding: isMobile ? '5px 8px' : undefined
               }}
               title="Bill parchi ki image attach ya extra page add karein"
             >
-              {uploadingPhoto ? '⏳ Uploading...' : allPhotos.length > 0 ? `➕ Add Photo (${allPhotos.length})` : '📷 Attach Photo'}
+              {uploadingPhoto ? '⏳...' : isMobile ? `📷 (${allPhotos.length})` : (allPhotos.length > 0 ? `➕ Add Photo (${allPhotos.length})` : '📷 Attach Photo')}
               <input
                 type="file"
                 accept="image/*"
@@ -420,17 +426,32 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 }}
               />
             </label>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
+            <button type="button" className="btn btn-secondary btn-sm" style={{ padding: isMobile ? '5px 9px' : undefined }} onClick={onClose}>✕{isMobile ? '' : ' Close'}</button>
           </div>
         </div>
 
-        <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: photo ? 'minmax(260px, 38%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
+        <div style={{ flex: 1, minHeight: 0, padding: isMobile ? 10 : 18, overflowY: 'auto', WebkitOverflowScrolling: 'touch', display: 'grid', gridTemplateColumns: isMobile ? '1fr' : (photo ? 'minmax(260px, 38%) 1fr' : '1fr'), gap: isMobile ? 12 : 16, alignItems: 'start' }}>
           {photo && (
-            <div style={{ position: 'sticky', top: 0 }}>
+            <div style={{ position: isMobile ? 'static' : 'sticky', top: 0 }}>
+              {isMobile && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)' }}>📄 Parchi Photo ({activePageIdx + 1}/{allPhotos.length})</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.72rem', padding: '3px 9px' }}
+                    onClick={() => setShowMobilePhoto((v) => !v)}
+                  >
+                    {showMobilePhoto ? '🙈 Hide Photo' : '👁️ Show Photo'}
+                  </button>
+                </div>
+              )}
+              {(!isMobile || showMobilePhoto) && (
+              <>
               <WholesaleZoomableImage
                 src={photo}
                 alt={`Bill Parchi Page ${activePageIdx + 1}`}
-                maxHeight="66vh"
+                maxHeight={isMobile ? '34vh' : '66vh'}
                 headerLeft={
                   allPhotos.length > 1 ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
@@ -500,6 +521,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                   ✕
                 </button>
               </div>
+              </>
+              )}
             </div>
           )}
 
@@ -1205,7 +1228,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         </div>
 
         {/* Footer */}
-        <div style={{ padding: '12px 20px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ flexShrink: 0, padding: isMobile ? '10px 12px calc(10px + env(safe-area-inset-bottom, 0px))' : '12px 20px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {onDeleteBill && (
               <button
@@ -1276,12 +1299,16 @@ export default function WholesaleBulkAiScanModal({
   onOpenNewParty,
   onPreviewPhoto
 }) {
+  const isMobile = useIsCompactViewport(768)
   const isSale = mode === 'sale'
   const draftScope = isSale ? 'sale' : 'purchase'
   const localDraftKey = `trace_ws_ai_draft_${draftScope}`
   const fileInputRef = useRef(null)
+  const cameraInputRef = useRef(null)
   const hydratedRef = useRef(false)
   const lastLoadedMsRef = useRef(0)
+  const [showMobileTools, setShowMobileTools] = useState(false)
+  const [showMobilePhoto, setShowMobilePhoto] = useState(true)
 
   const readInitialLocalDraft = () => {
     try {
@@ -1319,7 +1346,7 @@ export default function WholesaleBulkAiScanModal({
   const [approvingAll, setApprovingAll] = useState(false)
   const [batchDate, setBatchDate] = useState(() => initDraft?.batchDate || selectedDate)
   const [dateConfirmed, setDateConfirmed] = useState(() => Boolean(initDraft?.dateConfirmed || (Array.isArray(initDraft?.rows) && initDraft.rows.length > 0)))
-  const [reviewStep, setReviewStep] = useState(() => initDraft?.reviewStep || 'series') // 'series' | 'party' | 'math' | 'terms' | 'all'
+  const [reviewStep, setReviewStep] = useState(() => initDraft?.reviewStep || (typeof window !== 'undefined' && window.innerWidth < 768 ? 'all' : 'series')) // 'series' | 'party' | 'math' | 'terms' | 'all'
   const [singleView, setSingleView] = useState(() => (initDraft?.singleView !== undefined ? Boolean(initDraft.singleView) : true))
   const [focusIndex, setFocusIndex] = useState(() => Number(initDraft?.focusIndex) || 0)
   const [selectedUids, setSelectedUids] = useState([])
@@ -1930,276 +1957,547 @@ export default function WholesaleBulkAiScanModal({
     return { scanning, ready, saved, mismatch }
   }, [rows])
 
+  const triggerPhotoPick = (useCamera = false) => {
+    if (!dateConfirmed || !batchDate) {
+      addToast('⚠️ Sabse pehle Batch Date select kar ke Confirm karein!', 'warning')
+      if (isMobile) setShowMobileTools(true)
+      return
+    }
+    if (useCamera) cameraInputRef.current?.click()
+    else fileInputRef.current?.click()
+  }
+
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14 }}>
-      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: 1240, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        {/* Header */}
-        <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span>📚 Bulk AI Bill Scan & Review Queue ({isSale ? 'Sales Bills' : 'Vendor Bills'})</span>
-              {(rows.length > 0 || dateConfirmed) && (
-                <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 10, background: 'rgba(34,197,94,0.14)', color: 'var(--green)', border: '1px solid rgba(34,197,94,0.35)' }}>
-                  💾 Auto-Saved (Refresh-Safe)
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1350, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isMobile ? 0 : 14 }}>
+      <div style={{ background: 'var(--bg-surface)', border: isMobile ? 'none' : '1px solid var(--border-bright)', borderRadius: isMobile ? 0 : 'var(--radius-lg)', width: '100%', maxWidth: isMobile ? '100%' : 1240, height: isMobile ? '100dvh' : 'auto', maxHeight: isMobile ? '100dvh' : '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* Shared Hidden Inputs (Gallery multi-select + Direct Camera capture) */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            handleFilesSelected(e.target.files)
+            e.target.value = ''
+          }}
+        />
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            handleFilesSelected(e.target.files)
+            e.target.value = ''
+          }}
+        />
+
+        {isMobile ? (
+          <>
+            {/* Compact 1-Line Mobile Top Bar (~48px) */}
+            <div style={{ flexShrink: 0, padding: '8px 10px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontWeight: 800, fontSize: '0.88rem', whiteSpace: 'nowrap' }}>
+                  📚 {isSale ? 'AI Bills' : 'AI Vendor'}
                 </span>
-              )}
-            </h3>
-            <p style={{ margin: 0, marginTop: 2, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              10–20 bill photos ek sath select karein → AI sab ko scan aur math cross-check karega → Aap dekh kar approve karte jayein.
-            </p>
-          </div>
+                {rows.length > 0 ? (
+                  <span style={{
+                    fontSize: '0.67rem',
+                    fontWeight: 800,
+                    padding: '2px 7px',
+                    borderRadius: 10,
+                    whiteSpace: 'nowrap',
+                    background: counts.scanning > 0 ? 'rgba(99,102,241,0.18)' : counts.mismatch > 0 ? 'rgba(239,68,68,0.16)' : 'rgba(34,197,94,0.16)',
+                    color: counts.scanning > 0 ? '#818cf8' : counts.mismatch > 0 ? 'var(--red)' : 'var(--green)'
+                  }}>
+                    {counts.scanning > 0
+                      ? `🤖 ${counts.scanning} left`
+                      : `${safeFocusIndex + 1}/${rows.length} • ${counts.ready} Ready`}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                    {fmtDate(batchDate)}
+                  </span>
+                )}
+              </div>
 
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                handleFilesSelected(e.target.files)
-                e.target.value = ''
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => {
-                if (!dateConfirmed || !batchDate) {
-                  addToast('⚠️ Sabse pehle Batch Date select kar ke Confirm karein!', 'warning')
-                  return
-                }
-                fileInputRef.current?.click()
-              }}
-              disabled={isScanning || approvingAll || !dateConfirmed || !batchDate}
-              title={!dateConfirmed ? 'Pehle Batch Date confirm karein' : 'Isi ek date ke 20 tak bills select karein'}
-              style={{ background: !dateConfirmed ? 'var(--bg-elevated)' : 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: !dateConfirmed ? 'var(--border)' : '#6366f1', color: !dateConfirmed ? 'var(--text-muted)' : '#fff' }}
-            >
-              {isScanning ? `🤖 Scanning (${counts.scanning} left)...` : !dateConfirmed ? '🔒 Pehle Date Confirm Karein' : `📸 Select Photos (${fmtDate(batchDate)})`}
-            </button>
-
-            {selectedUids.length >= 2 && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => mergeRowsAsSingleBill(selectedUids)}
-                disabled={isScanning || approvingAll}
-                style={{ background: '#0284c7', borderColor: '#0284c7', fontWeight: 800 }}
-                title="Selected pages ko 1 Multi-Page Bill mein combine karein"
-              >
-                🔗 Merge Selected as 1 Bill ({selectedUids.length})
-              </button>
-            )}
-
-            {readyMathOkRows.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handleApproveAllOk}
-                disabled={approvingAll || isScanning}
-                style={{ background: '#16a34a', borderColor: '#16a34a' }}
-              >
-                {approvingAll ? 'Saving...' : `✅ Approve All Math-OK (${readyMathOkRows.length})`}
-              </button>
-            )}
-
-            {unapprovedRows.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleHoldAllUnapproved}
-                disabled={approvingAll || isScanning}
-                style={{ borderColor: 'rgba(245,158,11,0.55)', color: '#d97706', fontWeight: 700 }}
-                title="Jo bills abhi approve nahi hue unhein Bill Book Tracker ke Hold Queue mein save karein"
-              >
-                {approvingAll ? 'Saving...' : `⏳ Hold All Unapproved (${unapprovedRows.length})`}
-              </button>
-            )}
-
-            {(rows.length > 0 || dateConfirmed) && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleClearQueueWorking}
-                disabled={isScanning || approvingAll}
-                style={{ borderColor: 'rgba(239,68,68,0.45)', color: 'var(--red)', fontWeight: 700 }}
-                title="Saved AI Scan working aur queue ko bilkul saaf / reset karein"
-              >
-                🗑️ Clear Working
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onOpenNewParty(isSale ? 'customer' : 'vendor')}
-            >
-              ➕ New Party
-            </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleSafeClose}>✕ Close</button>
-          </div>
-        </div>
-
-        {/* Status Bar */}
-        {rows.length > 0 && (
-          <div style={{ padding: '8px 20px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 16, fontSize: '0.77rem', flexWrap: 'wrap', background: 'rgba(255,255,255,0.02)' }}>
-            <span>Total Uploaded: <strong>{rows.length}</strong></span>
-            {counts.scanning > 0 && <span style={{ color: '#818cf8', fontWeight: 700 }}>⏳ Scanning: {counts.scanning}</span>}
-            <span style={{ color: '#f59e0b', fontWeight: 700 }}>📝 Ready for Review: {counts.ready}</span>
-            {counts.mismatch > 0 && <span style={{ color: 'var(--red)', fontWeight: 700 }}>🚨 Math Mismatch: {counts.mismatch}</span>}
-            <span style={{ color: 'var(--green)', fontWeight: 700 }}>✅ Approved & Saved: {counts.saved}</span>
-          </div>
-        )}
-
-        {/* Duplicate Bill # Multi-Page Auto-Suggest Banner */}
-        {duplicateBillGroups.length > 0 && (
-          <div style={{ padding: '8px 20px', borderBottom: '1px solid rgba(2,132,199,0.35)', background: 'rgba(2,132,199,0.1)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '0.76rem' }}>
-            <span style={{ fontWeight: 800, color: '#38bdf8' }}>🔗 Multi-Page Bill Detected (Same Bill #):</span>
-            {duplicateBillGroups.map((g) => (
-              <button
-                key={g.billNo}
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={{ padding: '3px 10px', fontSize: '0.72rem', background: '#0284c7', borderColor: '#0284c7', fontWeight: 700 }}
-                onClick={() => mergeRowsAsSingleBill(g.uids)}
-              >
-                🔗 Merge #{g.billNo} ({g.count} Pages → 1 Bill)
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Batch Date Confirmation & 4-Step Focused Review Wizard */}
-        <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: 'rgba(139,92,246,0.05)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-primary)' }}>📅 Batch Date (1 Go):</span>
-            <input
-              type="date"
-              className="form-input"
-              style={{ width: 138, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
-              value={batchDate}
-              onChange={(e) => {
-                const nextDate = e.target.value
-                setBatchDate(nextDate)
-                if (nextDate && rows.length > 0) {
-                  handleApplyBatchDate(nextDate)
-                }
-              }}
-            />
-            {!dateConfirmed ? (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={{ fontSize: '0.72rem', padding: '4px 10px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800 }}
-                disabled={!batchDate}
-                onClick={() => {
-                  setDateConfirmed(true)
-                  addToast(`✅ Batch Date ${fmtDate(batchDate)} confirm ho gayi — ab photos select karein`, 'success')
-                }}
-              >
-                ✅ Confirm Date
-              </button>
-            ) : (
-              <span style={{ fontSize: '0.72rem', padding: '3px 8px', borderRadius: 6, background: 'rgba(22,163,74,0.14)', color: 'var(--green)', fontWeight: 800, border: '1px solid rgba(22,163,74,0.35)' }}>
-                🔒 Locked: {fmtDate(batchDate)}
-              </span>
-            )}
-            {rows.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ fontSize: '0.72rem', padding: '4px 8px' }}
-                onClick={() => handleApplyBatchDate(batchDate)}
-                title="Queue ki sabhi unapproved bills par ye date apply karein"
-              >
-                📅 Sync Date to All ({rows.filter((r) => r.status !== 'saved' && r.status !== 'held').length})
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setSingleView((v) => !v)}
-              style={{
-                padding: '4px 9px',
-                borderRadius: 6,
-                fontSize: '0.72rem',
-                fontWeight: 800,
-                cursor: 'pointer',
-                border: singleView ? '1px solid #16a34a' : '1px solid var(--border)',
-                background: singleView ? 'rgba(22,163,74,0.14)' : 'var(--bg-card)',
-                color: singleView ? 'var(--green)' : 'var(--text-secondary)',
-                marginRight: 4
-              }}
-              title="One Bill at a Time (Side-by-Side Photo) ya Full Table List switch karein"
-            >
-              {singleView ? '🎯 One Bill at a Time' : '📋 Table List'}
-            </button>
-            {[
-              { id: 'series', label: '1️⃣ Series (Bill #)' },
-              { id: 'party', label: '2️⃣ Party Name' },
-              { id: 'math', label: '3️⃣ Totals & Math' },
-              { id: 'terms', label: '4️⃣ Cash / Credit & Approve' },
-              { id: 'all', label: '📋 All Columns' }
-            ].map((step) => {
-              const active = reviewStep === step.id
-              return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
                 <button
-                  key={step.id}
                   type="button"
-                  onClick={() => {
-                    setReviewStep(step.id)
-                    setFocusIndex(0)
+                  className="btn btn-primary btn-sm"
+                  onClick={() => triggerPhotoPick(true)}
+                  disabled={isScanning || approvingAll}
+                  style={{ padding: '5px 8px', fontSize: '0.74rem', background: !dateConfirmed ? 'var(--bg-card)' : '#6366f1', borderColor: !dateConfirmed ? 'var(--border)' : '#6366f1', color: !dateConfirmed ? 'var(--text-muted)' : '#fff' }}
+                  title="Camera se photo lein"
+                >
+                  📷
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => triggerPhotoPick(false)}
+                  disabled={isScanning || approvingAll}
+                  style={{ padding: '5px 8px', fontSize: '0.74rem', background: !dateConfirmed ? 'var(--bg-card)' : '#8b5cf6', borderColor: !dateConfirmed ? 'var(--border)' : '#8b5cf6', color: !dateConfirmed ? 'var(--text-muted)' : '#fff' }}
+                  title="Gallery se photos select karein"
+                >
+                  🖼️
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowMobileTools((v) => !v)}
+                  style={{
+                    padding: '5px 8px',
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    borderColor: showMobileTools ? '#8b5cf6' : readyMathOkRows.length > 0 ? 'rgba(34,197,94,0.55)' : undefined,
+                    background: showMobileTools ? 'rgba(139,92,246,0.2)' : undefined,
+                    color: showMobileTools ? '#c4b5fd' : undefined
                   }}
+                  title="Batch Date, Approve All, Hold All & Tools"
+                >
+                  ⚙️{readyMathOkRows.length > 0 ? ` ${readyMathOkRows.length}` : ''}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '5px 9px', fontSize: '0.76rem', fontWeight: 800 }}
+                  onClick={handleSafeClose}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Collapsible Mobile Tools Drawer (keeps 85%+ screen free for bill!) */}
+            {showMobileTools && (
+              <div style={{ flexShrink: 0, maxHeight: '46vh', overflowY: 'auto', padding: '10px 12px', background: 'rgba(139,92,246,0.08)', borderBottom: '1px solid var(--border-bright)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {rows.length > 0 && (
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: '0.72rem' }}>
+                    <span>Uploaded: <strong>{rows.length}</strong></span>
+                    <span style={{ color: '#f59e0b', fontWeight: 700 }}>📝 Ready: {counts.ready}</span>
+                    {counts.mismatch > 0 && <span style={{ color: 'var(--red)', fontWeight: 700 }}>🚨 Mismatch: {counts.mismatch}</span>}
+                    <span style={{ color: 'var(--green)', fontWeight: 700 }}>✅ Saved: {counts.saved}</span>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 800 }}>📅 Date:</span>
+                  <input
+                    type="date"
+                    className="form-input"
+                    style={{ width: 136, padding: '4px 8px', fontSize: '0.75rem', fontWeight: 700 }}
+                    value={batchDate}
+                    onChange={(e) => {
+                      const nextDate = e.target.value
+                      setBatchDate(nextDate)
+                      if (nextDate && rows.length > 0) handleApplyBatchDate(nextDate)
+                    }}
+                  />
+                  {!dateConfirmed ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ fontSize: '0.72rem', padding: '4px 9px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800 }}
+                      disabled={!batchDate}
+                      onClick={() => {
+                        setDateConfirmed(true)
+                        addToast(`✅ Batch Date ${fmtDate(batchDate)} confirm ho gayi`, 'success')
+                      }}
+                    >
+                      ✅ Confirm
+                    </button>
+                  ) : (
+                    <span style={{ fontSize: '0.7rem', padding: '3px 7px', borderRadius: 6, background: 'rgba(22,163,74,0.16)', color: 'var(--green)', fontWeight: 800 }}>
+                      🔒 {fmtDate(batchDate)}
+                    </span>
+                  )}
+                  {rows.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: '0.7rem', padding: '4px 8px' }}
+                      onClick={() => handleApplyBatchDate(batchDate)}
+                    >
+                      📅 Sync All
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {readyMathOkRows.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => { setShowMobileTools(false); handleApproveAllOk() }}
+                      disabled={approvingAll || isScanning}
+                      style={{ background: '#16a34a', borderColor: '#16a34a', fontSize: '0.72rem', fontWeight: 800 }}
+                    >
+                      {approvingAll ? 'Saving...' : `✅ Approve All OK (${readyMathOkRows.length})`}
+                    </button>
+                  )}
+                  {unapprovedRows.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => { setShowMobileTools(false); handleHoldAllUnapproved() }}
+                      disabled={approvingAll || isScanning}
+                      style={{ borderColor: 'rgba(245,158,11,0.55)', color: '#d97706', fontSize: '0.72rem', fontWeight: 700 }}
+                    >
+                      ⏳ Hold All ({unapprovedRows.length})
+                    </button>
+                  )}
+                  {selectedUids.length >= 2 && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => { setShowMobileTools(false); mergeRowsAsSingleBill(selectedUids) }}
+                      disabled={isScanning || approvingAll}
+                      style={{ background: '#0284c7', borderColor: '#0284c7', fontSize: '0.72rem', fontWeight: 800 }}
+                    >
+                      🔗 Merge ({selectedUids.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.72rem' }}
+                    onClick={() => { setShowMobileTools(false); onOpenNewParty(isSale ? 'customer' : 'vendor') }}
+                  >
+                    ➕ New Party
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.72rem' }}
+                    onClick={() => { setSingleView((v) => !v); setShowMobileTools(false) }}
+                  >
+                    {singleView ? '📋 Table View' : '🎯 Single View'}
+                  </button>
+                  {(rows.length > 0 || dateConfirmed) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => { setShowMobileTools(false); handleClearQueueWorking() }}
+                      disabled={isScanning || approvingAll}
+                      style={{ borderColor: 'rgba(239,68,68,0.45)', color: 'var(--red)', fontSize: '0.72rem', fontWeight: 700 }}
+                    >
+                      🗑️ Clear Working
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Slim 1-Row Swipeable Step Tabs (only when bills exist) */}
+            {rows.length > 0 && (
+              <div style={{ flexShrink: 0, padding: '6px 10px', borderBottom: '1px solid var(--border)', background: 'rgba(139,92,246,0.05)', display: 'flex', alignItems: 'center', gap: 5, overflowX: 'auto', WebkitOverflowScrolling: 'touch', flexWrap: 'nowrap' }}>
+                {[
+                  { id: 'all', label: '📋 All' },
+                  { id: 'series', label: '1️⃣ Bill #' },
+                  { id: 'party', label: '2️⃣ Party' },
+                  { id: 'math', label: '3️⃣ Math' },
+                  { id: 'terms', label: '4️⃣ Approve' }
+                ].map((step) => {
+                  const active = reviewStep === step.id
+                  return (
+                    <button
+                      key={step.id}
+                      type="button"
+                      onClick={() => setReviewStep(step.id)}
+                      style={{
+                        flexShrink: 0,
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        fontSize: '0.72rem',
+                        fontWeight: active ? 800 : 600,
+                        cursor: 'pointer',
+                        border: active ? '1px solid #8b5cf6' : '1px solid var(--border)',
+                        background: active ? '#8b5cf6' : 'var(--bg-card)',
+                        color: active ? '#fff' : 'var(--text-secondary)'
+                      }}
+                    >
+                      {step.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {/* Duplicate Bill # Multi-Page Auto-Suggest Banner (Compact Mobile) */}
+            {duplicateBillGroups.length > 0 && (
+              <div style={{ flexShrink: 0, padding: '6px 10px', borderBottom: '1px solid rgba(2,132,199,0.35)', background: 'rgba(2,132,199,0.1)', display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', flexWrap: 'nowrap', fontSize: '0.72rem' }}>
+                <span style={{ fontWeight: 800, color: '#38bdf8', flexShrink: 0 }}>🔗 Multi-Page:</span>
+                {duplicateBillGroups.map((g) => (
+                  <button
+                    key={g.billNo}
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ flexShrink: 0, padding: '2px 8px', fontSize: '0.7rem', background: '#0284c7', borderColor: '#0284c7', fontWeight: 700 }}
+                    onClick={() => mergeRowsAsSingleBill(g.uids)}
+                  >
+                    Merge #{g.billNo} ({g.count}p)
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {/* Desktop Header */}
+            <div style={{ flexShrink: 0, padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>📚 Bulk AI Bill Scan & Review Queue ({isSale ? 'Sales Bills' : 'Vendor Bills'})</span>
+                  {(rows.length > 0 || dateConfirmed) && (
+                    <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 10, background: 'rgba(34,197,94,0.14)', color: 'var(--green)', border: '1px solid rgba(34,197,94,0.35)' }}>
+                      💾 Auto-Saved (Refresh-Safe)
+                    </span>
+                  )}
+                </h3>
+                <p style={{ margin: 0, marginTop: 2, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                  10–20 bill photos ek sath select karein → AI sab ko scan aur math cross-check karega → Aap dekh kar approve karte jayein.
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => triggerPhotoPick(false)}
+                  disabled={isScanning || approvingAll || !dateConfirmed || !batchDate}
+                  title={!dateConfirmed ? 'Pehle Batch Date confirm karein' : 'Isi ek date ke 20 tak bills select karein'}
+                  style={{ background: !dateConfirmed ? 'var(--bg-elevated)' : 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: !dateConfirmed ? 'var(--border)' : '#6366f1', color: !dateConfirmed ? 'var(--text-muted)' : '#fff' }}
+                >
+                  {isScanning ? `🤖 Scanning (${counts.scanning} left)...` : !dateConfirmed ? '🔒 Pehle Date Confirm Karein' : `📸 Select Photos (${fmtDate(batchDate)})`}
+                </button>
+
+                {selectedUids.length >= 2 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => mergeRowsAsSingleBill(selectedUids)}
+                    disabled={isScanning || approvingAll}
+                    style={{ background: '#0284c7', borderColor: '#0284c7', fontWeight: 800 }}
+                    title="Selected pages ko 1 Multi-Page Bill mein combine karein"
+                  >
+                    🔗 Merge Selected as 1 Bill ({selectedUids.length})
+                  </button>
+                )}
+
+                {readyMathOkRows.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleApproveAllOk}
+                    disabled={approvingAll || isScanning}
+                    style={{ background: '#16a34a', borderColor: '#16a34a' }}
+                  >
+                    {approvingAll ? 'Saving...' : `✅ Approve All Math-OK (${readyMathOkRows.length})`}
+                  </button>
+                )}
+
+                {unapprovedRows.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleHoldAllUnapproved}
+                    disabled={approvingAll || isScanning}
+                    style={{ borderColor: 'rgba(245,158,11,0.55)', color: '#d97706', fontWeight: 700 }}
+                    title="Jo bills abhi approve nahi hue unhein Bill Book Tracker ke Hold Queue mein save karein"
+                  >
+                    {approvingAll ? 'Saving...' : `⏳ Hold All Unapproved (${unapprovedRows.length})`}
+                  </button>
+                )}
+
+                {(rows.length > 0 || dateConfirmed) && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleClearQueueWorking}
+                    disabled={isScanning || approvingAll}
+                    style={{ borderColor: 'rgba(239,68,68,0.45)', color: 'var(--red)', fontWeight: 700 }}
+                    title="Saved AI Scan working aur queue ko bilkul saaf / reset karein"
+                  >
+                    🗑️ Clear Working
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onOpenNewParty(isSale ? 'customer' : 'vendor')}
+                >
+                  ➕ New Party
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleSafeClose}>✕ Close</button>
+              </div>
+            </div>
+
+            {/* Desktop Status Bar */}
+            {rows.length > 0 && (
+              <div style={{ flexShrink: 0, padding: '8px 20px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 16, fontSize: '0.77rem', flexWrap: 'wrap', background: 'rgba(255,255,255,0.02)' }}>
+                <span>Total Uploaded: <strong>{rows.length}</strong></span>
+                {counts.scanning > 0 && <span style={{ color: '#818cf8', fontWeight: 700 }}>⏳ Scanning: {counts.scanning}</span>}
+                <span style={{ color: '#f59e0b', fontWeight: 700 }}>📝 Ready for Review: {counts.ready}</span>
+                {counts.mismatch > 0 && <span style={{ color: 'var(--red)', fontWeight: 700 }}>🚨 Math Mismatch: {counts.mismatch}</span>}
+                <span style={{ color: 'var(--green)', fontWeight: 700 }}>✅ Approved & Saved: {counts.saved}</span>
+              </div>
+            )}
+
+            {/* Desktop Duplicate Bill # Multi-Page Auto-Suggest Banner */}
+            {duplicateBillGroups.length > 0 && (
+              <div style={{ flexShrink: 0, padding: '8px 20px', borderBottom: '1px solid rgba(2,132,199,0.35)', background: 'rgba(2,132,199,0.1)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '0.76rem' }}>
+                <span style={{ fontWeight: 800, color: '#38bdf8' }}>🔗 Multi-Page Bill Detected (Same Bill #):</span>
+                {duplicateBillGroups.map((g) => (
+                  <button
+                    key={g.billNo}
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ padding: '3px 10px', fontSize: '0.72rem', background: '#0284c7', borderColor: '#0284c7', fontWeight: 700 }}
+                    onClick={() => mergeRowsAsSingleBill(g.uids)}
+                  >
+                    🔗 Merge #{g.billNo} ({g.count} Pages → 1 Bill)
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Desktop Batch Date Confirmation & 4-Step Focused Review Wizard */}
+            <div style={{ flexShrink: 0, padding: '10px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: 'rgba(139,92,246,0.05)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-primary)' }}>📅 Batch Date (1 Go):</span>
+                <input
+                  type="date"
+                  className="form-input"
+                  style={{ width: 138, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
+                  value={batchDate}
+                  onChange={(e) => {
+                    const nextDate = e.target.value
+                    setBatchDate(nextDate)
+                    if (nextDate && rows.length > 0) {
+                      handleApplyBatchDate(nextDate)
+                    }
+                  }}
+                />
+                {!dateConfirmed ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ fontSize: '0.72rem', padding: '4px 10px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800 }}
+                    disabled={!batchDate}
+                    onClick={() => {
+                      setDateConfirmed(true)
+                      addToast(`✅ Batch Date ${fmtDate(batchDate)} confirm ho gayi — ab photos select karein`, 'success')
+                    }}
+                  >
+                    ✅ Confirm Date
+                  </button>
+                ) : (
+                  <span style={{ fontSize: '0.72rem', padding: '3px 8px', borderRadius: 6, background: 'rgba(22,163,74,0.14)', color: 'var(--green)', fontWeight: 800, border: '1px solid rgba(22,163,74,0.35)' }}>
+                    🔒 Locked: {fmtDate(batchDate)}
+                  </span>
+                )}
+                {rows.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.72rem', padding: '4px 8px' }}
+                    onClick={() => handleApplyBatchDate(batchDate)}
+                    title="Queue ki sabhi unapproved bills par ye date apply karein"
+                  >
+                    📅 Sync Date to All ({rows.filter((r) => r.status !== 'saved' && r.status !== 'held').length})
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setSingleView((v) => !v)}
                   style={{
                     padding: '4px 9px',
                     borderRadius: 6,
                     fontSize: '0.72rem',
-                    fontWeight: active ? 800 : 600,
+                    fontWeight: 800,
                     cursor: 'pointer',
-                    border: active ? '1px solid #8b5cf6' : '1px solid var(--border)',
-                    background: active ? '#8b5cf6' : 'var(--bg-card)',
-                    color: active ? '#fff' : 'var(--text-secondary)'
+                    border: singleView ? '1px solid #16a34a' : '1px solid var(--border)',
+                    background: singleView ? 'rgba(22,163,74,0.14)' : 'var(--bg-card)',
+                    color: singleView ? 'var(--green)' : 'var(--text-secondary)',
+                    marginRight: 4
                   }}
+                  title="One Bill at a Time (Side-by-Side Photo) ya Full Table List switch karein"
                 >
-                  {step.label}
+                  {singleView ? '🎯 One Bill at a Time' : '📋 Table List'}
                 </button>
-              )
-            })}
-            {reviewStep !== 'all' && reviewStep !== 'terms' && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={{ fontSize: '0.72rem', padding: '4px 10px' }}
-                onClick={() => {
-                  const order = ['series', 'party', 'math', 'terms']
-                  const idx = order.indexOf(reviewStep)
-                  if (idx >= 0 && idx < order.length - 1) {
-                    setReviewStep(order[idx + 1])
-                    setFocusIndex(0)
-                  }
-                }}
-              >
-                Next Step ➡️
-              </button>
-            )}
-          </div>
-        </div>
+                {[
+                  { id: 'series', label: '1️⃣ Series (Bill #)' },
+                  { id: 'party', label: '2️⃣ Party Name' },
+                  { id: 'math', label: '3️⃣ Totals & Math' },
+                  { id: 'terms', label: '4️⃣ Cash / Credit & Approve' },
+                  { id: 'all', label: '📋 All Columns' }
+                ].map((step) => {
+                  const active = reviewStep === step.id
+                  return (
+                    <button
+                      key={step.id}
+                      type="button"
+                      onClick={() => {
+                        setReviewStep(step.id)
+                        setFocusIndex(0)
+                      }}
+                      style={{
+                        padding: '4px 9px',
+                        borderRadius: 6,
+                        fontSize: '0.72rem',
+                        fontWeight: active ? 800 : 600,
+                        cursor: 'pointer',
+                        border: active ? '1px solid #8b5cf6' : '1px solid var(--border)',
+                        background: active ? '#8b5cf6' : 'var(--bg-card)',
+                        color: active ? '#fff' : 'var(--text-secondary)'
+                      }}
+                    >
+                      {step.label}
+                    </button>
+                  )
+                })}
+                {reviewStep !== 'all' && reviewStep !== 'terms' && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ fontSize: '0.72rem', padding: '4px 10px' }}
+                    onClick={() => {
+                      const order = ['series', 'party', 'math', 'terms']
+                      const idx = order.indexOf(reviewStep)
+                      if (idx >= 0 && idx < order.length - 1) {
+                        setReviewStep(order[idx + 1])
+                        setFocusIndex(0)
+                      }
+                    }}
+                  >
+                    Next Step ➡️
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
-        {/* Staging Table */}
-        <div style={{ flex: 1, overflowY: 'auto' }}>
+        {/* Staging Table / Single Bill Review */}
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
           {rows.length === 0 ? (
             !dateConfirmed ? (
-              <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--text-muted)', maxWidth: 500, margin: '0 auto' }}>
-                <div style={{ fontSize: '2.5rem', marginBottom: 10 }}>📅</div>
-                <div style={{ fontWeight: 800, fontSize: '1.08rem', color: 'var(--text-primary)' }}>
+              <div style={{ padding: isMobile ? '28px 16px' : '48px 24px', textAlign: 'center', color: 'var(--text-muted)', maxWidth: 500, margin: '0 auto' }}>
+                <div style={{ fontSize: '2.4rem', marginBottom: 10 }}>📅</div>
+                <div style={{ fontWeight: 800, fontSize: isMobile ? '1rem' : '1.08rem', color: 'var(--text-primary)' }}>
                   Step 1 (Compulsory): Sabse Pehle Bill Date Select Karein
                 </div>
-                <p style={{ fontSize: '0.82rem', margin: '8px auto 18px' }}>
+                <p style={{ fontSize: '0.82rem', margin: '8px auto 16px' }}>
                   Ek go mein sirf <strong>ek hi date</strong> ke bills scan honge. Neeche date confirm karein, phir photos select karein.
                 </p>
-                <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 12, padding: 18, borderRadius: 12, border: '1px solid var(--border-bright)', background: 'var(--bg-card)', minWidth: 300 }}>
+                <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 10, padding: isMobile ? 14 : 18, borderRadius: 12, border: '1px solid var(--border-bright)', background: 'var(--bg-card)', width: isMobile ? '100%' : 'auto', minWidth: isMobile ? 0 : 300, maxWidth: 360 }}>
                   <input
                     type="date"
                     className="form-input"
@@ -2207,38 +2505,67 @@ export default function WholesaleBulkAiScanModal({
                     value={batchDate}
                     onChange={(e) => setBatchDate(e.target.value)}
                   />
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={!batchDate}
-                    onClick={() => {
-                      if (!batchDate) return
-                      setDateConfirmed(true)
-                      setTimeout(() => fileInputRef.current?.click(), 50)
-                    }}
-                    style={{ background: 'linear-gradient(135deg, #16a34a, #15803d)', borderColor: '#16a34a', fontWeight: 800 }}
-                  >
-                    ✅ Confirm {batchDate ? fmtDate(batchDate) : 'Date'} & Choose Photos 📸
-                  </button>
+                  <div style={{ display: 'flex', gap: 8, flexDirection: isMobile ? 'column' : 'row' }}>
+                    {isMobile && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!batchDate}
+                        onClick={() => {
+                          if (!batchDate) return
+                          setDateConfirmed(true)
+                          setTimeout(() => cameraInputRef.current?.click(), 50)
+                        }}
+                        style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1', fontWeight: 800, justifyContent: 'center' }}
+                      >
+                        📷 Confirm & Open Camera
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!batchDate}
+                      onClick={() => {
+                        if (!batchDate) return
+                        setDateConfirmed(true)
+                        setTimeout(() => fileInputRef.current?.click(), 50)
+                      }}
+                      style={{ flex: 1, background: 'linear-gradient(135deg, #16a34a, #15803d)', borderColor: '#16a34a', fontWeight: 800, justifyContent: 'center' }}
+                    >
+                      {isMobile ? `🖼️ Confirm & Choose Gallery (${batchDate ? fmtDate(batchDate) : ''})` : `✅ Confirm ${batchDate ? fmtDate(batchDate) : 'Date'} & Choose Photos 📸`}
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
-              <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-muted)' }}>
+              <div style={{ padding: isMobile ? '32px 16px' : 60, textAlign: 'center', color: 'var(--text-muted)' }}>
                 <div style={{ fontSize: '2.4rem', marginBottom: 10 }}>📚</div>
                 <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)' }}>
-                  {fmtDate(batchDate)} ke 10–20 Handwritten Bills Ek Sath Scan Karein
+                  {fmtDate(batchDate)} ke Handwritten Bills Scan Karein
                 </div>
                 <p style={{ fontSize: '0.82rem', maxWidth: 460, margin: '8px auto 18px' }}>
                   Sabhi selected photos automatic <strong>{fmtDate(batchDate)}</strong> par lock hongi.
                 </p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => fileInputRef.current?.click()}
-                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
-                >
-                  📸 Choose Bill Photos ({fmtDate(batchDate)})
-                </button>
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                  {isMobile && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => cameraInputRef.current?.click()}
+                      style={{ background: 'linear-gradient(135deg, #16a34a, #15803d)', borderColor: '#16a34a', fontWeight: 800 }}
+                    >
+                      📷 Open Camera
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => fileInputRef.current?.click()}
+                    style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1', fontWeight: 800 }}
+                  >
+                    🖼️ {isMobile ? 'Choose from Gallery' : `Choose Bill Photos (${fmtDate(batchDate)})`}
+                  </button>
+                </div>
               </div>
             )
           ) : singleView && focusedRow ? (() => {
@@ -2268,18 +2595,13 @@ export default function WholesaleBulkAiScanModal({
               }
             }
             return (
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(320px, 1.15fr) 1fr', gap: 18, padding: 18, alignItems: 'start' }}>
-                {/* Left: Large Readable Bill Photo + Strip */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <WholesaleZoomableImage
-                    src={r.photo_url || r.previewUrl}
-                    alt={r.fileName}
-                    maxHeight="58vh"
-                    headerLeft={<span style={{ fontSize: '0.72rem', fontWeight: 700 }}>📄 Bill #{r.bill_number || r.fileName}</span>}
-                    onOpenFullscreen={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`, r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean))}
-                  />
-                  {/* Mini Bill Strip */}
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <div style={isMobile
+                ? { display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 10px 20px' }
+                : { display: 'grid', gridTemplateColumns: 'minmax(320px, 1.15fr) 1fr', gap: 18, padding: 18, alignItems: 'start' }
+              }>
+                {/* Mobile Horizontal Bill Strip at very top when multiple bills */}
+                {isMobile && rows.length > 1 && (
+                  <div style={{ display: 'flex', gap: 6, overflowX: 'auto', WebkitOverflowScrolling: 'touch', flexWrap: 'nowrap', paddingBottom: 2 }}>
                     {rows.map((item, i) => {
                       const active = i === safeFocusIndex
                       const dotColor = item.status === 'saved' ? '#16a34a' : item.status === 'held' ? '#d97706' : !item.math_ok && item.status === 'ready' ? '#ef4444' : '#8b5cf6'
@@ -2289,13 +2611,14 @@ export default function WholesaleBulkAiScanModal({
                           type="button"
                           onClick={() => setFocusIndex(i)}
                           style={{
-                            padding: '4px 8px',
-                            borderRadius: 6,
-                            fontSize: '0.72rem',
+                            flexShrink: 0,
+                            padding: '5px 10px',
+                            borderRadius: 999,
+                            fontSize: '0.74rem',
                             fontWeight: active ? 800 : 600,
                             cursor: 'pointer',
                             border: active ? '2px solid #8b5cf6' : '1px solid var(--border)',
-                            background: active ? 'rgba(139,92,246,0.16)' : 'var(--bg-card)',
+                            background: active ? 'rgba(139,92,246,0.2)' : 'var(--bg-card)',
                             color: 'var(--text-primary)',
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -2308,10 +2631,80 @@ export default function WholesaleBulkAiScanModal({
                       )
                     })}
                   </div>
+                )}
+
+                {/* Photo Viewer (Collapsible on mobile, Large Side-by-Side on desktop) */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {isMobile && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--text-secondary)' }}>
+                        📄 Bill #{r.bill_number || safeFocusIndex + 1} ({safeFocusIndex + 1}/{rows.length})
+                      </span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                          onClick={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`, r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean))}
+                        >
+                          🔍 Fullscreen
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                          onClick={() => setShowMobilePhoto((v) => !v)}
+                        >
+                          {showMobilePhoto ? '🙈 Hide Photo' : '👁️ Show Photo'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {(!isMobile || showMobilePhoto) && (
+                    <WholesaleZoomableImage
+                      src={r.photo_url || r.previewUrl}
+                      alt={r.fileName}
+                      maxHeight={isMobile ? '34vh' : '58vh'}
+                      headerLeft={<span style={{ fontSize: '0.72rem', fontWeight: 700 }}>📄 Bill #{r.bill_number || r.fileName}</span>}
+                      onOpenFullscreen={() => onPreviewPhoto(r.photo_url || r.previewUrl, `Bill #${r.bill_number || r.fileName}`, r.all_previews || [r.photo_url || r.previewUrl, ...(r.extra_photos || [])].filter(Boolean))}
+                    />
+                  )}
+                  {/* Desktop Mini Bill Strip */}
+                  {!isMobile && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {rows.map((item, i) => {
+                        const active = i === safeFocusIndex
+                        const dotColor = item.status === 'saved' ? '#16a34a' : item.status === 'held' ? '#d97706' : !item.math_ok && item.status === 'ready' ? '#ef4444' : '#8b5cf6'
+                        return (
+                          <button
+                            key={item.uid}
+                            type="button"
+                            onClick={() => setFocusIndex(i)}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 6,
+                              fontSize: '0.72rem',
+                              fontWeight: active ? 800 : 600,
+                              cursor: 'pointer',
+                              border: active ? '2px solid #8b5cf6' : '1px solid var(--border)',
+                              background: active ? 'rgba(139,92,246,0.16)' : 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5
+                            }}
+                          >
+                            <span style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor, display: 'inline-block' }} />
+                            <span>#{item.bill_number || i + 1}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Right: One-by-One Focused Card */}
-                <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {/* Right / Bottom: One-by-One Focused Form Card */}
+                <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 12, padding: isMobile ? 12 : 18, display: 'flex', flexDirection: 'column', gap: isMobile ? 12 : 14 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
                     <div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>
@@ -2466,8 +2859,8 @@ export default function WholesaleBulkAiScanModal({
                     }
                     return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.85fr 0.85fr', gap: 8 }}>
-                        <div>
+                      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : '1fr 0.85fr 0.85fr', gap: 8 }}>
+                        <div style={isMobile ? { gridColumn: '1 / -1' } : undefined}>
                           <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
                             🧾 Bill Amount (Rs)
                           </label>
@@ -2522,7 +2915,7 @@ export default function WholesaleBulkAiScanModal({
                         </div>
                       ) : (
                       <>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.85fr', gap: 8 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : '1fr 1fr 0.85fr', gap: 8 }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>
                             💵 Cash Paid (Rs)
@@ -2739,7 +3132,7 @@ export default function WholesaleBulkAiScanModal({
                       </div>
 
                       {/* Return + Payment (Cash payment inputs ONLY for Cash Bills; Credit payments come strictly from Day Book!) */}
-                      <div style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'grid', gridTemplateColumns: isCashRow4 ? '1fr 1fr 1fr 0.85fr' : '1fr', gap: 8 }}>
+                      <div style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'grid', gridTemplateColumns: isMobile ? (isCashRow4 ? '1fr 1fr' : '1fr') : (isCashRow4 ? '1fr 1fr 1fr 0.85fr' : '1fr'), gap: 8 }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--red)', marginBottom: 3 }}>↩️ Wapsi (Ret)</label>
                           <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700, color: retAmt > 0 ? 'var(--red)' : undefined }} value={retAmt || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ return_amount: e.target.value })} />
@@ -2873,6 +3266,7 @@ export default function WholesaleBulkAiScanModal({
               </div>
             )
           })() : (
+            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-elevated)', zIndex: 2 }}>
                 <tr style={{ fontSize: '0.71rem', color: 'var(--text-muted)', textAlign: 'left' }}>
@@ -3174,8 +3568,83 @@ export default function WholesaleBulkAiScanModal({
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </div>
+
+        {/* Sticky Thumb-Friendly Mobile Bottom Action Bar */}
+        {isMobile && rows.length > 0 && singleView && focusedRow && (() => {
+          const r = focusedRow
+          const isBusy = r.status === 'queued' || r.status === 'scanning' || r.status === 'saving'
+          const isSaved = r.status === 'saved'
+          const isHeld = r.status === 'held'
+          return (
+            <div style={{
+              flexShrink: 0,
+              padding: '8px 10px calc(8px + env(safe-area-inset-bottom, 0px))',
+              background: 'var(--bg-elevated)',
+              borderTop: '1px solid var(--border-bright)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6
+            }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '9px 11px', fontWeight: 800 }}
+                disabled={safeFocusIndex <= 0}
+                onClick={() => setFocusIndex(safeFocusIndex - 1)}
+              >
+                ◀️
+              </button>
+              {isSaved ? (
+                <div style={{ flex: 1, textAlign: 'center', fontWeight: 800, fontSize: '0.84rem', color: 'var(--green)' }}>
+                  ✅ Bill #{r.bill_number || safeFocusIndex + 1} Saved
+                </div>
+              ) : isHeld ? (
+                <div style={{ flex: 1, textAlign: 'center', fontWeight: 800, fontSize: '0.84rem', color: '#d97706' }}>
+                  ⏳ Bill #{r.bill_number || safeFocusIndex + 1} Held
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isBusy}
+                    onClick={async () => {
+                      await handleApproveRow(r)
+                      if (safeFocusIndex < rows.length - 1) setFocusIndex(safeFocusIndex + 1)
+                    }}
+                    style={{ flex: 2, padding: '9px 10px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.84rem', justifyContent: 'center' }}
+                  >
+                    {r.status === 'saving' ? 'Saving...' : r.status === 'scanning' ? '🤖 Scanning...' : (safeFocusIndex < rows.length - 1 ? '✅ Approve & Next' : '✅ Approve Bill')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={isBusy}
+                    onClick={async () => {
+                      await handleHoldRow(r)
+                      if (safeFocusIndex < rows.length - 1) setFocusIndex(safeFocusIndex + 1)
+                    }}
+                    style={{ padding: '9px 10px', borderColor: 'rgba(245,158,11,0.55)', color: '#d97706', fontWeight: 800, fontSize: '0.78rem' }}
+                  >
+                    ⏳ Hold
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '9px 11px', fontWeight: 800 }}
+                disabled={safeFocusIndex >= rows.length - 1}
+                onClick={() => setFocusIndex(safeFocusIndex + 1)}
+              >
+                ▶️
+              </button>
+            </div>
+          )
+        })()}
       </div>
 
       {breakdownData && (

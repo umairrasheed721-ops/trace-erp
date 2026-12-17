@@ -283,11 +283,12 @@ export function WholesaleZoomableImage({
           position: 'relative',
           overflow: 'hidden',
           maxHeight,
-          minHeight: 220,
+          minHeight: 180,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           userSelect: 'none',
+          touchAction: scale > 1 ? 'none' : 'pan-y',
           cursor: loupeOn ? 'crosshair' : dragRef.current.active ? 'grabbing' : scale > 1 ? 'grab' : 'zoom-in'
         }}
       >

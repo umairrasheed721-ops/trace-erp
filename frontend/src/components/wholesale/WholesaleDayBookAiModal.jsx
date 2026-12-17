@@ -8,6 +8,7 @@ import {
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleZoomableImage } from './WholesalePhotoViewer'
+import { useIsCompactViewport } from './useCompactViewport'
 
 export default function WholesaleDayBookAiModal({
   selectedDate,
@@ -20,9 +21,13 @@ export default function WholesaleDayBookAiModal({
   onSavedAny,
   onPreviewPhoto
 }) {
+  const isMobile = useIsCompactViewport(768)
   const fileInputRef = useRef(null)
+  const cameraInputRef = useRef(null)
   const hydratedRef = useRef(false)
   const lastLoadedMsRef = useRef(0)
+  const [showMobileTools, setShowMobileTools] = useState(false)
+  const [showMobilePhoto, setShowMobilePhoto] = useState(true)
   const localDraftKey = 'trace_ws_ai_draft_daybook'
   const initDraft = useMemo(() => {
     if (initialSheet?.photo_url) return null
@@ -479,135 +484,296 @@ export default function WholesaleDayBookAiModal({
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1220, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14 }}>
-      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: 1280, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        {/* Header */}
-        <div style={{ padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span>🤖 AI Day Book Register Scanner (Roznamcha IN / OUT)</span>
-              {(entries.length > 0 || photoUrl) && (
-                <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 10, background: 'rgba(34,197,94,0.14)', color: 'var(--green)', border: '1px solid rgba(34,197,94,0.35)' }}>
-                  💾 Auto-Saved (Refresh-Safe)
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1360, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isMobile ? 0 : 14 }}>
+      <div style={{ background: 'var(--bg-surface)', border: isMobile ? 'none' : '1px solid var(--border-bright)', borderRadius: isMobile ? 0 : 'var(--radius-lg)', width: '100%', maxWidth: isMobile ? '100%' : 1280, height: isMobile ? '100dvh' : 'auto', maxHeight: isMobile ? '100dvh' : '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* Shared Hidden Inputs (Gallery + Direct Camera) */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) handleFilePick(f)
+            e.target.value = ''
+          }}
+        />
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) handleFilePick(f)
+            e.target.value = ''
+          }}
+        />
+
+        {isMobile ? (
+          <>
+            {/* Compact 1-Line Mobile Top Bar (~48px) */}
+            <div style={{ flexShrink: 0, padding: '8px 10px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontWeight: 800, fontSize: '0.86rem', whiteSpace: 'nowrap' }}>🤖 AI Day Book</span>
+                {entries.length > 0 ? (
+                  <span style={{ fontSize: '0.67rem', fontWeight: 800, padding: '2px 7px', borderRadius: 10, whiteSpace: 'nowrap', background: 'rgba(34,197,94,0.16)', color: 'var(--green)' }}>
+                    {totals.savedCount}/{entries.length} Saved
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                    {fmtDate(entryDate)}
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => cameraInputRef.current?.click()}
+                  disabled={scanning || savingAll}
+                  style={{ padding: '5px 8px', fontSize: '0.74rem', background: '#6366f1', borderColor: '#6366f1' }}
+                  title="Camera se register photo lein"
+                >
+                  📷
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={scanning || savingAll}
+                  style={{ padding: '5px 8px', fontSize: '0.74rem', background: '#8b5cf6', borderColor: '#8b5cf6' }}
+                  title="Gallery se photo select karein"
+                >
+                  🖼️
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowMobileTools((v) => !v)}
+                  style={{
+                    padding: '5px 8px',
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    borderColor: showMobileTools ? '#8b5cf6' : totals.readyCount > 0 ? 'rgba(34,197,94,0.55)' : undefined,
+                    background: showMobileTools ? 'rgba(139,92,246,0.2)' : undefined,
+                    color: showMobileTools ? '#c4b5fd' : undefined
+                  }}
+                  title="Date, Totals, Save All & Tools"
+                >
+                  ⚙️{totals.readyCount > 0 ? ` ${totals.readyCount}` : ''}
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '5px 9px', fontSize: '0.76rem', fontWeight: 800 }} onClick={onClose}>
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Compact Totals Strip (1 line, swipeable) when entries exist */}
+            {entries.length > 0 && (
+              <div style={{ flexShrink: 0, padding: '5px 10px', borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', display: 'flex', gap: 10, alignItems: 'center', overflowX: 'auto', flexWrap: 'nowrap', fontSize: '0.72rem' }}>
+                <span style={{ flexShrink: 0, fontWeight: 700, color: totals.inMismatch ? 'var(--red)' : 'var(--green)' }}>
+                  🟢 IN: {fmtRs(totals.calcIn)}
+                </span>
+                <span style={{ flexShrink: 0, fontWeight: 700, color: totals.outMismatch ? 'var(--red)' : '#f97316' }}>
+                  🔴 OUT: {fmtRs(totals.calcOut)}
+                </span>
+                {duplicateCount > 0 && (
+                  <span style={{ flexShrink: 0, fontWeight: 800, color: '#d97706' }}>🛡️ {duplicateCount} Dup</span>
+                )}
+              </div>
+            )}
+
+            {/* Collapsible Mobile Tools Drawer */}
+            {showMobileTools && (
+              <div style={{ flexShrink: 0, maxHeight: '46vh', overflowY: 'auto', padding: '10px 12px', background: 'rgba(139,92,246,0.08)', borderBottom: '1px solid var(--border-bright)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.74rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 700 }}>📅 Entry Date:</span>
+                  <input
+                    type="date"
+                    className="form-input"
+                    style={{ padding: '4px 8px', width: 138, fontSize: '0.75rem' }}
+                    value={entryDate}
+                    onChange={(e) => setEntryDate(e.target.value)}
+                  />
+                  {detectedDate && detectedDate !== entryDate && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: '0.7rem', padding: '3px 7px', color: '#f59e0b' }}
+                      onClick={() => setEntryDate(detectedDate)}
+                    >
+                      Use {fmtDate(detectedDate)}
+                    </button>
+                  )}
+                </div>
+
+                {photoUrl && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', color: 'var(--text-secondary)' }}>
+                    <input type="checkbox" checked={attachAsSheet} onChange={(e) => setAttachAsSheet(e.target.checked)} />
+                    <span>Register photo attach karein</span>
+                  </label>
+                )}
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {totals.readyCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => { setShowMobileTools(false); handleSaveAll() }}
+                      disabled={scanning || savingAll}
+                      style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.72rem' }}
+                    >
+                      {savingAll ? 'Saving...' : `✅ Save All (${totals.readyCount})`}
+                    </button>
+                  )}
+                  {entries.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: '0.72rem', fontWeight: 700 }}
+                      onClick={() => { setReviewMode((m) => (m === 'step' ? 'list' : 'step')); setShowMobileTools(false) }}
+                    >
+                      {reviewMode === 'step' ? '📋 List View' : '🔍 1-by-1 View'}
+                    </button>
+                  )}
+                  {(entries.length > 0 || photoUrl) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => { setShowMobileTools(false); handleClearDayBookDraft() }}
+                      disabled={scanning || savingAll}
+                      style={{ borderColor: 'rgba(239,68,68,0.45)', color: 'var(--red)', fontWeight: 700, fontSize: '0.72rem' }}
+                    >
+                      🗑️ Clear Working
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {/* Desktop Header */}
+            <div style={{ flexShrink: 0, padding: '14px 20px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>🤖 AI Day Book Register Scanner (Roznamcha IN / OUT)</span>
+                  {(entries.length > 0 || photoUrl) && (
+                    <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 10, background: 'rgba(34,197,94,0.14)', color: 'var(--green)', border: '1px solid rgba(34,197,94,0.35)' }}>
+                      💾 Auto-Saved (Refresh-Safe)
+                    </span>
+                  )}
+                </h3>
+                <p style={{ margin: 0, marginTop: 2, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                  Register page ki photo upload karein — AI har Cash/Online IN/OUT, Kharch, aur Party automatically read kar lega.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={scanning || savingAll}
+                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
+                >
+                  {scanning ? '🤖 Scanning Page...' : '📸 Upload / Scan Another Page'}
+                </button>
+                {totals.readyCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleSaveAll}
+                    disabled={scanning || savingAll}
+                    style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                  >
+                    {savingAll ? 'Saving...' : `✅ Save All Entries (${totals.readyCount})`}
+                  </button>
+                )}
+                {(entries.length > 0 || photoUrl) && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleClearDayBookDraft}
+                    disabled={scanning || savingAll}
+                    style={{ borderColor: 'rgba(239,68,68,0.45)', color: 'var(--red)', fontWeight: 700 }}
+                    title="Saved Day Book AI working clear karein"
+                  >
+                    🗑️ Clear Working
+                  </button>
+                )}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
+              </div>
+            </div>
+
+            {/* Desktop Totals & Date Control Bar */}
+            <div style={{ flexShrink: 0, padding: '10px 20px', borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: '0.79rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>Entry Date:</span>
+                <input
+                  type="date"
+                  className="form-input"
+                  style={{ padding: '4px 8px', width: 140 }}
+                  value={entryDate}
+                  onChange={(e) => setEntryDate(e.target.value)}
+                />
+                {detectedDate && detectedDate !== entryDate && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '0.7rem', padding: '2px 7px', color: '#f59e0b' }}
+                    onClick={() => setEntryDate(detectedDate)}
+                  >
+                    Use Page Date: {fmtDate(detectedDate)}
+                  </button>
+                )}
+              </div>
+
+              <span style={{ fontWeight: 700, color: totals.inMismatch ? 'var(--red)' : 'var(--green)' }}>
+                🟢 IN ({entries.filter((e) => e.direction === 'in').length}): {fmtRs(totals.calcIn)} {writtenIn > 0 ? `(Page Likha: ${fmtRs(writtenIn)})` : ''}
+              </span>
+              <span style={{ fontWeight: 700, color: totals.outMismatch ? 'var(--red)' : '#f97316' }}>
+                🔴 OUT ({entries.filter((e) => e.direction === 'out').length}): {fmtRs(totals.calcOut)} {writtenOut > 0 ? `(Page Likha: ${fmtRs(writtenOut)})` : ''}
+              </span>
+              <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                📋 {entries.filter((e) => e.party_id).length} Matched • {entries.filter((e) => !e.party_id).length} Walk-in/General
+              </span>
+              {duplicateCount > 0 && (
+                <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: 8, background: 'rgba(245,158,11,0.16)', color: '#d97706', border: '1px solid rgba(245,158,11,0.4)' }}>
+                  🛡️ {duplicateCount} Already Posted (Auto-Merge / Zero Double Entry)
                 </span>
               )}
-            </h3>
-            <p style={{ margin: 0, marginTop: 2, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              Register page ki photo upload karein — AI har Cash/Online IN/OUT, Kharch, aur Party automatically read kar lega.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) handleFilePick(f)
-                e.target.value = ''
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={scanning || savingAll}
-              style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
-            >
-              {scanning ? '🤖 Scanning Page...' : '📸 Upload / Scan Another Page'}
-            </button>
-            {totals.readyCount > 0 && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handleSaveAll}
-                disabled={scanning || savingAll}
-                style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
-              >
-                {savingAll ? 'Saving...' : `✅ Save All Entries (${totals.readyCount})`}
-              </button>
-            )}
-            {(entries.length > 0 || photoUrl) && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleClearDayBookDraft}
-                disabled={scanning || savingAll}
-                style={{ borderColor: 'rgba(239,68,68,0.45)', color: 'var(--red)', fontWeight: 700 }}
-                title="Saved Day Book AI working clear karein"
-              >
-                🗑️ Clear Working
-              </button>
-            )}
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Close</button>
-          </div>
-        </div>
+              {entries.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ fontSize: '0.72rem', padding: '3px 9px', fontWeight: 700 }}
+                  onClick={() => setReviewMode((m) => (m === 'step' ? 'list' : 'step'))}
+                >
+                  {reviewMode === 'step' ? '📋 Switch to List View' : '🔍 Switch to 1-by-1 Review'}
+                </button>
+              )}
 
-        {/* Totals & Date Control Bar */}
-        <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: '0.79rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>Entry Date:</span>
-            <input
-              type="date"
-              className="form-input"
-              style={{ padding: '4px 8px', width: 140 }}
-              value={entryDate}
-              onChange={(e) => setEntryDate(e.target.value)}
-            />
-            {detectedDate && detectedDate !== entryDate && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ fontSize: '0.7rem', padding: '2px 7px', color: '#f59e0b' }}
-                onClick={() => setEntryDate(detectedDate)}
-              >
-                Use Page Date: {fmtDate(detectedDate)}
-              </button>
-            )}
-          </div>
-
-          <span style={{ fontWeight: 700, color: totals.inMismatch ? 'var(--red)' : 'var(--green)' }}>
-            🟢 IN ({entries.filter((e) => e.direction === 'in').length}): {fmtRs(totals.calcIn)} {writtenIn > 0 ? `(Page Likha: ${fmtRs(writtenIn)})` : ''}
-          </span>
-          <span style={{ fontWeight: 700, color: totals.outMismatch ? 'var(--red)' : '#f97316' }}>
-            🔴 OUT ({entries.filter((e) => e.direction === 'out').length}): {fmtRs(totals.calcOut)} {writtenOut > 0 ? `(Page Likha: ${fmtRs(writtenOut)})` : ''}
-          </span>
-          <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-            📋 {entries.filter((e) => e.party_id).length} Matched • {entries.filter((e) => !e.party_id).length} Walk-in/General
-          </span>
-          {duplicateCount > 0 && (
-            <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: 8, background: 'rgba(245,158,11,0.16)', color: '#d97706', border: '1px solid rgba(245,158,11,0.4)' }}>
-              🛡️ {duplicateCount} Already Posted (Auto-Merge / Zero Double Entry)
-            </span>
-          )}
-          {entries.length > 0 && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              style={{ fontSize: '0.72rem', padding: '3px 9px', fontWeight: 700 }}
-              onClick={() => setReviewMode((m) => (m === 'step' ? 'list' : 'step'))}
-            >
-              {reviewMode === 'step' ? '📋 Switch to List View' : '🔍 Switch to 1-by-1 Review'}
-            </button>
-          )}
-
-          {photoUrl && (
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: 'var(--text-secondary)', marginLeft: 'auto' }}>
-              <input
-                type="checkbox"
-                checked={attachAsSheet}
-                onChange={(e) => setAttachAsSheet(e.target.checked)}
-              />
-              <span>Register photo attach karein</span>
-            </label>
-          )}
-        </div>
+              {photoUrl && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: 'var(--text-secondary)', marginLeft: 'auto' }}>
+                  <input
+                    type="checkbox"
+                    checked={attachAsSheet}
+                    onChange={(e) => setAttachAsSheet(e.target.checked)}
+                  />
+                  <span>Register photo attach karein</span>
+                </label>
+              )}
+            </div>
+          </>
+        )}
 
         {/* Main Content */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', padding: isMobile ? 10 : 16 }}>
           {!photoUrl && !scanning && entries.length === 0 ? (
-            <div style={{ padding: 54, textAlign: 'center', color: 'var(--text-muted)' }}>
+            <div style={{ padding: isMobile ? '32px 14px' : 54, textAlign: 'center', color: 'var(--text-muted)' }}>
               <div style={{ fontSize: '2.5rem', marginBottom: 10 }}>📖</div>
               <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)' }}>
                 Day Book Register Page ki Photo Upload Karein
@@ -615,26 +781,65 @@ export default function WholesaleDayBookAiModal({
               <p style={{ fontSize: '0.82rem', maxWidth: 460, margin: '8px auto 18px' }}>
                 Handwritten Day Book page par likhi saari Cash IN, Online IN, Party Payments aur Shop Expenses AI automatically list bana kar verify kar dega.
               </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => fileInputRef.current?.click()}
-                style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
-              >
-                📸 Choose Register Page Photo
-              </button>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                {isMobile && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => cameraInputRef.current?.click()}
+                    style={{ background: 'linear-gradient(135deg, #16a34a, #15803d)', borderColor: '#16a34a', fontWeight: 800 }}
+                  >
+                    📷 Open Camera
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => fileInputRef.current?.click()}
+                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1', fontWeight: 800 }}
+                >
+                  🖼️ {isMobile ? 'Choose from Gallery' : 'Choose Register Page Photo'}
+                </button>
+              </div>
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: photoUrl ? 'minmax(260px, 34%) 1fr' : '1fr', gap: 16, alignItems: 'start' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : (photoUrl ? 'minmax(260px, 34%) 1fr' : '1fr'), gap: isMobile ? 10 : 16, alignItems: 'start' }}>
               {photoUrl && (
-                <div style={{ position: 'sticky', top: 0 }}>
-                  <WholesaleZoomableImage
-                    src={photoUrl}
-                    alt="Register Page"
-                    maxHeight="68vh"
-                    headerLeft={<span style={{ fontWeight: 700, fontSize: '0.73rem' }}>📖 Register Page</span>}
-                    onOpenFullscreen={onPreviewPhoto ? () => onPreviewPhoto(photoUrl, `Day Book Page — ${fmtDate(entryDate)}`) : null}
-                  />
+                <div style={{ position: isMobile ? 'static' : 'sticky', top: 0 }}>
+                  {isMobile && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <span style={{ fontWeight: 800, fontSize: '0.74rem', color: 'var(--text-secondary)' }}>📖 Register Photo</span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {onPreviewPhoto && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                            onClick={() => onPreviewPhoto(photoUrl, `Day Book Page — ${fmtDate(entryDate)}`)}
+                          >
+                            🔍 Fullscreen
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                          onClick={() => setShowMobilePhoto((v) => !v)}
+                        >
+                          {showMobilePhoto ? '🙈 Hide Photo' : '👁️ Show Photo'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {(!isMobile || showMobilePhoto) && (
+                    <WholesaleZoomableImage
+                      src={photoUrl}
+                      alt="Register Page"
+                      maxHeight={isMobile ? '32vh' : '68vh'}
+                      headerLeft={<span style={{ fontWeight: 700, fontSize: '0.73rem' }}>📖 Register Page</span>}
+                      onOpenFullscreen={onPreviewPhoto ? () => onPreviewPhoto(photoUrl, `Day Book Page — ${fmtDate(entryDate)}`) : null}
+                    />
+                  )}
                 </div>
               )}
 
@@ -965,6 +1170,7 @@ export default function WholesaleDayBookAiModal({
 
                 {!scanning && (reviewMode === 'list' || entries.length === 0) && (
                   <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
+                    <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                       <thead>
                         <tr style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'left' }}>
@@ -1161,6 +1367,7 @@ export default function WholesaleDayBookAiModal({
                         })}
                       </tbody>
                     </table>
+                    </div>
                     <div style={{ padding: '8px 10px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={addBlankRow}>
                         ➕ Add Entry Row
@@ -1175,6 +1382,63 @@ export default function WholesaleDayBookAiModal({
             </div>
           )}
         </div>
+
+        {/* Sticky Thumb-Friendly Mobile Bottom Bar for 1-by-1 Day Book Entry Review */}
+        {isMobile && !scanning && reviewMode === 'step' && entries.length > 0 && (() => {
+          const safeIdx = Math.min(stepIdx, Math.max(0, entries.length - 1))
+          const row = entries[safeIdx]
+          if (!row) return null
+          const isSaved = row.status === 'saved'
+          const isSaving = row.status === 'saving'
+          return (
+            <div style={{
+              flexShrink: 0,
+              padding: '8px 10px calc(8px + env(safe-area-inset-bottom, 0px))',
+              background: 'var(--bg-elevated)',
+              borderTop: '1px solid var(--border-bright)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6
+            }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '9px 11px', fontWeight: 800 }}
+                disabled={safeIdx === 0}
+                onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
+              >
+                ◀️
+              </button>
+              {isSaved ? (
+                <div style={{ flex: 1, textAlign: 'center', fontWeight: 800, fontSize: '0.84rem', color: 'var(--green)' }}>
+                  ✅ Entry {safeIdx + 1}/{entries.length} Saved
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ flex: 1, padding: '9px 10px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.84rem', justifyContent: 'center' }}
+                  disabled={isSaving}
+                  onClick={async () => {
+                    await handleSaveOne(row)
+                    if (safeIdx < entries.length - 1) setStepIdx(safeIdx + 1)
+                  }}
+                >
+                  {isSaving ? 'Saving...' : (safeIdx < entries.length - 1 ? `✅ Approve & Next (${safeIdx + 1}/${entries.length})` : '✅ Approve Entry')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '9px 11px', fontWeight: 800 }}
+                disabled={safeIdx >= entries.length - 1}
+                onClick={() => setStepIdx((i) => Math.min(entries.length - 1, i + 1))}
+              >
+                ▶️
+              </button>
+            </div>
+          )
+        })()}
       </div>
     </div>
   )
