@@ -327,6 +327,9 @@ function createParty(payload, actor = '') {
   );
 
   const createdId = Number(res.lastInsertRowid);
+  if (managerName) {
+    try { upsertSavedManager({ name: managerName, phone: managerPhone }, actor); } catch (_) {}
+  }
   if (payload.ai_raw_name) {
     learnAiPartyAlias(payload.ai_raw_name, createdId);
   }
@@ -385,6 +388,10 @@ function updateParty(id, payload, actor = '') {
     isActive,
     partyId
   );
+
+  if (managerName) {
+    try { upsertSavedManager({ name: managerName, phone: managerPhone }, actor); } catch (_) {}
+  }
 
   const newPhone = String(payload.phone ?? existing.phone).trim();
   const newCity = String(payload.city ?? existing.city).trim();
@@ -3199,6 +3206,81 @@ function setSettingValue(key, val, actor = '') {
   `).run(key, String(val ?? ''), actor);
 }
 
+// ── Saved Managers Roster (Merged with Parties for 1-Tap Dropdown Selection) ─
+function readSavedManagersRosterRaw() {
+  const raw = getSettingValue('saved_managers_json', '[]');
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((m) => ({
+        name: String(m?.name || '').trim(),
+        phone: String(m?.phone || '').trim()
+      }))
+      .filter((m) => Boolean(m.name));
+  } catch (_) {
+    return [];
+  }
+}
+
+function listSavedManagers() {
+  const map = new Map();
+  for (const m of readSavedManagersRosterRaw()) {
+    const k = m.name.toLowerCase();
+    if (!map.has(k)) {
+      map.set(k, { name: m.name, phone: m.phone || '', party_count: 0 });
+    } else if (!map.get(k).phone && m.phone) {
+      map.get(k).phone = m.phone;
+    }
+  }
+  const rows = db.prepare(`
+    SELECT
+      TRIM(assigned_manager_name) AS name,
+      MAX(CASE WHEN TRIM(COALESCE(assigned_manager_phone, '')) != '' THEN TRIM(assigned_manager_phone) ELSE '' END) AS phone,
+      COUNT(*) AS party_count
+    FROM wholesale_parties
+    WHERE is_active = 1
+      AND TRIM(COALESCE(assigned_manager_name, '')) != ''
+    GROUP BY LOWER(TRIM(assigned_manager_name))
+  `).all();
+  for (const r of rows) {
+    const name = String(r.name || '').trim();
+    if (!name) continue;
+    const k = name.toLowerCase();
+    const phone = String(r.phone || '').trim();
+    const count = Number(r.party_count) || 0;
+    if (!map.has(k)) {
+      map.set(k, { name, phone, party_count: count });
+    } else {
+      const cur = map.get(k);
+      cur.party_count = count;
+      if (!cur.phone && phone) cur.phone = phone;
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function upsertSavedManager(payload = {}, actor = '') {
+  const name = String(payload.name || '').trim();
+  const phone = String(payload.phone || '').trim();
+  if (!name) throw new Error('Manager name zaroori hai');
+
+  const existing = readSavedManagersRosterRaw();
+  const k = name.toLowerCase();
+  let found = false;
+  const next = existing.map((m) => {
+    if (m.name.toLowerCase() === k) {
+      found = true;
+      return { name, phone: phone || m.phone || '' };
+    }
+    return m;
+  });
+  if (!found) next.push({ name, phone });
+
+  setSettingValue('saved_managers_json', JSON.stringify(next), actor);
+  return listSavedManagers();
+}
+
 function maskApiKey(rawKey) {
   const k = String(rawKey || '').trim();
   if (!k) return '';
@@ -4454,6 +4536,8 @@ module.exports = {
   deleteCheque,
   getVasooliSchedule,
   getManagerWeeklyRecovery,
+  listSavedManagers,
+  upsertSavedManager,
   getAnalytics,
   listAuditLogs,
   getDailySummary,

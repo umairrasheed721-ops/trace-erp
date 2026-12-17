@@ -1600,10 +1600,31 @@ export default function WholesaleMobileApp({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 900, fontSize: '0.92rem', color: 'var(--text-primary)' }}>{p.name}</div>
+                      <div style={{ fontWeight: 900, fontSize: '0.92rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span>{p.name}</span>
+                        {onEditParty && (
+                          <button
+                            type="button"
+                            onClick={() => onEditParty(p)}
+                            style={{
+                              padding: '1px 6px',
+                              borderRadius: 6,
+                              border: `1px solid ${borderCol}`,
+                              background: elevBg,
+                              color: 'var(--text-secondary)',
+                              fontSize: '0.65rem',
+                              fontWeight: 800,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            ✏️ Edit
+                          </button>
+                        )}
+                      </div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
                         {p.city || 'No City'} · {p.phone || 'No Phone'}
                         {p.vasooli_day ? ` · 📅 ${p.vasooli_day}` : ''}
+                        {p.assigned_manager_name ? <span style={{ color: '#a855f7', fontWeight: 700 }}> · 👤 {p.assigned_manager_name}</span> : ''}
                       </div>
                     </div>
                     <div

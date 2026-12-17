@@ -781,6 +781,7 @@ export default function WholesaleManager() {
         <PartyFormModal
           initialParty={partyModal.party}
           defaultType={partyModal.defaultType}
+          parties={parties}
           token={token}
           addToast={addToast}
           onClose={() => setPartyModal(null)}

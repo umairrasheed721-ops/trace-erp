@@ -25,12 +25,19 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   const [selectedPartyIds, setSelectedPartyIds] = useState(() => new Set())
   const [bulkDayValue, setBulkDayValue] = useState('Monday')
   const [savingBulkDay, setSavingBulkDay] = useState(false)
+  const [savedManagers, setSavedManagers] = useState([])
+  const [bulkManagerValue, setBulkManagerValue] = useState('')
+  const [savingBulkMgr, setSavingBulkMgr] = useState(false)
 
   const loadVasooli = async () => {
     setLoading(true)
     try {
-      const res = await wsFetch('/vasooli', { token })
+      const [res, mgrRes] = await Promise.all([
+        wsFetch('/vasooli', { token }),
+        wsFetch('/managers', { token }).catch(() => ({ data: [] }))
+      ])
       setData(res.data)
+      if (Array.isArray(mgrRes?.data)) setSavedManagers(mgrRes.data)
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
@@ -148,6 +155,39 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
       addToast(err.message, 'error')
     } finally {
       setSavingBulkDay(false)
+    }
+  }
+
+  const handleBulkAssignManager = async () => {
+    const ids = Array.from(selectedPartyIds)
+    if (ids.length === 0) return
+    if (!bulkManagerValue) return addToast('Pehle Manager select karein', 'error')
+    setSavingBulkMgr(true)
+    const isUnassign = bulkManagerValue === '__unassign__'
+    const matched = savedManagers.find((m) => m.name.toLowerCase() === bulkManagerValue.toLowerCase())
+    const targetName = isUnassign ? '' : (matched?.name || bulkManagerValue)
+    const targetPhone = isUnassign ? '' : (matched?.phone || '')
+    try {
+      for (const pid of ids) {
+        await wsFetch(`/parties/${pid}`, {
+          method: 'PUT',
+          token,
+          body: { assigned_manager_name: targetName, assigned_manager_phone: targetPhone }
+        })
+      }
+      addToast(
+        isUnassign
+          ? `✅ ${ids.length} parties se Manager remove kar diya!`
+          : `✅ ${ids.length} parties ko Manager "${targetName}" assign ho gaya!`,
+        'success'
+      )
+      setSelectedPartyIds(new Set())
+      await loadVasooli()
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSavingBulkMgr(false)
     }
   }
 
@@ -461,7 +501,31 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
             <option value="__flexible__">🔄 Flexible (Unset)</option>
           </select>
           <button type="button" className="btn btn-primary btn-sm" disabled={savingBulkDay} onClick={handleBulkAssignDay}>
-            {savingBulkDay ? 'Saving...' : `💾 Assign to ${selectedPartyIds.size} Parties`}
+            {savingBulkDay ? 'Saving...' : `💾 Assign Day`}
+          </button>
+          <span style={{ color: 'var(--border-bright)' }}>|</span>
+          <select
+            className="form-select"
+            style={{ width: 175, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
+            value={bulkManagerValue}
+            onChange={(e) => setBulkManagerValue(e.target.value)}
+          >
+            <option value="">👤 Select Manager...</option>
+            {savedManagers.map((m) => (
+              <option key={m.name.toLowerCase()} value={m.name}>
+                👤 {m.name}{m.phone ? ` (${m.phone})` : ''}
+              </option>
+            ))}
+            <option value="__unassign__">🚫 Remove Manager</option>
+          </select>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={savingBulkMgr || !bulkManagerValue}
+            onClick={handleBulkAssignManager}
+            style={{ borderColor: 'rgba(168,85,247,0.5)', color: '#a855f7', fontWeight: 800 }}
+          >
+            {savingBulkMgr ? 'Saving...' : `👤 Assign Manager`}
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedPartyIds(new Set())}>
             ✕ Clear

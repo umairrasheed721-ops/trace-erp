@@ -378,6 +378,24 @@ router.get('/manager-weekly-recovery', (req, res) => {
   }
 });
 
+router.get('/managers', (req, res) => {
+  try {
+    const data = svc.listSavedManagers();
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/managers', (req, res) => {
+  try {
+    const data = svc.upsertSavedManager(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Manager list update ho gayi!' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/audit-logs', (req, res) => {
   try {
     if (req.user.role !== 'admin' && req.user.role !== 'manager') {

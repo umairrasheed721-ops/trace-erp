@@ -13,7 +13,7 @@ import {
   printHtmlDocument
 } from './wholesaleHelpers'
 
-export function PartyFormModal({ initialParty, defaultType = 'customer', token, addToast, onClose, onSaved }) {
+export function PartyFormModal({ initialParty, defaultType = 'customer', parties = [], token, addToast, onClose, onSaved }) {
   const isEdit = Boolean(initialParty?.id)
   const [form, setForm] = useState(() => ({
     name: initialParty?.name || '',
@@ -31,6 +31,63 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
     notes: initialParty?.notes || ''
   }))
   const [saving, setSaving] = useState(false)
+  const [savedManagers, setSavedManagers] = useState([])
+  const [addingNewManager, setAddingNewManager] = useState(false)
+  const [newManagerName, setNewManagerName] = useState('')
+  const [newManagerPhone, setNewManagerPhone] = useState('')
+  const [savingManager, setSavingManager] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    if (!token) return () => { active = false }
+    wsFetch('/managers', { token })
+      .then((res) => {
+        if (active && Array.isArray(res?.data)) setSavedManagers(res.data)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [token])
+
+  // Merge saved roster + managers already assigned on loaded parties + current party value
+  const managerOptions = useMemo(() => {
+    const map = new Map()
+    const upsert = (nameRaw, phoneRaw) => {
+      const n = String(nameRaw || '').trim()
+      if (!n) return
+      const p = String(phoneRaw || '').trim()
+      const k = n.toLowerCase()
+      if (!map.has(k)) map.set(k, { name: n, phone: p })
+      else if (!map.get(k).phone && p) map.get(k).phone = p
+    }
+    for (const m of savedManagers) upsert(m.name, m.phone)
+    for (const p of (parties || [])) upsert(p.assigned_manager_name, p.assigned_manager_phone)
+    upsert(form.assigned_manager_name, form.assigned_manager_phone)
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name))
+  }, [savedManagers, parties, form.assigned_manager_name, form.assigned_manager_phone])
+
+  const handleSaveNewManager = async () => {
+    const n = newManagerName.trim()
+    const ph = newManagerPhone.trim()
+    if (!n) return addToast('Manager ka naam likhein', 'error')
+    setSavingManager(true)
+    try {
+      const res = await wsFetch('/managers', {
+        method: 'POST',
+        token,
+        body: { name: n, phone: ph }
+      })
+      if (Array.isArray(res?.data)) setSavedManagers(res.data)
+      setForm((prev) => ({ ...prev, assigned_manager_name: n, assigned_manager_phone: ph }))
+      setAddingNewManager(false)
+      setNewManagerName('')
+      setNewManagerPhone('')
+      addToast(`✅ Manager "${n}" list mein save & select ho gaya!`, 'success')
+    } catch (err) {
+      addToast(err.message || 'Manager save fail', 'error')
+    } finally {
+      setSavingManager(false)
+    }
+  }
 
   const isCashCustomer = form.party_type === 'cash_customer'
   const rawBalStr = String(form.opening_balance ?? '').trim()
@@ -59,11 +116,19 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
         : (['receivable', 'payable'].includes(form.opening_balance_type)
             ? form.opening_balance_type
             : (form.party_type === 'vendor' ? 'payable' : 'receivable'))
+      const finalMgrName = addingNewManager && newManagerName.trim()
+        ? newManagerName.trim()
+        : String(form.assigned_manager_name || '').trim()
+      const finalMgrPhone = addingNewManager && newManagerName.trim()
+        ? (newManagerPhone.trim() || String(form.assigned_manager_phone || '').trim())
+        : String(form.assigned_manager_phone || '').trim()
       const res = await wsFetch(isEdit ? `/parties/${initialParty.id}` : '/parties', {
         method: isEdit ? 'PUT' : 'POST',
         token,
         body: {
           ...form,
+          assigned_manager_name: finalMgrName,
+          assigned_manager_phone: finalMgrPhone,
           opening_balance: isCashCustomer ? 0 : parsedBal,
           opening_balance_type: resolvedType,
           confirm_zero_balance: isCashCustomer ? true : Boolean(form.confirm_zero_balance)
@@ -172,23 +237,104 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', token, 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
               <label className="form-label">Assigned Manager (Optional)</label>
-              <input
-                className="form-input"
-                placeholder="e.g. Bilal / Usman"
-                value={form.assigned_manager_name}
-                onChange={(e) => setForm({ ...form, assigned_manager_name: e.target.value })}
-              />
+              <select
+                className="form-select"
+                value={
+                  addingNewManager
+                    ? '__add_new__'
+                    : (managerOptions.find((m) => m.name.toLowerCase() === String(form.assigned_manager_name || '').trim().toLowerCase())?.name || '')
+                }
+                onChange={(e) => {
+                  const val = e.target.value
+                  if (val === '__add_new__') {
+                    setAddingNewManager(true)
+                    setNewManagerName('')
+                    setNewManagerPhone('')
+                    return
+                  }
+                  setAddingNewManager(false)
+                  if (!val) {
+                    setForm({ ...form, assigned_manager_name: '', assigned_manager_phone: '' })
+                    return
+                  }
+                  const matched = managerOptions.find((m) => m.name.toLowerCase() === val.toLowerCase())
+                  setForm({
+                    ...form,
+                    assigned_manager_name: matched?.name || val,
+                    assigned_manager_phone: matched?.phone || ''
+                  })
+                }}
+              >
+                <option value="">— No Manager (Unassigned) —</option>
+                {managerOptions.map((m) => (
+                  <option key={m.name.toLowerCase()} value={m.name}>
+                    👤 {m.name}{m.phone ? ` (${m.phone})` : ''}
+                  </option>
+                ))}
+                <option value="__add_new__">➕ Add New Manager...</option>
+              </select>
             </div>
             <div>
               <label className="form-label">Manager WhatsApp #</label>
               <input
                 className="form-input"
                 placeholder="e.g. 03001234567"
-                value={form.assigned_manager_phone}
-                onChange={(e) => setForm({ ...form, assigned_manager_phone: e.target.value })}
+                value={addingNewManager ? newManagerPhone : form.assigned_manager_phone}
+                onChange={(e) => {
+                  if (addingNewManager) setNewManagerPhone(e.target.value)
+                  else setForm({ ...form, assigned_manager_phone: e.target.value })
+                }}
               />
             </div>
           </div>
+
+          {addingNewManager && (
+            <div
+              style={{
+                background: 'rgba(168, 85, 247, 0.08)',
+                border: '1px solid rgba(168, 85, 247, 0.35)',
+                borderRadius: 'var(--radius-sm)',
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8
+              }}
+            >
+              <div style={{ fontSize: '0.73rem', fontWeight: 800, color: '#a855f7' }}>
+                ➕ Add New Manager (Hamesha Dropdown Mein Save Ho Jaye Ga)
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  className="form-input"
+                  placeholder="Manager Name (e.g. Bilal)"
+                  value={newManagerName}
+                  onChange={(e) => setNewManagerName(e.target.value)}
+                  style={{ flex: 1 }}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingManager}
+                  onClick={handleSaveNewManager}
+                  style={{ whiteSpace: 'nowrap' }}
+                >
+                  {savingManager ? '...' : '✅ Save'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setAddingNewManager(false)
+                    setNewManagerName('')
+                    setNewManagerPhone('')
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Mandatory Initial Balance Box (Skipped for Cash Customer) */}
           {!isCashCustomer ? (
