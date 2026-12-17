@@ -1504,9 +1504,25 @@ function syncBillPaymentsWithDayBook({
     return extracted === cleanNo;
   };
 
+  // Fallback match when Day Book was scanned FIRST without "Bill #N" written on the line:
+  // match same date + same party + same mode + exact same amount (and not tied to a different Bill #)
+  const matchesUnlinkedDayBookRow = (row, mode, amt) => {
+    if (amt <= 0) return false;
+    if (row.payment_mode !== mode) return false;
+    if (!row.party_id || Number(row.party_id) !== Number(partyId)) return false;
+    if (Math.abs((Number(row.amount) || 0) - amt) >= 0.01) return false;
+    const extracted = extractBillNoFromDayBookText(row.description, row.reference_no, true);
+    if (extracted && extracted !== cleanNo) return false;
+    return true;
+  };
+
   const syncMode = (mode, rawAmt, modeLabel) => {
     const amt = Math.round((Number(rawAmt) || 0) * 100) / 100;
-    const matching = candidates.filter((r) => matchesBillRow(r, mode));
+    let matching = candidates.filter((r) => matchesBillRow(r, mode));
+    if (matching.length === 0 && amt > 0) {
+      const unlinked = candidates.filter((r) => matchesUnlinkedDayBookRow(r, mode, amt));
+      if (unlinked.length > 0) matching = [unlinked[0]];
+    }
     if (amt <= 0) {
       for (const r of matching) {
         if (/^Bill #\d+ — .*Paid/i.test(String(r.description || ''))) {
@@ -1723,23 +1739,54 @@ function createDayBookEntry(payload, actor = '') {
     learnAiPartyAlias(payload.ai_raw_name, partyId);
   }
 
-  // 🛡️ Bill # Duplicate Guard: agar bill ki Cash/Online payment pehle se Day Book mein mojood hai (Bill Book auto-post ya register scan),
-  // to dobara insert karne ke bajaye usi row par reference aur seq_no merge karo.
-  if (direction === 'in' && (paymentMode === 'cash' || paymentMode === 'online')) {
+  // 🛡️ 4-Layer Zero-Duplicate Guard (Bill Scan ↔ Day Book Scan):
+  // Prevents double Day Book entries & double Khata Ledger hits even when Day Book line has NO "Bill #" written!
+  const forceDuplicate = Boolean(payload.force_duplicate);
+  const fromAiScan = Boolean(payload.from_ai_scan);
+  if (!forceDuplicate && direction === 'in' && (paymentMode === 'cash' || paymentMode === 'online')) {
     const extractedBillNo = extractBillNoFromDayBookText(description, refNo, Boolean(partyId));
     const isAutoRow = /^Bill #\d+ — .*Paid/i.test(description);
-    if (extractedBillNo && !isAutoRow) {
-      const sameDayCandidates = db.prepare(`
-        SELECT id, party_id, reference_no, description, seq_no
-        FROM wholesale_daybook
-        WHERE entry_date = ? AND direction = 'in' AND payment_mode = ? AND ABS(amount - ?) < 0.01
-        ORDER BY id ASC
-      `).all(entryDate, paymentMode, roundedAmt);
 
-      const existingMatch = sameDayCandidates.find((r) => {
-        if (partyId && r.party_id && Number(r.party_id) !== Number(partyId)) return false;
-        return extractBillNoFromDayBookText(r.description, r.reference_no, Boolean(r.party_id)) === extractedBillNo;
-      });
+    if (!isAutoRow) {
+      const sameDayInRows = db.prepare(`
+        SELECT id, party_id, payment_mode, amount, reference_no, description, photo_url, seq_no
+        FROM wholesale_daybook
+        WHERE entry_date = ? AND direction = 'in' AND payment_mode IN ('cash', 'online') AND ABS(amount - ?) < 0.01
+        ORDER BY id ASC
+      `).all(entryDate, roundedAmt);
+
+      let existingMatch = null;
+      let matchReason = '';
+
+      // Layer 1: Exact Bill # match (same date + amount + mode + bill number)
+      if (extractedBillNo) {
+        existingMatch = sameDayInRows.find((r) => {
+          if (r.payment_mode !== paymentMode) return false;
+          if (partyId && r.party_id && Number(r.party_id) !== Number(partyId)) return false;
+          return extractBillNoFromDayBookText(r.description, r.reference_no, Boolean(r.party_id)) === extractedBillNo;
+        });
+        if (existingMatch) matchReason = 'bill_number_match';
+      }
+
+      // Layer 2: Same Date + Same Party + Same Amount matching an auto-posted Bill payment row (even WITHOUT Bill # in Day Book text!)
+      if (!existingMatch && partyId) {
+        existingMatch = sameDayInRows.find((r) => {
+          if (Number(r.party_id) !== Number(partyId)) return false;
+          if (!/^Bill #\d+ — .*Paid/i.test(String(r.description || ''))) return false;
+          if (r.payment_mode === paymentMode) return true;
+          // From AI Day Book scan: even if Bill scan marked Cash and Day Book has Online/Ref (or vice versa), same party + date + exact amount = same bill payment!
+          return fromAiScan;
+        });
+        if (existingMatch) matchReason = 'bill_party_amount_match';
+      }
+
+      // Layer 3: From AI Day Book scan — exact same Date + Party + Mode + Amount already saved in Day Book (re-scan protection)
+      if (!existingMatch && fromAiScan && partyId) {
+        existingMatch = sameDayInRows.find((r) => (
+          Number(r.party_id) === Number(partyId) && r.payment_mode === paymentMode
+        ));
+        if (existingMatch) matchReason = 'daybook_rescan_match';
+      }
 
       if (existingMatch) {
         const nextRef = (refNo && !/^Bill\s*#/i.test(refNo)) ? refNo : existingMatch.reference_no;
@@ -1748,13 +1795,53 @@ function createDayBookEntry(payload, actor = '') {
           nextDesc = `${nextDesc} (${refNo})`;
         }
         const nextSeq = Number(payload.seq_no) > 0 ? Math.floor(Number(payload.seq_no)) : existingMatch.seq_no;
-        db.prepare('UPDATE wholesale_daybook SET reference_no = ?, description = ?, seq_no = ? WHERE id = ?').run(nextRef, nextDesc, nextSeq, existingMatch.id);
+        const nextPhoto = existingMatch.photo_url || photoUrl;
+        // Preserve explicit online mode + bank ref from physical Day Book register if Bill auto-row was default cash
+        const nextMode = (matchReason === 'bill_party_amount_match' && paymentMode === 'online' && refNo && !/^Bill\s*#/i.test(refNo))
+          ? 'online'
+          : existingMatch.payment_mode;
+        db.prepare('UPDATE wholesale_daybook SET payment_mode = ?, reference_no = ?, description = ?, photo_url = ?, seq_no = ? WHERE id = ?')
+          .run(nextMode, nextRef, nextDesc, nextPhoto, nextSeq, existingMatch.id);
         return db.prepare(`
-          SELECT w.*, COALESCE(p.name, '') AS party_name, 1 AS merged_duplicate
+          SELECT w.*, COALESCE(p.name, '') AS party_name, 1 AS merged_duplicate, ? AS merged_reason
           FROM wholesale_daybook w
           LEFT JOIN wholesale_parties p ON p.id = w.party_id
           WHERE w.id = ?
-        `).get(existingMatch.id);
+        `).get(matchReason, existingMatch.id);
+      }
+
+      // Layer 4: Cash Sale Bill Double-Credit Guard (from AI Day Book scan)
+      // If a Cash Sale Bill for this exact Party + Date + Amount is ALREADY saved, inserting a Day Book IN row
+      // with party_id would double-credit the customer's Khata Ledger AND double-count Expected Shop Cash!
+      if (fromAiScan && partyId) {
+        const cashBill = db.prepare(`
+          SELECT id, bill_number, total_amount
+          FROM wholesale_bills
+          WHERE bill_date = ?
+            AND party_id = ?
+            AND bill_category = 'sale'
+            AND payment_terms = 'cash'
+            AND COALESCE(is_void, 0) = 0
+            AND COALESCE(is_hold, 0) = 0
+            AND ABS(total_amount - ?) < 0.01
+          ORDER BY id ASC
+          LIMIT 1
+        `).get(entryDate, partyId, roundedAmt);
+
+        if (cashBill) {
+          return {
+            id: null,
+            entry_date: entryDate,
+            direction,
+            payment_mode: paymentMode,
+            amount: roundedAmt,
+            party_id: partyId,
+            merged_duplicate: 1,
+            skipped_cash_bill: 1,
+            matched_bill_number: cashBill.bill_number,
+            merged_reason: 'cash_bill_already_settled'
+          };
+        }
       }
     }
   }

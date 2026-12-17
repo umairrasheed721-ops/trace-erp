@@ -567,5 +567,113 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #23 (secondary_manager) failed:', e.message);
     }
+  },
+
+  // 24. Auto-heal Bill Scan + Day Book Scan duplicate entries (same date + same party_id + same amount where one is auto-posted "Bill #N — Paid" and the other had no Bill # written)
+  (db) => {
+    try {
+      const autoBillRows = db.prepare(`
+        SELECT id, entry_date, party_id, payment_mode, amount, reference_no, description, photo_url, seq_no, is_verified, verified_by
+        FROM wholesale_daybook
+        WHERE direction = 'in'
+          AND party_id IS NOT NULL
+          AND payment_mode IN ('cash', 'online')
+          AND description LIKE 'Bill #% — % Paid%'
+        ORDER BY id ASC
+      `).all();
+
+      const findUnlinkedDups = db.prepare(`
+        SELECT id, payment_mode, reference_no, description, photo_url, seq_no, is_verified, verified_by
+        FROM wholesale_daybook
+        WHERE id != ?
+          AND entry_date = ?
+          AND party_id = ?
+          AND direction = 'in'
+          AND payment_mode IN ('cash', 'online')
+          AND ABS(amount - ?) < 0.01
+          AND description NOT LIKE 'Bill #% — % Paid%'
+        ORDER BY id ASC
+      `);
+      const updKeep = db.prepare(`
+        UPDATE wholesale_daybook
+        SET reference_no = ?, description = ?, photo_url = ?, seq_no = ?,
+            is_verified = CASE WHEN ? = 1 THEN 1 ELSE is_verified END,
+            verified_by = CASE WHEN COALESCE(verified_by, '') = '' THEN ? ELSE verified_by END
+        WHERE id = ?
+      `);
+      const delRow = db.prepare('DELETE FROM wholesale_daybook WHERE id = ?');
+
+      let healedBillDups = 0;
+      const deletedIds = new Set();
+
+      for (const a of autoBillRows) {
+        if (deletedIds.has(a.id)) continue;
+        const mAuto = String(a.description || '').match(/^Bill #(\d+)/i);
+        const autoBillNo = mAuto ? mAuto[1] : '';
+        const candidates = findUnlinkedDups.all(a.id, a.entry_date, a.party_id, a.amount);
+        for (const dup of candidates) {
+          if (deletedIds.has(dup.id)) continue;
+          // Safety: if the other row explicitly references a DIFFERENT Bill #, never merge!
+          const mDup = `${String(dup.description || '')} ${String(dup.reference_no || '')}`.match(/\bBill\s*#?\s*(\d{3,6})\b/i);
+          if (mDup && autoBillNo && mDup[1] !== autoBillNo) continue;
+
+          const dupRef = String(dup.reference_no || '').trim();
+          const nextRef = (dupRef && !/^Bill\s*#/i.test(dupRef) && (!a.reference_no || /^Bill\s*#/i.test(a.reference_no)))
+            ? dupRef
+            : (a.reference_no || dupRef);
+          let nextDesc = a.description;
+          if (/^Bill #\d+ — Online Paid$/i.test(nextDesc) && nextRef && !/^Bill\s*#/i.test(nextRef)) {
+            nextDesc = `${nextDesc} (${nextRef})`;
+          }
+          const nextPhoto = a.photo_url || dup.photo_url || '';
+          const nextSeq = Number(dup.seq_no) > 0 ? dup.seq_no : a.seq_no;
+          const nextVerified = (Number(a.is_verified) === 1 || Number(dup.is_verified) === 1) ? 1 : 0;
+          const nextVerifier = a.verified_by || dup.verified_by || '';
+
+          updKeep.run(nextRef, nextDesc, nextPhoto, nextSeq, nextVerified, nextVerifier, a.id);
+          delRow.run(dup.id);
+          deletedIds.add(dup.id);
+          healedBillDups += 1;
+          break; // only merge 1-to-1 per auto bill row so genuine second same-amount payments stay safe!
+        }
+      }
+
+      // 2) Also safely heal Cash Sale Bill double-credit rows where a cash_customer or negative-balance party
+      // got BOTH a Cash Sale Bill AND an identical same-day same-amount Day Book IN entry!
+      const cashBillDupRows = db.prepare(`
+        SELECT w.id AS db_id, w.party_id, w.entry_date, w.amount, b.bill_number, p.party_type
+        FROM wholesale_daybook w
+        INNER JOIN wholesale_bills b
+          ON b.bill_date = w.entry_date
+          AND b.party_id = w.party_id
+          AND b.bill_category = 'sale'
+          AND b.payment_terms = 'cash'
+          AND COALESCE(b.is_void, 0) = 0
+          AND COALESCE(b.is_hold, 0) = 0
+          AND ABS(b.total_amount - w.amount) < 0.01
+        INNER JOIN wholesale_parties p ON p.id = w.party_id
+        WHERE w.direction = 'in'
+          AND w.payment_mode IN ('cash', 'online')
+          AND (
+            p.party_type = 'cash_customer'
+            OR w.description LIKE ('%' || b.bill_number || '%')
+            OR w.reference_no LIKE ('%' || b.bill_number || '%')
+          )
+      `).all();
+
+      let healedCashBillDups = 0;
+      for (const cb of cashBillDupRows) {
+        if (deletedIds.has(cb.db_id)) continue;
+        delRow.run(cb.db_id);
+        deletedIds.add(cb.db_id);
+        healedCashBillDups += 1;
+      }
+
+      if (healedBillDups > 0 || healedCashBillDups > 0) {
+        console.log(`✅ [Wholesale Migration #24] Auto-healed ${healedBillDups} Bill+DayBook duplicate(s) & ${healedCashBillDups} Cash-Bill double-credit(s).`);
+      }
+    } catch (e) {
+      console.error('Wholesale Migration #24 (bill+daybook party-amount dedup) failed:', e.message);
+    }
   }
 ];

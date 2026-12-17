@@ -50,6 +50,26 @@ export default function WholesaleDayBookAiModal({
   const [quickPartyForm, setQuickPartyForm] = useState(null) // { name, party_type, city, phone, saving }
   const allParties = useMemo(() => [...parties, ...extraParties], [parties, extraParties])
   const [errorMsg, setErrorMsg] = useState('')
+  const [existingDaybook, setExistingDaybook] = useState([])
+  const [existingBills, setExistingBills] = useState([])
+
+  // Live fetch already-saved Day Book entries & Cash Bills for entryDate so duplicates from Bill Scan are spotted BEFORE saving!
+  const refreshExistingForDate = async (targetDateStr) => {
+    const dt = targetDateStr || entryDate || selectedDate
+    if (!token || !dt) return
+    try {
+      const [dbRes, billsRes] = await Promise.all([
+        wsFetch(`/daybook?date=${encodeURIComponent(dt)}`, { token }).catch(() => null),
+        wsFetch(`/bills?date=${encodeURIComponent(dt)}`, { token }).catch(() => null)
+      ])
+      if (Array.isArray(dbRes?.data?.entries)) setExistingDaybook(dbRes.data.entries)
+      if (Array.isArray(billsRes?.data)) setExistingBills(billsRes.data)
+    } catch (_) {}
+  }
+
+  useEffect(() => {
+    refreshExistingForDate(entryDate || selectedDate)
+  }, [entryDate, selectedDate, token])
 
   const runScan = async ({ imageBase64 = '', imageUrl = '' }) => {
     setScanning(true)
@@ -294,20 +314,91 @@ export default function WholesaleDayBookAiModal({
     } catch (_) { }
   }
 
-  const handleSaveOne = async (row, silent = false) => {
+  // Live Duplicate Detector: flags rows that ALREADY exist from Bill Scan (auto-posted Bill # payment or Cash Bill) or prior Day Book scan
+  const duplicateInfoByUid = useMemo(() => {
+    const map = new Map()
+    const usedDbIds = new Set()
+    const usedCashBillIds = new Set()
+
+    for (const r of entries) {
+      if (r.status === 'saved' || r.direction !== 'in') continue
+      if (r.payment_mode !== 'cash' && r.payment_mode !== 'online') continue
+      const amt = Number(r.amount) || 0
+      const pid = r.party_id ? Number(r.party_id) : 0
+      if (amt <= 0 || !pid) continue
+
+      // 1) Check auto-posted Bill payment row in Day Book ("Bill #N — Cash/Online Paid")
+      const autoBillMatch = existingDaybook.find((e) => (
+        !usedDbIds.has(e.id) &&
+        e.direction === 'in' &&
+        Number(e.party_id) === pid &&
+        Math.abs((Number(e.amount) || 0) - amt) < 0.01 &&
+        /^Bill #\d+ — .*Paid/i.test(String(e.description || ''))
+      ))
+      if (autoBillMatch) {
+        usedDbIds.add(autoBillMatch.id)
+        const bm = String(autoBillMatch.description || '').match(/^Bill #(\d+)/i)
+        map.set(r.uid, {
+          type: 'bill_payment',
+          label: `🔗 Already in Day Book via Bill #${bm ? bm[1] : ''} (Auto-Merge — Double Entry Nahi Banegi)`
+        })
+        continue
+      }
+
+      // 2) Check exact same saved Day Book row (re-scan protection)
+      const sameDbMatch = existingDaybook.find((e) => (
+        !usedDbIds.has(e.id) &&
+        e.direction === 'in' &&
+        e.payment_mode === r.payment_mode &&
+        Number(e.party_id) === pid &&
+        Math.abs((Number(e.amount) || 0) - amt) < 0.01
+      ))
+      if (sameDbMatch) {
+        usedDbIds.add(sameDbMatch.id)
+        map.set(r.uid, {
+          type: 'daybook_dup',
+          label: `🔗 Already Saved in Day Book (${sameDbMatch.description || fmtRs(amt)}) — Auto-Skip`
+        })
+        continue
+      }
+
+      // 3) Check Cash Sale Bill already settled for this Party + Date + Amount (prevents Ledger double credit!)
+      const cashBillMatch = existingBills.find((b) => (
+        !usedCashBillIds.has(b.id) &&
+        b.bill_category === 'sale' &&
+        b.payment_terms === 'cash' &&
+        !b.is_void &&
+        !b.is_hold &&
+        Number(b.party_id) === pid &&
+        Math.abs((Number(b.total_amount) || 0) - amt) < 0.01
+      ))
+      if (cashBillMatch) {
+        usedCashBillIds.add(cashBillMatch.id)
+        map.set(r.uid, {
+          type: 'cash_bill',
+          label: `🛡️ Cash Bill #${cashBillMatch.bill_number} Already Settled — Auto-Skip (Ledger Double Hit Block!)`
+        })
+      }
+    }
+    return map
+  }, [entries, existingDaybook, existingBills])
+
+  const duplicateCount = duplicateInfoByUid.size
+
+  const handleSaveOne = async (row, silent = false, forceDuplicate = false) => {
     const amt = Number(row.amount)
     if (!Number.isFinite(amt) || amt <= 0) {
       if (!silent) addToast('Valid amount enter karein', 'error')
-      return false
+      return { ok: false, merged: false }
     }
     if (row.payment_mode === 'discount' && !row.party_id) {
       if (!silent) addToast('Kassar / Discount ke liye Party select karein', 'error')
-      return false
+      return { ok: false, merged: false }
     }
     const desc = (row.description || '').trim() || row.party_name_raw || ''
     if (!row.party_id && !desc) {
       if (!silent) addToast('Party ya Description zaroori hai', 'error')
-      return false
+      return { ok: false, merged: false }
     }
 
     updateEntry(row.uid, { status: 'saving', error: '' })
@@ -324,25 +415,31 @@ export default function WholesaleDayBookAiModal({
           ai_raw_name: row.learn_alias ? (row.party_name_raw || '').trim() : '',
           seq_no: row.seq_no || 0,
           reference_no: (row.reference_no || '').trim(),
-          description: desc
+          description: desc,
+          from_ai_scan: true,
+          force_duplicate: Boolean(forceDuplicate)
         }
       })
       const wasMerged = Boolean(saveRes?.data?.merged_duplicate)
-      updateEntry(row.uid, { status: 'saved', error: '' })
+      const wasCashBillSkip = Boolean(saveRes?.data?.skipped_cash_bill)
+      updateEntry(row.uid, { status: 'saved', error: '', was_merged: wasMerged })
       if (!silent) {
         addToast(
-          wasMerged
-            ? `🔗 ${fmtRs(amt)} existing Bill # entry ke sath merge ho gayi (duplicate nahi bana)!`
-            : `✅ ${fmtRs(amt)} Day Book entry save ho gayi!`,
-          'success'
+          wasCashBillSkip
+            ? `🛡️ ${fmtRs(amt)} Cash Bill #${saveRes?.data?.matched_bill_number || ''} me pehle se settled hai — Ledger double hit block ho gaya!`
+            : wasMerged
+              ? `🔗 ${fmtRs(amt)} existing Bill / Day Book entry ke sath merge ho gayi (duplicate nahi bana)!`
+              : `✅ ${fmtRs(amt)} Day Book entry save ho gayi!`,
+          wasMerged ? 'info' : 'success'
         )
+        await refreshExistingForDate(entryDate || selectedDate)
         if (onSavedAny) onSavedAny()
       }
-      return true
+      return { ok: true, merged: wasMerged }
     } catch (err) {
       updateEntry(row.uid, { status: 'error', error: err.message })
       if (!silent) addToast(err.message, 'error')
-      return false
+      return { ok: false, merged: false }
     }
   }
 
@@ -351,14 +448,22 @@ export default function WholesaleDayBookAiModal({
     if (pending.length === 0) return
     setSavingAll(true)
     await ensureSheetAttached()
-    let savedOk = 0
+    let savedNew = 0
+    let mergedCount = 0
     for (const r of pending) {
-      const ok = await handleSaveOne(r, true)
-      if (ok) savedOk += 1
+      const res = await handleSaveOne(r, true, false)
+      if (res?.ok) {
+        if (res.merged) mergedCount += 1
+        else savedNew += 1
+      }
     }
     setSavingAll(false)
-    if (savedOk > 0) {
-      addToast(`✅ ${savedOk} Day Book entries aur register photo save ho gayin!`, 'success')
+    await refreshExistingForDate(entryDate || selectedDate)
+    if (savedNew > 0 || mergedCount > 0) {
+      const msg = mergedCount > 0
+        ? `✅ ${savedNew} New Save • 🔗 ${mergedCount} Duplicate/Bill Entries Auto-Merged (Zero Double Entry!)`
+        : `✅ ${savedNew} Day Book entries aur register photo save ho gayin!`
+      addToast(msg, 'success')
       if (onSavedAny) onSavedAny()
     } else {
       addToast('⚠️ Koi entry save nahi ho saki — rows mein red error check karein', 'error')
@@ -463,6 +568,11 @@ export default function WholesaleDayBookAiModal({
           <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>
             📋 {entries.filter((e) => e.party_id).length} Matched • {entries.filter((e) => !e.party_id).length} Walk-in/General
           </span>
+          {duplicateCount > 0 && (
+            <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: 8, background: 'rgba(245,158,11,0.16)', color: '#d97706', border: '1px solid rgba(245,158,11,0.4)' }}>
+              🛡️ {duplicateCount} Already Posted (Auto-Merge / Zero Double Entry)
+            </span>
+          )}
           {entries.length > 0 && (
             <button
               type="button"
@@ -602,6 +712,37 @@ export default function WholesaleDayBookAiModal({
                             </div>
                           )}
                         </div>
+                        {duplicateInfoByUid.get(row.uid) && !isSaved && (
+                          <div style={{
+                            gridColumn: '1 / -1',
+                            padding: '7px 10px',
+                            borderRadius: 8,
+                            fontSize: '0.75rem',
+                            fontWeight: 800,
+                            background: 'rgba(245,158,11,0.14)',
+                            color: '#d97706',
+                            border: '1px solid rgba(245,158,11,0.42)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            flexWrap: 'wrap'
+                          }}>
+                            <span>{duplicateInfoByUid.get(row.uid).label}</span>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ fontSize: '0.68rem', padding: '2px 7px' }}
+                              disabled={isSaving}
+                              onClick={async () => {
+                                await ensureSheetAttached()
+                                await handleSaveOne(row, false, true)
+                              }}
+                            >
+                              + Force Save 2nd Entry
+                            </button>
+                          </div>
+                        )}
                         {row.bill_sync_badge && (
                           <div style={{
                             gridColumn: '1 / -1',
@@ -952,6 +1093,11 @@ export default function WholesaleDayBookAiModal({
                                 {r.direction === 'out' && (r.cross_party_name || r.cross_party_name_raw) && (
                                   <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#0ea5e9', marginTop: 2 }}>
                                     👤 Lagwaya: {r.cross_party_name || r.cross_party_name_raw}
+                                  </div>
+                                )}
+                                {duplicateInfoByUid.get(r.uid) && !isSaved && (
+                                  <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#d97706', marginTop: 2 }}>
+                                    {duplicateInfoByUid.get(r.uid).label}
                                   </div>
                                 )}
                                 {r.bill_sync_badge && (
