@@ -21,6 +21,7 @@ import { PartyLedgerModal } from './WholesalePartiesTab'
 import WholesaleBulkAiScanModal from './WholesaleBulkAiScanModal'
 import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
 import WholesaleManagerRecoveryTab from './WholesaleManagerRecoveryTab'
+import { UiIcon } from '../UiIcon'
 
 function openMobileWhatsApp(rawPhone, messageText, addToast) {
   const cleanPhone = normalizePkPhone(rawPhone)
@@ -360,31 +361,51 @@ export default function WholesaleMobileApp({
 
   const aiReady = Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)
 
-  // Styling tokens (solid opaque backgrounds — never transparent!)
-  const baseBg = isDark ? '#0b1120' : '#f1f5f9'
-  const cardBg = isDark ? '#111827' : '#ffffff'
-  const elevBg = isDark ? '#1e293b' : '#f8fafc'
-  const borderCol = isDark ? 'rgba(148,163,184,0.18)' : '#e2e8f0'
-  const brandGrad = isDark
-    ? 'linear-gradient(135deg, #312e81 0%, #4338ca 58%, #047857 100%)'
-    : 'linear-gradient(135deg, #3730a3 0%, #4f46e5 60%, #059669 100%)'
+  // Graphite neutral ramp + restrained ledger semantic tokens (Unslop Craft + ERP Clarity Guard)
+  const baseBg = isDark ? '#141415' : '#fafafa'
+  const cardBg = isDark ? '#19191b' : '#ffffff'
+  const elevBg = isDark ? '#232325' : '#f4f4f5'
+  const borderCol = isDark ? 'rgba(237,237,237,0.09)' : 'rgba(23,23,23,0.09)'
+  const inkPrimary = isDark ? '#ededed' : '#171717'
+  const inkSecondary = isDark ? '#a1a1a6' : '#525252'
+  const inkMuted = isDark ? '#85858b' : '#737373'
+  const semGreen = isDark ? '#4cc38a' : '#16a34a'
+  const semRed = isDark ? '#e5484d' : '#dc2626'
+  const semAmber = isDark ? '#f59e0b' : '#b45309'
+  const semBlue = isDark ? '#60a5fa' : '#2563eb'
+  const fontMono = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
 
   const navItems = isSuperAdmin
     ? [
-        { id: 'home', icon: '🏠', label: 'Home' },
-        { id: 'bills', icon: '🧾', label: 'Bills', badge: salesBills.length + vendorBills.length },
-        { id: 'daybook', icon: '📒', label: 'Day Book', badge: (daybookData?.entries || []).length },
-        { id: 'parties', icon: '👥', label: 'Parties' },
-        { id: 'vasooli', icon: '💰', label: 'Vasooli', badge: summary?.vasooli_due_today_count || 0 }
+        { id: 'home', icon: 'home', label: 'Home' },
+        { id: 'bills', icon: 'receipt', label: 'Bills', badge: salesBills.length + vendorBills.length },
+        { id: 'daybook', icon: 'book', label: 'Day Book', badge: (daybookData?.entries || []).length },
+        { id: 'parties', icon: 'users', label: 'Parties' },
+        { id: 'vasooli', icon: 'wallet', label: 'Vasooli', badge: summary?.vasooli_due_today_count || 0 }
       ]
     : [
-        { id: 'bills', icon: '🧾', label: 'Bills', badge: salesBills.length + vendorBills.length },
-        { id: 'daybook', icon: '📒', label: 'Day Book', badge: (daybookData?.entries || []).length },
-        { id: 'parties', icon: '👥', label: 'Parties' },
-        { id: 'vasooli', icon: '💰', label: 'Vasooli', badge: summary?.vasooli_due_today_count || 0 }
+        { id: 'bills', icon: 'receipt', label: 'Bills', badge: salesBills.length + vendorBills.length },
+        { id: 'daybook', icon: 'book', label: 'Day Book', badge: (daybookData?.entries || []).length },
+        { id: 'parties', icon: 'users', label: 'Parties' },
+        { id: 'vasooli', icon: 'wallet', label: 'Vasooli', badge: summary?.vasooli_due_today_count || 0 }
       ]
 
   const namedDays = useMemo(() => WEEKDAY_OPTIONS.filter((w) => Boolean(w.value) && w.value !== 'Weekly'), [])
+
+  const topIconBtnStyle = {
+    border: `1px solid ${borderCol}`,
+    background: elevBg,
+    color: inkSecondary,
+    borderRadius: 8,
+    width: 32,
+    height: 32,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    flexShrink: 0,
+    transition: 'background 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1)'
+  }
 
   return (
     <div
@@ -398,69 +419,73 @@ export default function WholesaleMobileApp({
         height: '100dvh',
         zIndex: 1010,
         background: baseBg,
-        color: 'var(--text-primary)',
+        color: inkPrimary,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
         fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-        fontSize: '0.95rem'
+        fontSize: '0.9375rem'
       }}
     >
-      {/* ─── TOP APP BAR (Safe-area top aware) ─── */}
+      {/* ─── QUIET GRAPHITE TOP APP BAR (Safe-area top aware) ─── */}
       <div
         style={{
-          background: brandGrad,
-          color: '#ffffff',
-          paddingTop: 'max(14px, env(safe-area-inset-top))',
-          paddingLeft: 14,
-          paddingRight: 14,
+          background: cardBg,
+          color: inkPrimary,
+          borderBottom: `1px solid ${borderCol}`,
+          paddingTop: 'max(12px, env(safe-area-inset-top))',
+          paddingLeft: 16,
+          paddingRight: 16,
           paddingBottom: 12,
-          boxShadow: '0 4px 18px rgba(0,0,0,0.28)',
           flexShrink: 0
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
             <div
               style={{
-                width: 34,
-                height: 34,
-                borderRadius: 10,
-                background: 'rgba(255,255,255,0.2)',
-                border: '1px solid rgba(255,255,255,0.35)',
+                width: 32,
+                height: 32,
+                borderRadius: 8,
+                background: inkPrimary,
+                color: cardBg,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontWeight: 900,
-                fontSize: '0.86rem',
+                fontWeight: 600,
+                fontSize: 12,
+                letterSpacing: '0.02em',
                 flexShrink: 0
               }}
             >
               TW
             </div>
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap', minWidth: 0 }}>
-                <span style={{ fontWeight: 900, fontSize: '0.94rem', letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', minWidth: 0 }}>
+                <span style={{ fontWeight: 600, fontSize: 15, lineHeight: '20px', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   TRACE Wholesale
                 </span>
                 <span
                   style={{
-                    fontSize: '0.62rem',
-                    fontWeight: 800,
-                    padding: '1px 6px',
-                    borderRadius: 99,
-                    background: isSuperAdmin ? 'rgba(251,191,36,0.28)' : 'rgba(255,255,255,0.2)',
-                    border: '1px solid rgba(255,255,255,0.38)',
-                    color: '#fff',
+                    fontSize: 11,
+                    fontWeight: 500,
+                    padding: '2px 6px',
+                    borderRadius: 6,
+                    background: elevBg,
+                    border: `1px solid ${borderCol}`,
+                    color: inkSecondary,
                     whiteSpace: 'nowrap',
                     flexShrink: 0
                   }}
                 >
-                  {isSuperAdmin ? '👑 Admin' : `👤 ${user?.username || 'Staff'}`}
+                  {isSuperAdmin ? 'Admin' : (user?.username || 'Staff')}
                 </span>
               </div>
-              <div style={{ fontSize: '0.7rem', opacity: 0.9, fontWeight: 600, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {isDayClosed ? '🔒 Day Closed' : '🟢 Open'} · {fmtDate(selectedDate)}
+              <div style={{ fontSize: 12, color: inkMuted, fontWeight: 400, marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: isDayClosed ? inkMuted : semGreen, flexShrink: 0 }} />
+                <span>{isDayClosed ? 'Closed' : 'Open'}</span>
+                <span>·</span>
+                <span style={{ fontFamily: fontMono, fontVariantNumeric: 'tabular-nums' }}>{fmtDate(selectedDate)}</span>
               </div>
             </div>
           </div>
@@ -470,18 +495,11 @@ export default function WholesaleMobileApp({
               <button
                 type="button"
                 onClick={handleInstallClick}
-                style={{
-                  border: '1px solid rgba(167,243,208,0.7)',
-                  background: 'rgba(16,185,129,0.3)',
-                  color: '#ecfdf5',
-                  borderRadius: 8,
-                  padding: '5px 7px',
-                  fontSize: '0.7rem',
-                  fontWeight: 800,
-                  cursor: 'pointer'
-                }}
+                aria-label="Install app"
+                title="Install app"
+                style={{ ...topIconBtnStyle, color: semGreen }}
               >
-                📲
+                <UiIcon name="download" size={16} />
               </button>
             )}
             <button
@@ -489,61 +507,28 @@ export default function WholesaleMobileApp({
               onClick={handleRefreshEverything}
               disabled={loading}
               aria-label="Refresh"
-              style={{
-                border: '1px solid rgba(255,255,255,0.3)',
-                background: 'rgba(255,255,255,0.16)',
-                color: '#fff',
-                borderRadius: 8,
-                width: 31,
-                height: 31,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '0.86rem',
-                cursor: 'pointer'
-              }}
+              title="Refresh"
+              style={{ ...topIconBtnStyle, opacity: loading ? 0.5 : 1 }}
             >
-              {loading ? '⏳' : '🔄'}
+              <UiIcon name="refresh" size={16} />
             </button>
             <button
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              style={{
-                border: '1px solid rgba(255,255,255,0.3)',
-                background: 'rgba(255,255,255,0.16)',
-                color: '#fff',
-                borderRadius: 8,
-                width: 31,
-                height: 31,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '0.86rem',
-                cursor: 'pointer'
-              }}
+              title="Toggle theme"
+              style={topIconBtnStyle}
             >
-              {isDark ? '☀️' : '🌙'}
+              <UiIcon name={isDark ? 'sun' : 'moon'} size={16} />
             </button>
             <button
               type="button"
               onClick={onSwitchToDesktop}
+              aria-label="Switch to Desktop View"
               title="Switch to Desktop View"
-              style={{
-                border: '1px solid rgba(255,255,255,0.3)',
-                background: 'rgba(255,255,255,0.16)',
-                color: '#fff',
-                borderRadius: 8,
-                width: 31,
-                height: 31,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '0.82rem',
-                cursor: 'pointer'
-              }}
+              style={topIconBtnStyle}
             >
-              💻
+              <UiIcon name="monitor" size={16} />
             </button>
             {isSuperAdmin ? (
               <button
@@ -551,19 +536,23 @@ export default function WholesaleMobileApp({
                 onClick={() => navigate('/')}
                 title="Back to Full ERP"
                 style={{
-                  border: '1px solid rgba(255,255,255,0.35)',
-                  background: 'rgba(15,23,42,0.38)',
-                  color: '#fff',
+                  border: `1px solid ${borderCol}`,
+                  background: elevBg,
+                  color: inkPrimary,
                   borderRadius: 8,
-                  height: 31,
-                  padding: '0 7px',
-                  fontSize: '0.68rem',
-                  fontWeight: 800,
+                  height: 32,
+                  padding: '0 8px',
+                  fontSize: 12,
+                  fontWeight: 500,
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
                   whiteSpace: 'nowrap'
                 }}
               >
-                ← ERP
+                <UiIcon name="arrowLeft" size={14} />
+                <span>ERP</span>
               </button>
             ) : (
               <button
@@ -571,31 +560,20 @@ export default function WholesaleMobileApp({
                 onClick={() => {
                   if (window.confirm('Logout karna hai?')) logout()
                 }}
+                aria-label="Logout"
                 title="Logout"
-                style={{
-                  border: '1px solid rgba(255,255,255,0.3)',
-                  background: 'rgba(239,68,68,0.34)',
-                  color: '#fff',
-                  borderRadius: 8,
-                  width: 31,
-                  height: 31,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '0.82rem',
-                  cursor: 'pointer'
-                }}
+                style={{ ...topIconBtnStyle, color: semRed }}
               >
-                🚪
+                <UiIcon name="logout" size={16} />
               </button>
             )}
           </div>
         </div>
 
-        {/* Compact Date Switcher Bar (zero date truncation on 360px+ screens) */}
+        {/* Date Switcher Bar (strict 4px grid, 36px height) */}
         <div
           style={{
-            marginTop: 9,
+            marginTop: 12,
             display: 'flex',
             alignItems: 'center',
             gap: 4
@@ -604,21 +582,23 @@ export default function WholesaleMobileApp({
           <button
             type="button"
             onClick={() => setSelectedDate((d) => shiftPktDate(d, -1))}
+            aria-label="Previous day"
             style={{
-              border: '1px solid rgba(255,255,255,0.28)',
-              background: 'rgba(255,255,255,0.16)',
-              color: '#fff',
-              borderRadius: 9,
-              width: 34,
+              border: `1px solid ${borderCol}`,
+              background: elevBg,
+              color: inkPrimary,
+              borderRadius: 8,
+              width: 36,
               height: 36,
               padding: 0,
-              fontWeight: 800,
-              fontSize: '0.84rem',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               cursor: 'pointer',
               flexShrink: 0
             }}
           >
-            ◀
+            <UiIcon name="chevronLeft" size={16} />
           </button>
           <input
             type="date"
@@ -628,13 +608,15 @@ export default function WholesaleMobileApp({
               flex: 1,
               minWidth: 0,
               height: 36,
-              borderRadius: 9,
-              border: '1px solid rgba(255,255,255,0.32)',
-              background: 'rgba(15,23,42,0.34)',
-              color: '#fff',
-              padding: '0 7px',
-              fontSize: '0.8rem',
-              fontWeight: 800
+              borderRadius: 8,
+              border: `1px solid ${borderCol}`,
+              background: elevBg,
+              color: inkPrimary,
+              padding: '0 8px',
+              fontSize: 13,
+              fontWeight: 500,
+              fontFamily: fontMono,
+              fontVariantNumeric: 'tabular-nums'
             }}
           />
           <button
@@ -642,16 +624,16 @@ export default function WholesaleMobileApp({
             onClick={() => setSelectedDate(todayPktDate())}
             disabled={selectedDate === todayPktDate()}
             style={{
-              border: '1px solid rgba(255,255,255,0.28)',
-              background: selectedDate === todayPktDate() ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.24)',
-              color: '#fff',
-              opacity: selectedDate === todayPktDate() ? 0.65 : 1,
-              borderRadius: 9,
+              border: `1px solid ${borderCol}`,
+              background: elevBg,
+              color: selectedDate === todayPktDate() ? inkMuted : inkPrimary,
+              opacity: selectedDate === todayPktDate() ? 0.55 : 1,
+              borderRadius: 8,
               height: 36,
-              padding: '0 8px',
-              fontWeight: 800,
-              fontSize: '0.72rem',
-              cursor: 'pointer',
+              padding: '0 10px',
+              fontWeight: 500,
+              fontSize: 12,
+              cursor: selectedDate === todayPktDate() ? 'default' : 'pointer',
               flexShrink: 0
             }}
           >
@@ -660,40 +642,46 @@ export default function WholesaleMobileApp({
           <button
             type="button"
             onClick={() => setSelectedDate((d) => shiftPktDate(d, 1))}
+            aria-label="Next day"
             style={{
-              border: '1px solid rgba(255,255,255,0.28)',
-              background: 'rgba(255,255,255,0.16)',
-              color: '#fff',
-              borderRadius: 9,
-              width: 34,
+              border: `1px solid ${borderCol}`,
+              background: elevBg,
+              color: inkPrimary,
+              borderRadius: 8,
+              width: 36,
               height: 36,
               padding: 0,
-              fontWeight: 800,
-              fontSize: '0.84rem',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               cursor: 'pointer',
               flexShrink: 0
             }}
           >
-            ▶
+            <UiIcon name="chevronRight" size={16} />
           </button>
           <button
             type="button"
             onClick={onOpenDayClose}
             style={{
-              border: '1px solid rgba(255,255,255,0.38)',
-              background: isDayClosed ? '#16a34a' : 'rgba(15,23,42,0.42)',
-              color: '#fff',
-              borderRadius: 9,
+              border: isDayClosed ? 'none' : `1px solid ${borderCol}`,
+              background: isDayClosed ? semGreen : inkPrimary,
+              color: isDayClosed ? (isDark ? '#0b1711' : '#ffffff') : cardBg,
+              borderRadius: 8,
               height: 36,
-              padding: '0 9px',
-              fontWeight: 800,
-              fontSize: '0.73rem',
+              padding: '0 12px',
+              fontWeight: 500,
+              fontSize: 12,
               whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
               cursor: 'pointer',
               flexShrink: 0
             }}
           >
-            {isDayClosed ? '📲 Report' : '🔒 Close'}
+            <UiIcon name={isDayClosed ? 'fileText' : 'lock'} size={14} />
+            <span>{isDayClosed ? 'Report' : 'Close'}</span>
           </button>
         </div>
       </div>
@@ -704,81 +692,91 @@ export default function WholesaleMobileApp({
           flex: 1,
           overflowY: 'auto',
           WebkitOverflowScrolling: 'touch',
-          padding: '14px 14px 104px 14px'
+          padding: '16px 16px 104px 16px'
         }}
       >
         {desktopSiteOnPhone && !dismissDesktopSiteTip && (
           <div
             style={{
-              background: 'rgba(245,158,11,0.14)',
-              border: '1px solid rgba(245,158,11,0.42)',
+              background: cardBg,
+              border: `1px solid ${borderCol}`,
+              borderLeft: `3px solid ${semAmber}`,
               borderRadius: 12,
-              padding: '10px 12px',
+              padding: '12px 12px',
               marginBottom: 12,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 10,
-              fontSize: '0.78rem',
-              lineHeight: 1.4
+              gap: 12,
+              fontSize: 13,
+              lineHeight: '18px'
             }}
           >
-            <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-              📱 Chrome me <strong>"Desktop site"</strong> ON hai — full native phone layout ke liye Chrome <strong>⋮</strong> menu se <strong>Desktop site</strong> OFF karein.
+            <span style={{ color: inkSecondary, fontWeight: 400 }}>
+              Chrome me <strong style={{ color: inkPrimary, fontWeight: 600 }}>Desktop site</strong> ON hai — full mobile view ke liye Chrome menu se off karein
             </span>
             <button
               type="button"
               onClick={() => setDismissDesktopSiteTip(true)}
+              aria-label="Dismiss tip"
               style={{
-                border: '1px solid rgba(245,158,11,0.45)',
-                background: 'transparent',
-                color: '#f59e0b',
-                borderRadius: 8,
-                padding: '4px 8px',
-                fontSize: '0.74rem',
-                fontWeight: 800,
+                border: `1px solid ${borderCol}`,
+                background: elevBg,
+                color: inkSecondary,
+                borderRadius: 6,
+                width: 28,
+                height: 28,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
                 cursor: 'pointer',
                 flexShrink: 0
               }}
             >
-              ✕
+              <UiIcon name="x" size={14} />
             </button>
           </div>
         )}
         {isDayClosed && (
           <div
             style={{
-              background: 'rgba(34,197,94,0.1)',
-              border: '1px solid rgba(34,197,94,0.32)',
+              background: cardBg,
+              border: `1px solid ${borderCol}`,
+              borderLeft: `3px solid ${semGreen}`,
               borderRadius: 12,
-              padding: '9px 12px',
+              padding: '10px 12px',
               marginBottom: 12,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 8,
-              fontSize: '0.76rem'
+              fontSize: 13
             }}
           >
-            <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-              🔒 <strong>{fmtDate(selectedDate)}</strong> closed hai.
+            <span style={{ color: inkSecondary, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <UiIcon name="lock" size={14} style={{ color: semGreen }} />
+              <span><strong style={{ color: inkPrimary, fontWeight: 600, fontFamily: fontMono }}>{fmtDate(selectedDate)}</strong> day closed</span>
             </span>
             {isSuperAdmin && (
               <button
                 type="button"
                 onClick={onReopenDay}
                 style={{
-                  border: '1px solid rgba(245,158,11,0.55)',
-                  background: 'rgba(245,158,11,0.15)',
-                  color: '#f59e0b',
+                  border: `1px solid ${borderCol}`,
+                  background: elevBg,
+                  color: inkPrimary,
                   borderRadius: 8,
-                  padding: '5px 10px',
-                  fontSize: '0.72rem',
-                  fontWeight: 800,
+                  padding: '6px 10px',
+                  fontSize: 12,
+                  fontWeight: 500,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
                   cursor: 'pointer'
                 }}
               >
-                🔓 Reopen
+                <UiIcon name="unlock" size={14} style={{ color: semAmber }} />
+                <span>Reopen</span>
               </button>
             )}
           </div>
@@ -786,40 +784,32 @@ export default function WholesaleMobileApp({
 
         {/* ══════════════════ TAB 1: SUPER ADMIN HOME OVERVIEW ══════════════════ */}
         {isSuperAdmin && mTab === 'home' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {/* Quick Action 2x2 Thumb-Friendly Tiles */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* Quick Action 2x2 Thumb Tiles (Calm Graphite Chrome) */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               {[
                 {
-                  icon: '💵',
+                  icon: 'wallet',
                   label: 'Cash / Vasooli',
-                  sub: 'IN / OUT Entry',
-                  bg: 'rgba(16,185,129,0.14)',
-                  border: 'rgba(16,185,129,0.38)',
+                  sub: 'IN or OUT entry',
                   onClick: () => setQuickCashSheet({ direction: 'in', partyId: '', partyName: '' })
                 },
                 {
-                  icon: '🧾',
+                  icon: 'plus',
                   label: 'New Bill',
-                  sub: 'Sale / Vendor',
-                  bg: 'rgba(99,102,241,0.16)',
-                  border: 'rgba(99,102,241,0.4)',
+                  sub: 'Sale or vendor',
                   onClick: () => setQuickBillSheet({ mode: 'sale' })
                 },
                 {
-                  icon: '📷',
+                  icon: 'camera',
                   label: 'AI Bill Scan',
-                  sub: 'Camera Auto-Read',
-                  bg: 'rgba(245,158,11,0.14)',
-                  border: 'rgba(245,158,11,0.38)',
+                  sub: 'Read paper bills',
                   onClick: () => setAiBillModalMode('sale')
                 },
                 {
-                  icon: '📖',
-                  label: 'AI DayBook',
-                  sub: 'Scan Register Page',
-                  bg: 'rgba(59,130,246,0.14)',
-                  border: 'rgba(59,130,246,0.38)',
+                  icon: 'scan',
+                  label: 'AI Day Book',
+                  sub: 'Scan register page',
                   onClick: () => setShowDayBookAi(true)
                 }
               ].map((a) => (
@@ -829,10 +819,10 @@ export default function WholesaleMobileApp({
                   disabled={isDayClosed}
                   onClick={a.onClick}
                   style={{
-                    padding: '13px 12px',
-                    borderRadius: 14,
-                    border: `1px solid ${a.border}`,
-                    background: a.bg,
+                    padding: 12,
+                    borderRadius: 12,
+                    border: `1px solid ${borderCol}`,
+                    background: cardBg,
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
@@ -841,12 +831,14 @@ export default function WholesaleMobileApp({
                     opacity: isDayClosed ? 0.5 : 1
                   }}
                 >
-                  <span style={{ fontSize: '1.55rem', lineHeight: 1, flexShrink: 0 }}>{a.icon}</span>
+                  <div style={{ width: 32, height: 32, borderRadius: 8, background: elevBg, color: inkSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <UiIcon name={a.icon} size={16} />
+                  </div>
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: '0.88rem', fontWeight: 900, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: inkPrimary, lineHeight: '18px' }}>
                       {a.label}
                     </div>
-                    <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    <div style={{ fontSize: 12, fontWeight: 400, color: inkMuted, marginTop: 2, lineHeight: '16px' }}>
                       {a.sub}
                     </div>
                   </div>
@@ -854,56 +846,82 @@ export default function WholesaleMobileApp({
               ))}
             </div>
 
-            {/* Hero Expected Net Cash + Market Khata Position */}
+            {/* Hero Moment: Expected Net Shop Cash + Market Khata Position */}
             <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 16, padding: 16 }}>
-              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
-                💰 Expected Net Shop Cash ({fmtDate(selectedDate)})
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 500, color: inkSecondary }}>
+                  Expected net shop cash
+                </span>
+                <span style={{ fontSize: 12, color: inkMuted, fontFamily: fontMono, fontVariantNumeric: 'tabular-nums' }}>
+                  {fmtDate(selectedDate)}
+                </span>
               </div>
               <div
                 className="tabular-nums"
                 style={{
-                  fontSize: '2rem',
-                  fontWeight: 900,
-                  marginTop: 4,
-                  lineHeight: 1.15,
-                  color: (summary?.expected_shop_cash || 0) >= 0 ? '#22c55e' : '#ef4444'
+                  fontSize: 32,
+                  fontWeight: 600,
+                  marginTop: 8,
+                  lineHeight: 1.08,
+                  letterSpacing: '-0.02em',
+                  color: (summary?.expected_shop_cash || 0) >= 0 ? semGreen : semRed
                 }}
               >
                 {fmtRs(summary?.expected_shop_cash)}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 14 }}>
-                <div
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 16 }}>
+                <button
+                  type="button"
                   onClick={() => { setPartyFilter('receivable'); setMTab('parties') }}
-                  style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.32)', borderRadius: 12, padding: '12px', cursor: 'pointer' }}
+                  style={{
+                    textAlign: 'left',
+                    background: elevBg,
+                    border: `1px solid ${borderCol}`,
+                    borderLeft: `3px solid ${semGreen}`,
+                    borderRadius: 10,
+                    padding: 12,
+                    cursor: 'pointer'
+                  }}
                 >
-                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    📗 Market se Lene ({summary?.khata_totals?.receivable_parties_count || 0})
+                  <div style={{ fontSize: 12, fontWeight: 400, color: inkSecondary, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
+                    <span>Market se Lene</span>
+                    <span style={{ fontFamily: fontMono, color: inkMuted }}>{summary?.khata_totals?.receivable_parties_count || 0}</span>
                   </div>
-                  <div className="tabular-nums" style={{ fontSize: '1.18rem', fontWeight: 900, color: '#22c55e', marginTop: 4 }}>
+                  <div className="tabular-nums" style={{ fontSize: 17, fontWeight: 600, color: semGreen, marginTop: 4 }}>
                     {fmtRs(summary?.khata_totals?.total_receivable)}
                   </div>
-                </div>
-                <div
+                </button>
+                <button
+                  type="button"
                   onClick={() => { setPartyFilter('payable'); setMTab('parties') }}
-                  style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.32)', borderRadius: 12, padding: '12px', cursor: 'pointer' }}
+                  style={{
+                    textAlign: 'left',
+                    background: elevBg,
+                    border: `1px solid ${borderCol}`,
+                    borderLeft: `3px solid ${semRed}`,
+                    borderRadius: 10,
+                    padding: 12,
+                    cursor: 'pointer'
+                  }}
                 >
-                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    📕 Suppliers ko Dene ({summary?.khata_totals?.payable_parties_count || 0})
+                  <div style={{ fontSize: 12, fontWeight: 400, color: inkSecondary, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
+                    <span>Suppliers ko Dene</span>
+                    <span style={{ fontFamily: fontMono, color: inkMuted }}>{summary?.khata_totals?.payable_parties_count || 0}</span>
                   </div>
-                  <div className="tabular-nums" style={{ fontSize: '1.18rem', fontWeight: 900, color: '#ef4444', marginTop: 4 }}>
+                  <div className="tabular-nums" style={{ fontSize: 17, fontWeight: 600, color: semRed, marginTop: 4 }}>
                     {fmtRs(summary?.khata_totals?.total_payable)}
                   </div>
-                </div>
+                </button>
               </div>
             </div>
 
             {/* Today's Sales & Purchases 2x2 Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               {[
-                { label: `💵 Cash Sales (${summary?.bills?.cash_sales_count || 0})`, val: fmtRs(summary?.bills?.cash_sales_total), color: '#22c55e', tab: 'bills', mode: 'sale' },
-                { label: `📒 Credit Sales (${summary?.bills?.credit_sales_count || 0})`, val: fmtRs(summary?.bills?.credit_sales_total), color: '#f59e0b', tab: 'bills', mode: 'sale' },
-                { label: `📦 Vendor Bills (${summary?.bills?.purchases_count || 0})`, val: fmtRs(summary?.bills?.purchases_total), color: '#ef4444', tab: 'bills', mode: 'purchase' },
-                { label: `🟢 Cash + Online IN`, val: fmtRs((summary?.daybook?.cash_in || 0) + (summary?.daybook?.online_in || 0)), color: '#3b82f6', tab: 'daybook' }
+                { label: 'Cash sales', count: summary?.bills?.cash_sales_count || 0, val: fmtRs(summary?.bills?.cash_sales_total), dot: semGreen, tab: 'bills', mode: 'sale' },
+                { label: 'Credit sales', count: summary?.bills?.credit_sales_count || 0, val: fmtRs(summary?.bills?.credit_sales_total), dot: semAmber, tab: 'bills', mode: 'sale' },
+                { label: 'Vendor bills', count: summary?.bills?.purchases_count || 0, val: fmtRs(summary?.bills?.purchases_total), dot: semRed, tab: 'bills', mode: 'purchase' },
+                { label: 'Cash + online in', count: null, val: fmtRs((summary?.daybook?.cash_in || 0) + (summary?.daybook?.online_in || 0)), dot: semBlue, tab: 'daybook' }
               ].map((k) => (
                 <button
                   key={k.label}
@@ -916,76 +934,113 @@ export default function WholesaleMobileApp({
                     textAlign: 'left',
                     background: cardBg,
                     border: `1px solid ${borderCol}`,
-                    borderRadius: 13,
-                    padding: '13px 14px',
+                    borderRadius: 12,
+                    padding: '12px 14px',
                     cursor: 'pointer'
                   }}
                 >
-                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{k.label}</div>
-                  <div className="tabular-nums" style={{ fontSize: '1.2rem', fontWeight: 900, color: k.color, marginTop: 4 }}>
+                  <div style={{ fontSize: 12, fontWeight: 400, color: inkSecondary, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: k.dot, flexShrink: 0 }} />
+                      <span>{k.label}</span>
+                    </span>
+                    {k.count !== null && (
+                      <span style={{ fontFamily: fontMono, color: inkMuted }}>{k.count}</span>
+                    )}
+                  </div>
+                  <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 600, color: inkPrimary, marginTop: 6 }}>
                     {k.val}
                   </div>
                 </button>
               ))}
             </div>
 
-            {/* Day Book IN/OUT Compact Strip */}
-            <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 15, padding: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <span style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  📒 Day Book Breakdown
+            {/* Day Book IN/OUT Breakdown */}
+            <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 16, padding: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <span style={{ fontSize: 14, fontWeight: 600, color: inkPrimary }}>
+                  Day Book breakdown
                 </span>
-                <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
-                  ✅ Verified {summary?.verification?.verified || 0}/{summary?.verification?.total || 0}
+                <span style={{ fontSize: 12, color: inkMuted, fontFamily: fontMono, fontVariantNumeric: 'tabular-nums', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <UiIcon name="checkCircle" size={14} style={{ color: semGreen }} />
+                  <span>{summary?.verification?.verified || 0}/{summary?.verification?.total || 0}</span>
                 </span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
-                <div style={{ background: elevBg, borderRadius: 10, padding: '10px 12px' }}>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>🟢 Cash IN</div>
-                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#22c55e', marginTop: 2 }}>{fmtRs(summary?.daybook?.cash_in)}</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div style={{ background: elevBg, borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ fontSize: 12, color: inkSecondary, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <UiIcon name="arrowDownLeft" size={13} style={{ color: semGreen }} />
+                    <span>Cash in</span>
+                  </div>
+                  <div className="tabular-nums" style={{ fontSize: 16, fontWeight: 600, color: semGreen, marginTop: 4 }}>{fmtRs(summary?.daybook?.cash_in)}</div>
                 </div>
-                <div style={{ background: elevBg, borderRadius: 10, padding: '10px 12px' }}>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>🏦 Online IN</div>
-                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#3b82f6', marginTop: 2 }}>{fmtRs(summary?.daybook?.online_in)}</div>
+                <div style={{ background: elevBg, borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ fontSize: 12, color: inkSecondary, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <UiIcon name="arrowDownLeft" size={13} style={{ color: semBlue }} />
+                    <span>Online in</span>
+                  </div>
+                  <div className="tabular-nums" style={{ fontSize: 16, fontWeight: 600, color: semBlue, marginTop: 4 }}>{fmtRs(summary?.daybook?.online_in)}</div>
                 </div>
-                <div style={{ background: elevBg, borderRadius: 10, padding: '10px 12px' }}>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>🔴 Cash OUT</div>
-                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#ef4444', marginTop: 2 }}>{fmtRs(summary?.daybook?.cash_out)}</div>
+                <div style={{ background: elevBg, borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ fontSize: 12, color: inkSecondary, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <UiIcon name="arrowUpRight" size={13} style={{ color: semRed }} />
+                    <span>Cash out</span>
+                  </div>
+                  <div className="tabular-nums" style={{ fontSize: 16, fontWeight: 600, color: semRed, marginTop: 4 }}>{fmtRs(summary?.daybook?.cash_out)}</div>
                 </div>
-                <div style={{ background: elevBg, borderRadius: 10, padding: '10px 12px' }}>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>🏦 Online OUT</div>
-                  <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#f97316', marginTop: 2 }}>{fmtRs(summary?.daybook?.online_out)}</div>
+                <div style={{ background: elevBg, borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ fontSize: 12, color: inkSecondary, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <UiIcon name="arrowUpRight" size={13} style={{ color: semAmber }} />
+                    <span>Online out</span>
+                  </div>
+                  <div className="tabular-nums" style={{ fontSize: 16, fontWeight: 600, color: semAmber, marginTop: 4 }}>{fmtRs(summary?.daybook?.online_out)}</div>
                 </div>
               </div>
               {(summary?.verification?.unverified || 0) > 0 && (
                 <button
                   type="button"
                   onClick={onVerifyAllDate}
-                  className="btn btn-primary"
-                  style={{ width: '100%', marginTop: 12, height: 42, justifyContent: 'center', fontWeight: 800, fontSize: '0.88rem' }}
+                  style={{
+                    width: '100%',
+                    marginTop: 12,
+                    height: 40,
+                    borderRadius: 8,
+                    border: 'none',
+                    background: inkPrimary,
+                    color: cardBg,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    fontWeight: 500,
+                    fontSize: 13,
+                    cursor: 'pointer'
+                  }}
                 >
-                  ✅ Verify All Pending Entries ({summary.verification.unverified})
+                  <UiIcon name="check" size={16} />
+                  <span>Verify pending entries ({summary.verification.unverified})</span>
                 </button>
               )}
             </div>
 
             {/* Quick Navigation Shortcuts */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <button
                 type="button"
                 onClick={() => setMTab('vasooli')}
                 style={{
                   background: cardBg,
                   border: `1px solid ${borderCol}`,
-                  borderRadius: 14,
-                  padding: '13px 14px',
+                  borderRadius: 12,
+                  padding: 12,
                   textAlign: 'left',
                   cursor: 'pointer'
                 }}
               >
-                <div style={{ fontSize: '0.84rem', fontWeight: 900, color: 'var(--text-primary)' }}>💰 Vasooli Reminders</div>
-                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#f59e0b', marginTop: 3 }}>
-                  {summary?.vasooli_due_today_count || 0} Due Today →
+                <div style={{ fontSize: 13, fontWeight: 500, color: inkPrimary }}>Vasooli reminders</div>
+                <div style={{ fontSize: 12, fontWeight: 500, color: semAmber, marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{summary?.vasooli_due_today_count || 0} due today</span>
+                  <UiIcon name="arrowRight" size={13} />
                 </div>
               </button>
               <button
@@ -994,15 +1049,16 @@ export default function WholesaleMobileApp({
                 style={{
                   background: cardBg,
                   border: `1px solid ${borderCol}`,
-                  borderRadius: 14,
-                  padding: '13px 14px',
+                  borderRadius: 12,
+                  padding: 12,
                   textAlign: 'left',
                   cursor: 'pointer'
                 }}
               >
-                <div style={{ fontSize: '0.84rem', fontWeight: 900, color: 'var(--text-primary)' }}>👥 All Khata Parties</div>
-                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#818cf8', marginTop: 3 }}>
-                  {parties.length} Total Parties →
+                <div style={{ fontSize: 13, fontWeight: 500, color: inkPrimary }}>All khata parties</div>
+                <div style={{ fontSize: 12, fontWeight: 500, color: inkSecondary, marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{parties.length} parties</span>
+                  <UiIcon name="arrowRight" size={13} />
                 </div>
               </button>
               <button
@@ -1013,25 +1069,30 @@ export default function WholesaleMobileApp({
                 }}
                 style={{
                   gridColumn: '1 / -1',
-                  background: isDark ? '#1a2340' : '#eef2ff',
-                  border: '1px solid rgba(99,102,241,0.4)',
-                  borderRadius: 14,
-                  padding: '13px 14px',
+                  background: cardBg,
+                  border: `1px solid ${borderCol}`,
+                  borderRadius: 12,
+                  padding: '12px 14px',
                   textAlign: 'left',
                   cursor: 'pointer',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  gap: 10
+                  gap: 12
                 }}
               >
-                <div>
-                  <div style={{ fontSize: '0.86rem', fontWeight: 900, color: 'var(--text-primary)' }}>📊 Manager Weekly Recovery</div>
-                  <div style={{ fontSize: '0.73rem', fontWeight: 700, color: '#6366f1', marginTop: 2 }}>
-                    Week-wise Paid vs Pending, Missed Vasooli & 4-Week Trend →
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{ width: 32, height: 32, borderRadius: 8, background: elevBg, color: inkSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <UiIcon name="chart" size={16} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: inkPrimary }}>Manager weekly recovery</div>
+                    <div style={{ fontSize: 12, color: inkMuted, marginTop: 2 }}>
+                      Paid vs pending and 4-week trend
+                    </div>
                   </div>
                 </div>
-                <span style={{ fontSize: '1.1rem' }}>📈</span>
+                <UiIcon name="chevronRight" size={16} style={{ color: inkMuted }} />
               </button>
             </div>
           </div>
@@ -1039,94 +1100,146 @@ export default function WholesaleMobileApp({
 
         {/* ══════════════════ TAB 2: BILLS (SALES & VENDOR) ══════════════════ */}
         {mTab === 'bills' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {/* Sales / Vendor Segmented Switcher */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, background: cardBg, padding: 4, borderRadius: 11, border: `1px solid ${borderCol}` }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, background: elevBg, padding: 4, borderRadius: 12, border: `1px solid ${borderCol}` }}>
               {[
-                { id: 'sale', label: `🧾 Sales Bills (${salesBills.length})` },
-                { id: 'purchase', label: `📦 Vendor Bills (${vendorBills.length})` }
-              ].map((seg) => (
-                <button
-                  key={seg.id}
-                  type="button"
-                  onClick={() => setBillMode(seg.id)}
-                  style={{
-                    border: 'none',
-                    borderRadius: 8,
-                    padding: '9px 8px',
-                    fontWeight: 800,
-                    fontSize: '0.78rem',
-                    cursor: 'pointer',
-                    background: billMode === seg.id ? 'var(--brand)' : 'transparent',
-                    color: billMode === seg.id ? '#fff' : 'var(--text-secondary)'
-                  }}
-                >
-                  {seg.label}
-                </button>
-              ))}
+                { id: 'sale', label: 'Sales bills', count: salesBills.length },
+                { id: 'purchase', label: 'Vendor bills', count: vendorBills.length }
+              ].map((seg) => {
+                const active = billMode === seg.id
+                return (
+                  <button
+                    key={seg.id}
+                    type="button"
+                    onClick={() => setBillMode(seg.id)}
+                    style={{
+                      border: active ? `1px solid ${borderCol}` : '1px solid transparent',
+                      borderRadius: 8,
+                      height: 36,
+                      padding: '0 8px',
+                      fontWeight: active ? 600 : 400,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                      background: active ? cardBg : 'transparent',
+                      color: active ? inkPrimary : inkSecondary,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6
+                    }}
+                  >
+                    <span>{seg.label}</span>
+                    <span style={{ fontFamily: fontMono, fontSize: 12, color: active ? inkSecondary : inkMuted }}>{seg.count}</span>
+                  </button>
+                )
+              })}
             </div>
 
-            {/* Action Buttons Row */}
+            {/* Action Buttons Row (1 Primary + Secondary controls) */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <button
                 type="button"
                 disabled={isDayClosed}
                 onClick={() => setQuickBillSheet({ mode: billMode })}
-                className="btn btn-primary"
-                style={{ justifyContent: 'center', padding: '10px 8px', fontWeight: 800, fontSize: '0.8rem', opacity: isDayClosed ? 0.5 : 1 }}
+                style={{
+                  height: 40,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: inkPrimary,
+                  color: cardBg,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  fontWeight: 500,
+                  fontSize: 13,
+                  cursor: isDayClosed ? 'not-allowed' : 'pointer',
+                  opacity: isDayClosed ? 0.5 : 1
+                }}
               >
-                ➕ New {billMode === 'sale' ? 'Sale' : 'Vendor'} Bill
+                <UiIcon name="plus" size={16} />
+                <span>New {billMode === 'sale' ? 'sale' : 'vendor'} bill</span>
               </button>
               <button
                 type="button"
                 disabled={isDayClosed}
                 onClick={() => setQuickBillSheet({ mode: billMode === 'sale' ? 'sale_return' : 'purchase_return' })}
-                className="btn btn-secondary"
                 style={{
+                  height: 40,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${borderCol}`,
+                  background: cardBg,
+                  color: semRed,
+                  display: 'inline-flex',
+                  alignItems: 'center',
                   justifyContent: 'center',
-                  padding: '10px 8px',
-                  fontWeight: 800,
-                  fontSize: '0.8rem',
-                  borderColor: 'rgba(225,29,72,0.45)',
-                  background: 'rgba(225,29,72,0.1)',
-                  color: '#e11d48',
+                  gap: 6,
+                  fontWeight: 500,
+                  fontSize: 13,
+                  cursor: isDayClosed ? 'not-allowed' : 'pointer',
                   opacity: isDayClosed ? 0.5 : 1
                 }}
               >
-                ↩️ Add {billMode === 'sale' ? 'Sale' : 'Vendor'} Return
+                <UiIcon name="returnArrow" size={15} />
+                <span>Add {billMode === 'sale' ? 'sale' : 'vendor'} return</span>
               </button>
               <button
                 type="button"
                 disabled={isDayClosed}
                 onClick={() => setAiBillModalMode(billMode)}
-                className="btn btn-secondary"
                 style={{
                   gridColumn: '1 / -1',
+                  height: 40,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${borderCol}`,
+                  background: cardBg,
+                  color: inkPrimary,
+                  display: 'inline-flex',
+                  alignItems: 'center',
                   justifyContent: 'center',
-                  padding: '9px 8px',
-                  fontWeight: 800,
-                  fontSize: '0.8rem',
-                  borderColor: aiReady ? 'rgba(245,158,11,0.5)' : borderCol,
-                  color: aiReady ? '#f59e0b' : 'var(--text-primary)',
+                  gap: 8,
+                  fontWeight: 500,
+                  fontSize: 13,
+                  cursor: isDayClosed ? 'not-allowed' : 'pointer',
                   opacity: isDayClosed ? 0.5 : 1
                 }}
               >
-                📷 Camera AI Scan
+                <UiIcon name="camera" size={16} style={{ color: aiReady ? semGreen : inkMuted }} />
+                <span>AI camera bill scan</span>
               </button>
             </div>
 
-            <input
-              type="search"
-              placeholder="🔍 Search bill #, party, note..."
-              value={billSearch}
-              onChange={(e) => setBillSearch(e.target.value)}
-              className="form-input"
-              style={{ width: '100%', height: 38, borderRadius: 10, fontSize: '0.84rem' }}
-            />
+            {/* Clean Search Input */}
+            <div style={{ position: 'relative' }}>
+              <UiIcon name="search" size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: inkMuted, pointerEvents: 'none' }} />
+              <input
+                type="search"
+                placeholder="Search bill #, party, city"
+                value={billSearch}
+                onChange={(e) => setBillSearch(e.target.value)}
+                style={{
+                  width: '100%',
+                  height: 40,
+                  borderRadius: 8,
+                  border: `1px solid ${borderCol}`,
+                  background: cardBg,
+                  color: inkPrimary,
+                  paddingLeft: 36,
+                  paddingRight: 12,
+                  fontSize: 14,
+                  boxSizing: 'border-box',
+                  outline: 'none'
+                }}
+              />
+            </div>
 
             {activeBills.length === 0 ? (
-              <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 14, padding: '28px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
-                Is date ({fmtDate(selectedDate)}) par koi {billMode === 'sale' ? 'Sales' : 'Vendor'} bill nahi hai.
+              <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 12, padding: '28px 16px', textAlign: 'center', color: inkMuted, fontSize: 13 }}>
+                Is date ({fmtDate(selectedDate)}) par koi {billMode === 'sale' ? 'sales' : 'vendor'} bill nahi hai
               </div>
             ) : (
               activeBills.map((b) => {
@@ -1134,132 +1247,137 @@ export default function WholesaleMobileApp({
                 const isReturnBill = b.bill_category === 'sale_return' || b.bill_category === 'purchase_return'
                 const linkedWapsi = !isReturnBill ? (Number(b.effective_return_amount ?? b.return_amount) || 0) : 0
                 const netAfterWapsi = Math.max(0, (Number(b.total_amount) || 0) - linkedWapsi)
+                const stripeColor = isReturnBill ? semRed : b.payment_terms === 'cash' ? semGreen : semAmber
+                const isVerified = Boolean(b.is_verified || b.verified_by)
                 return (
                   <div
                     key={b.id}
                     style={{
                       background: cardBg,
-                      border: `1px solid ${isReturnBill ? 'rgba(225,29,72,0.38)' : borderCol}`,
-                      borderLeft: `4px solid ${isReturnBill ? '#e11d48' : b.payment_terms === 'cash' ? '#10b981' : '#f59e0b'}`,
-                      borderRadius: 13,
+                      border: `1px solid ${borderCol}`,
+                      borderLeft: `3px solid ${stripeColor}`,
+                      borderRadius: 12,
                       padding: 12,
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: 8
+                      gap: 10
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 900, fontSize: '0.88rem', color: isReturnBill ? '#e11d48' : 'var(--brand)' }}>#{b.bill_number || b.id}</span>
-                          {isReturnBill ? (
-                            <span
-                              style={{
-                                fontSize: '0.66rem',
-                                fontWeight: 800,
-                                padding: '2px 7px',
-                                borderRadius: 99,
-                                background: 'rgba(225,29,72,0.14)',
-                                color: '#e11d48'
-                              }}
-                            >
-                              ↩️ Wapsi / Return
-                            </span>
-                          ) : (
-                            <span
-                              style={{
-                                fontSize: '0.66rem',
-                                fontWeight: 800,
-                                padding: '2px 7px',
-                                borderRadius: 99,
-                                background: b.payment_terms === 'cash' ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)',
-                                color: b.payment_terms === 'cash' ? '#10b981' : '#f59e0b'
-                              }}
-                            >
-                              {b.payment_terms === 'cash' ? '💵 Cash' : '📒 Credit'}
-                            </span>
-                          )}
+                          <span style={{ fontFamily: fontMono, fontWeight: 600, fontSize: 13, color: isReturnBill ? semRed : inkPrimary, fontVariantNumeric: 'tabular-nums' }}>
+                            #{b.bill_number || b.id}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 500,
+                              padding: '2px 6px',
+                              borderRadius: 6,
+                              background: elevBg,
+                              color: stripeColor
+                            }}
+                          >
+                            {isReturnBill ? 'Wapsi' : b.payment_terms === 'cash' ? 'Cash' : 'Credit'}
+                          </span>
                           {b.is_hold ? (
-                            <span style={{ fontSize: '0.65rem', fontWeight: 800, padding: '2px 6px', borderRadius: 99, background: 'rgba(239,68,68,0.16)', color: 'var(--red)' }}>
-                              ⏸️ HOLD
+                            <span style={{ fontSize: 11, fontWeight: 500, padding: '2px 6px', borderRadius: 6, background: elevBg, color: semRed }}>
+                              Hold
                             </span>
                           ) : null}
                         </div>
-                        <div style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-primary)', marginTop: 3 }}>
+                        <div style={{ fontWeight: 500, fontSize: 15, color: inkPrimary, marginTop: 4, lineHeight: '20px' }}>
                           {b.party_name || 'Walk-in Cash Customer'}
                         </div>
                         {b.notes && (
-                          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                          <div style={{ fontSize: 12, color: inkMuted, marginTop: 2, lineHeight: '16px' }}>
                             {b.notes}
                           </div>
                         )}
                       </div>
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                        <div className="tabular-nums" style={{ fontSize: '1.05rem', fontWeight: 900, color: isReturnBill ? '#e11d48' : billMode === 'sale' ? 'var(--green)' : 'var(--red)' }}>
+                        <div className="tabular-nums" style={{ fontSize: 16, fontWeight: 600, color: isReturnBill ? semRed : billMode === 'sale' ? semGreen : semRed }}>
                           {isReturnBill ? `-${fmtRs(b.total_amount)}` : fmtRs(b.total_amount)}
                         </div>
                         {linkedWapsi > 0 && (
-                          <div className="tabular-nums" style={{ fontSize: '0.66rem', fontWeight: 800, color: '#e11d48', marginTop: 1 }}>
-                            ↩️ −{fmtRs(linkedWapsi)} · Net {fmtRs(netAfterWapsi)}
+                          <div className="tabular-nums" style={{ fontSize: 11, fontWeight: 500, color: semRed, marginTop: 2 }}>
+                            −{fmtRs(linkedWapsi)} · Net {fmtRs(netAfterWapsi)}
                           </div>
                         )}
-                        <div style={{ fontSize: '0.67rem', color: (b.is_verified || b.verified_by) ? 'var(--green)' : 'var(--text-muted)', fontWeight: 700, marginTop: 2 }}>
-                          {(b.is_verified || b.verified_by) ? '✅ Verified' : '⏳ Pending'}
+                        <div style={{ fontSize: 11, color: isVerified ? semGreen : inkMuted, fontWeight: 500, marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <UiIcon name={isVerified ? 'checkCircle' : 'clock'} size={12} />
+                          <span>{isVerified ? 'Verified' : 'Pending'}</span>
                         </div>
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', paddingTop: 6, borderTop: `1px solid ${borderCol}` }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 8, borderTop: `1px solid ${borderCol}` }}>
                       {photos.length > 0 && (
                         <button
                           type="button"
                           onClick={() => onPreviewPhoto(photos[0], `Bill #${b.bill_number} — ${b.party_name || ''}`, photos)}
                           style={{
-                            padding: '6px 8px',
-                            borderRadius: 8,
+                            height: 30,
+                            padding: '0 8px',
+                            borderRadius: 6,
                             border: `1px solid ${borderCol}`,
                             background: elevBg,
-                            color: 'var(--text-primary)',
-                            fontSize: '0.71rem',
-                            fontWeight: 700,
+                            color: inkSecondary,
+                            fontSize: 12,
+                            fontWeight: 500,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
                             cursor: 'pointer'
                           }}
                         >
-                          🖼️ Photo{photos.length > 1 ? ` (${photos.length})` : ''}
+                          <UiIcon name="image" size={14} />
+                          <span>Photo{photos.length > 1 ? ` (${photos.length})` : ''}</span>
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => shareBillOnWhatsApp(b, addToast)}
                         style={{
-                          padding: '6px 8px',
-                          borderRadius: 8,
-                          border: '1px solid rgba(34,197,94,0.35)',
-                          background: 'rgba(34,197,94,0.12)',
-                          color: '#16a34a',
-                          fontSize: '0.71rem',
-                          fontWeight: 800,
+                          height: 30,
+                          padding: '0 8px',
+                          borderRadius: 6,
+                          border: `1px solid ${borderCol}`,
+                          background: elevBg,
+                          color: semGreen,
+                          fontSize: 12,
+                          fontWeight: 500,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
                           cursor: 'pointer'
                         }}
                       >
-                        💚 WA
+                        <UiIcon name="message" size={14} />
+                        <span>WA</span>
                       </button>
                       {b.party_id && (
                         <button
                           type="button"
                           onClick={() => setLedgerPartyId(b.party_id)}
                           style={{
-                            padding: '6px 8px',
-                            borderRadius: 8,
+                            height: 30,
+                            padding: '0 8px',
+                            borderRadius: 6,
                             border: `1px solid ${borderCol}`,
                             background: elevBg,
-                            color: 'var(--text-primary)',
-                            fontSize: '0.71rem',
-                            fontWeight: 700,
+                            color: inkSecondary,
+                            fontSize: 12,
+                            fontWeight: 500,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
                             cursor: 'pointer'
                           }}
                         >
-                          📒 Ledger
+                          <UiIcon name="book" size={14} />
+                          <span>Ledger</span>
                         </button>
                       )}
                       {isSuperAdmin && (
@@ -1267,36 +1385,45 @@ export default function WholesaleMobileApp({
                           type="button"
                           onClick={() => handleToggleBillVerify(b)}
                           style={{
-                            padding: '6px 8px',
-                            borderRadius: 8,
-                            border: `1px solid ${b.verified_by ? 'rgba(34,197,94,0.4)' : borderCol}`,
-                            background: b.verified_by ? 'rgba(34,197,94,0.14)' : elevBg,
-                            color: b.verified_by ? 'var(--green)' : 'var(--text-secondary)',
-                            fontSize: '0.71rem',
-                            fontWeight: 800,
+                            height: 30,
+                            padding: '0 8px',
+                            borderRadius: 6,
+                            border: `1px solid ${borderCol}`,
+                            background: elevBg,
+                            color: b.verified_by ? semGreen : inkSecondary,
+                            fontSize: 12,
+                            fontWeight: 500,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
                             cursor: 'pointer'
                           }}
                         >
-                          {b.verified_by ? '✅ Unverify' : '☑️ Verify'}
+                          <UiIcon name="checkCircle" size={14} />
+                          <span>{b.verified_by ? 'Unverify' : 'Verify'}</span>
                         </button>
                       )}
                       {isSuperAdmin && !isDayClosed && (
                         <button
                           type="button"
                           onClick={() => handleDeleteBill(b)}
+                          aria-label="Delete bill"
                           style={{
                             marginLeft: 'auto',
-                            padding: '6px 8px',
-                            borderRadius: 8,
-                            border: '1px solid rgba(239,68,68,0.35)',
-                            background: 'rgba(239,68,68,0.1)',
-                            color: 'var(--red)',
-                            fontSize: '0.71rem',
-                            fontWeight: 800,
+                            height: 30,
+                            width: 30,
+                            padding: 0,
+                            borderRadius: 6,
+                            border: `1px solid ${borderCol}`,
+                            background: elevBg,
+                            color: semRed,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
                             cursor: 'pointer'
                           }}
                         >
-                          🗑️
+                          <UiIcon name="trash" size={14} />
                         </button>
                       )}
                     </div>
@@ -1992,7 +2119,7 @@ export default function WholesaleMobileApp({
         )}
       </div>
 
-      {/* ─── BOTTOM APP NAVIGATION BAR (Safe-area bottom aware) ─── */}
+      {/* ─── QUIET GRAPHITE BOTTOM APP NAVIGATION BAR (Safe-area bottom aware) ─── */}
       <nav
         style={{
           position: 'fixed',
@@ -2008,8 +2135,7 @@ export default function WholesaleMobileApp({
           paddingRight: 8,
           display: 'grid',
           gridTemplateColumns: `repeat(${navItems.length}, 1fr)`,
-          gap: 6,
-          boxShadow: '0 -6px 22px rgba(0,0,0,0.28)'
+          gap: 4
         }}
       >
         {navItems.map((item) => {
@@ -2020,35 +2146,39 @@ export default function WholesaleMobileApp({
               type="button"
               onClick={() => setMTab(item.id)}
               style={{
-                border: 'none',
-                borderRadius: 12,
-                padding: '8px 2px',
-                background: active ? 'rgba(99,102,241,0.22)' : 'transparent',
-                color: active ? '#818cf8' : 'var(--text-secondary)',
+                border: active ? `1px solid ${borderCol}` : '1px solid transparent',
+                borderRadius: 10,
+                padding: '6px 4px',
+                background: active ? elevBg : 'transparent',
+                color: active ? inkPrimary : inkMuted,
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                gap: 3,
+                gap: 4,
                 cursor: 'pointer',
-                position: 'relative'
+                position: 'relative',
+                transition: 'background 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1)'
               }}
             >
-              <span style={{ fontSize: '1.35rem', lineHeight: 1 }}>{item.icon}</span>
-              <span style={{ fontSize: '0.74rem', fontWeight: active ? 900 : 700 }}>{item.label}</span>
+              <UiIcon name={item.icon} size={18} strokeWidth={active ? 1.8 : 1.5} style={{ color: active ? semGreen : inkMuted }} />
+              <span style={{ fontSize: 11, fontWeight: active ? 600 : 400, lineHeight: '14px' }}>{item.label}</span>
               {item.badge > 0 && (
                 <span
                   style={{
                     position: 'absolute',
-                    top: 3,
+                    top: 4,
                     right: '14%',
-                    minWidth: 18,
-                    height: 18,
-                    padding: '0 5px',
-                    borderRadius: 99,
-                    background: item.id === 'vasooli' ? '#ef4444' : '#4f46e5',
-                    color: '#fff',
-                    fontSize: '0.66rem',
-                    fontWeight: 900,
+                    minWidth: 16,
+                    height: 16,
+                    padding: '0 4px',
+                    borderRadius: 6,
+                    background: item.id === 'vasooli' ? semRed : elevBg,
+                    border: item.id === 'vasooli' ? 'none' : `1px solid ${borderCol}`,
+                    color: item.id === 'vasooli' ? '#ffffff' : inkSecondary,
+                    fontFamily: fontMono,
+                    fontSize: 10,
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center'
