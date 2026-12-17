@@ -4,7 +4,8 @@ import {
   fmtDate,
   formatBalanceBadge,
   wsFetch,
-  uploadCompressedPhoto
+  uploadCompressedPhoto,
+  matchesSmartSearch
 } from './wholesaleHelpers'
 import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
@@ -154,12 +155,7 @@ export default function WholesaleDayBookTab({
       if (verifyFilter === 'verified' && !e.verified_by) return false
       if (verifyFilter === 'pending' && e.verified_by) return false
       if (search.trim()) {
-        const q = search.trim().toLowerCase()
-        return (
-          (e.party_name || '').toLowerCase().includes(q) ||
-          (e.description || '').toLowerCase().includes(q) ||
-          (e.reference_no || '').toLowerCase().includes(q)
-        )
+        return matchesSmartSearch([e.party_name, e.party_city, e.description, e.reference_no], search)
       }
       return true
     })

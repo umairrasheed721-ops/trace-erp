@@ -10,7 +10,8 @@ import {
   openWhatsAppDirect,
   buildBalanceTallyText,
   DEFAULT_TALLY_TEMPLATE,
-  printHtmlDocument
+  printHtmlDocument,
+  matchesSmartSearch
 } from './wholesaleHelpers'
 
 export function PartyFormModal({ initialParty, defaultType = 'customer', parties = [], token, addToast, onClose, onSaved }) {
@@ -1650,14 +1651,7 @@ export default function WholesalePartiesTab({
       if (phoneFilter === 'has' && !(p.phone && String(p.phone).trim())) return false
       if (phoneFilter === 'missing' && p.phone && String(p.phone).trim()) return false
       if (search.trim()) {
-        const q = search.trim().toLowerCase()
-        return (
-          (p.name || '').toLowerCase().includes(q) ||
-          (p.city || '').toLowerCase().includes(q) ||
-          (p.phone || '').toLowerCase().includes(q) ||
-          mName.toLowerCase().includes(q) ||
-          vDay.toLowerCase().includes(q)
-        )
+        return matchesSmartSearch([p.name, p.city, p.phone, mName, sName, vDay], search)
       }
       return true
     })

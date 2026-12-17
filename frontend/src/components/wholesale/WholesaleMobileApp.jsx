@@ -13,7 +13,8 @@ import {
   buildPartyReminderText,
   shareBillOnWhatsApp,
   wsFetch,
-  uploadCompressedPhoto
+  uploadCompressedPhoto,
+  matchesSmartSearch
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { PartyLedgerModal } from './WholesalePartiesTab'
@@ -232,12 +233,8 @@ export default function WholesaleMobileApp({
   const activeBills = useMemo(() => {
     const list = billMode === 'sale' ? salesBills : vendorBills
     if (!billSearch.trim()) return list
-    const q = billSearch.trim().toLowerCase()
-    return list.filter(
-      (b) =>
-        String(b.bill_number || '').toLowerCase().includes(q) ||
-        String(b.party_name || '').toLowerCase().includes(q) ||
-        String(b.notes || '').toLowerCase().includes(q)
+    return list.filter((b) =>
+      matchesSmartSearch([b.bill_number, b.party_name, b.party_city, b.party_phone, b.notes], billSearch)
     )
   }, [billMode, salesBills, vendorBills, billSearch])
 
@@ -261,11 +258,9 @@ export default function WholesaleMobileApp({
       if (partyDayFilter === 'flexible' && vd) return false
       if (partyDayFilter !== 'all' && partyDayFilter !== 'flexible' && vd.toLowerCase() !== partyDayFilter.toLowerCase()) return false
       if (partySearch.trim()) {
-        const q = partySearch.trim().toLowerCase()
-        return (
-          String(p.name || '').toLowerCase().includes(q) ||
-          String(p.city || '').toLowerCase().includes(q) ||
-          String(p.phone || '').toLowerCase().includes(q)
+        return matchesSmartSearch(
+          [p.name, p.city, p.phone, p.assigned_manager_name, p.secondary_manager_name, p.vasooli_day],
+          partySearch
         )
       }
       return true
@@ -281,11 +276,9 @@ export default function WholesaleMobileApp({
       if (vasooliDay === 'flexible' && vd) return false
       if (vasooliDay !== 'all' && vasooliDay !== 'flexible' && vd.toLowerCase() !== vasooliDay.toLowerCase()) return false
       if (vasooliSearch.trim()) {
-        const q = vasooliSearch.trim().toLowerCase()
-        return (
-          String(p.name || '').toLowerCase().includes(q) ||
-          String(p.city || '').toLowerCase().includes(q) ||
-          String(p.phone || '').toLowerCase().includes(q)
+        return matchesSmartSearch(
+          [p.name, p.city, p.phone, p.assigned_manager_name, p.secondary_manager_name, p.vasooli_day],
+          vasooliSearch
         )
       }
       return true

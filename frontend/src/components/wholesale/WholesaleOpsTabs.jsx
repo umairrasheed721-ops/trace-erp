@@ -11,7 +11,8 @@ import {
   buildPartyReminderText,
   uploadCompressedPhoto,
   printHtmlDocument,
-  formatWhatsAppPartyCard
+  formatWhatsAppPartyCard,
+  matchesSmartSearch
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
@@ -80,15 +81,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
       if (managerFilter === '__unassigned' && (pMgr || sMgr)) return false
       if (managerFilter !== 'all' && managerFilter !== '__unassigned' && pMgr !== managerFilter && sMgr !== managerFilter) return false
       if (search.trim()) {
-        const q = search.trim().toLowerCase()
-        return (
-          (p.name || '').toLowerCase().includes(q) ||
-          (p.city || '').toLowerCase().includes(q) ||
-          (p.phone || '').toLowerCase().includes(q) ||
-          pMgr.toLowerCase().includes(q) ||
-          sMgr.toLowerCase().includes(q) ||
-          vd.toLowerCase().includes(q)
-        )
+        return matchesSmartSearch([p.name, p.city, p.phone, pMgr, sMgr, vd], search)
       }
       return true
     })
@@ -825,12 +818,7 @@ export function WholesaleChequesTab({ token, addToast, isSuperAdmin = false, par
       if (statusFilter !== 'all' && c.status !== statusFilter) return false
       if (dirFilter !== 'all' && c.direction !== dirFilter) return false
       if (search.trim()) {
-        const q = search.trim().toLowerCase()
-        return (
-          (c.party_name || '').toLowerCase().includes(q) ||
-          (c.cheque_number || '').toLowerCase().includes(q) ||
-          (c.bank_name || '').toLowerCase().includes(q)
-        )
+        return matchesSmartSearch([c.party_name, c.party_city, c.party_phone, c.cheque_number, c.bank_name], search)
       }
       return true
     })
@@ -1266,12 +1254,7 @@ export function WholesaleAuditTab({ token, addToast }) {
       if (entityFilter !== 'all' && (l.entity_type || '').toLowerCase() !== entityFilter) return false
       if (actionFilter !== 'all' && !(l.action || '').toUpperCase().includes(actionFilter)) return false
       if (search.trim()) {
-        const q = search.trim().toLowerCase()
-        return (
-          (l.actor || '').toLowerCase().includes(q) ||
-          (l.summary || '').toLowerCase().includes(q) ||
-          (l.action || '').toLowerCase().includes(q)
-        )
+        return matchesSmartSearch([l.actor, l.summary, l.action], search)
       }
       return true
     })

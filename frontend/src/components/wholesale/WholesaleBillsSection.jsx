@@ -7,7 +7,8 @@ import {
   compressImageToBase64,
   uploadCompressedPhoto,
   incrementBillNumberHint,
-  shareBillOnWhatsApp
+  shareBillOnWhatsApp,
+  matchesSmartSearch
 } from './wholesaleHelpers'
 import WholesaleBulkAiScanModal, { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
@@ -129,16 +130,11 @@ export default function WholesaleBillsSection({
       if (photoFilter === 'with' && !b.photo_url) return false
       if (photoFilter === 'without' && b.photo_url) return false
       if (search.trim()) {
-        const q = search.trim().toLowerCase()
-        return (
-          String(b.bill_number || '').toLowerCase().includes(q) ||
-          String(b.party_name || '').toLowerCase().includes(q) ||
-          String(b.notes || '').toLowerCase().includes(q)
-        )
+        return matchesSmartSearch([b.bill_number, b.party_name, b.party_city, b.party_phone, b.notes], search)
       }
       return true
     })
-  }, [bills, isSale, termsFilter, search])
+  }, [bills, isSale, termsFilter, partyFilter, verifyFilter, photoFilter, search])
 
   const totals = useMemo(() => {
     let cashTotal = 0

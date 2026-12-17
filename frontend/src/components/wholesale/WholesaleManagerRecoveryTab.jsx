@@ -7,7 +7,8 @@ import {
   openWhatsAppDirect,
   buildPartyReminderText,
   printHtmlDocument,
-  formatWhatsAppPartyCard
+  formatWhatsAppPartyCard,
+  matchesSmartSearch
 } from './wholesaleHelpers'
 import { PartyLedgerModal } from './WholesalePartiesTab'
 
@@ -138,12 +139,9 @@ export default function WholesaleManagerRecoveryTab({
       if (partyTab === 'unpaid' && p.paid_this_week) return false
       if (partyTab === 'paid' && !p.paid_this_week) return false
       if (partySearch.trim()) {
-        const q = partySearch.trim().toLowerCase()
-        return (
-          (p.name || '').toLowerCase().includes(q) ||
-          (p.city || '').toLowerCase().includes(q) ||
-          (p.phone || '').toLowerCase().includes(q) ||
-          (p.vasooli_day || '').toLowerCase().includes(q)
+        return matchesSmartSearch(
+          [p.name, p.city, p.phone, p.vasooli_day, p.assigned_manager_name, p.secondary_manager_name],
+          partySearch
         )
       }
       return true

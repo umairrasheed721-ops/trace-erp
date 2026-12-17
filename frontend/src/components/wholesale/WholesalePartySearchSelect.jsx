@@ -4,9 +4,11 @@ import { formatBalanceBadge } from './wholesaleHelpers'
 
 function phoneticNormalize(str) {
   return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/['’`]/g, '')
-    .replace(/[-_./()]/g, ' ')
+    .replace(/[-_—–./(),]+/g, ' ')
     .replace(/\bnoman\b/g, 'numan')
     .replace(/\btawakkal\b|\btwakal\b/g, 'tawakal')
     .replace(/\bahmed\b|\bahammad\b/g, 'ahmad')
@@ -49,16 +51,20 @@ function scorePartyMatch(party, rawQuery, normQuery, compactQuery) {
   const nameRaw = String(party.name || '')
   const cityRaw = String(party.city || '')
   const phoneRaw = String(party.phone || '')
+  const mgrRaw = `${party.assigned_manager_name || ''} ${party.secondary_manager_name || ''}`
   const notesRaw = String(party.notes || '')
 
   const nameLower = nameRaw.toLowerCase()
   const normName = phoneticNormalize(nameRaw)
   const compactName = normName.replace(/\s+/g, '')
   const normCity = phoneticNormalize(cityRaw)
-  const fullBlob = `${normName} ${normCity} ${phoneRaw.toLowerCase()} ${phoneticNormalize(notesRaw)}`
+  const normMgr = phoneticNormalize(mgrRaw)
+  const normNotes = phoneticNormalize(notesRaw)
+  const nameAndCity = `${normName} ${normCity}`.trim()
+  const fullBlob = `${nameAndCity} ${phoneRaw.toLowerCase()} ${normMgr} ${normNotes}`
 
-  // 1. Exact / Prefix match on name
-  if (nameLower === rawQuery || normName === normQuery) return 120
+  // 1. Exact / Prefix match on name (or exact "Name City" match like "HKB Lahore")
+  if (nameLower === rawQuery || normName === normQuery || nameAndCity === normQuery) return 120
   if (nameLower.startsWith(rawQuery) || normName.startsWith(normQuery)) return 105
   if (compactQuery.length >= 2 && compactName.startsWith(compactQuery)) return 100
 
@@ -68,23 +74,43 @@ function scorePartyMatch(party, rawQuery, normQuery, compactQuery) {
     return 110
   }
 
-  // 3. Word-boundary prefix match (any word in name or city starts with query tokens)
+  // 3. Multi-token exact word/prefix match across Name + City (e.g. "HKB Lahore" -> Name="HKB mall road", City="Lahore")
   const qTokens = normQuery.split(' ').filter(Boolean)
   const nameWords = normName.split(' ').filter(Boolean)
+  const cityWords = normCity.split(' ').filter(Boolean)
+  const nameCityWords = [...nameWords, ...cityWords]
   if (qTokens.length > 0 && qTokens.every((qt) => nameWords.some((nw) => nw.startsWith(qt)))) {
-    return 92
+    return 96
+  }
+  if (qTokens.length > 0 && qTokens.every((qt) => nameCityWords.some((w) => w.startsWith(qt)))) {
+    return 94
+  }
+  // All tokens present anywhere across Name + City (exact token match even mid-word)
+  if (qTokens.length > 0 && qTokens.every((qt) => nameAndCity.includes(qt))) {
+    return 88
   }
 
-  // 4. Direct substring match in name, city, phone, or notes
+  // 4. Direct substring or all-token match across Name + City + Phone + Manager + Notes
   if (normName.includes(normQuery) || (compactQuery.length >= 2 && compactName.includes(compactQuery))) {
-    return 82
+    return 84
+  }
+  if (qTokens.length > 0 && qTokens.every((qt) => fullBlob.includes(qt))) {
+    return 80
   }
   if (fullBlob.includes(normQuery)) {
-    return 72
+    return 76
+  }
+  // Digit-only phone fallback (03XX -> 923XX)
+  const qDigits = rawQuery.replace(/[^\d]/g, '')
+  if (qDigits.length >= 4) {
+    const pDigits = phoneRaw.replace(/[^\d]/g, '')
+    if (pDigits.includes(qDigits) || (qDigits.startsWith('03') && pDigits.includes(`92${qDigits.slice(1)}`))) {
+      return 78
+    }
   }
 
-  // 5. Close fuzzy / typo-tolerant match (Dice bigram similarity on name words & full name)
-  if (compactQuery.length >= 2) {
+  // 5. Close fuzzy / typo-tolerant match ONLY for single-word queries (never return unrelated partial matches on multi-word "HKB Lahore"!)
+  if (qTokens.length === 1 && compactQuery.length >= 3) {
     let bestSim = diceSimilarity(compactQuery, compactName)
     for (const nw of nameWords) {
       if (nw.length >= 2) {
@@ -96,8 +122,8 @@ function scorePartyMatch(party, rawQuery, normQuery, compactQuery) {
         if (prefixSim > bestSim) bestSim = prefixSim
       }
     }
-    if (bestSim >= 0.42) {
-      return Math.round(35 + bestSim * 35) // 49..70
+    if (bestSim >= 0.55) {
+      return Math.round(35 + bestSim * 35)
     }
   }
 
@@ -154,8 +180,10 @@ export default function WholesalePartySearchSelect({
         scored.push({ party: p, score: sc + boost, fuzzy: sc < 72 })
       }
     }
-    scored.sort((a, b) => b.score - a.score || (a.party.name || '').localeCompare(b.party.name || ''))
-    return scored.slice(0, 60)
+    const exactMatches = scored.filter((x) => !x.fuzzy)
+    const finalList = exactMatches.length > 0 ? exactMatches : scored
+    finalList.sort((a, b) => b.score - a.score || (a.party.name || '').localeCompare(b.party.name || ''))
+    return finalList.slice(0, 60)
   }, [parties, query, prioritizeTypes])
 
   // Total navigable items: optional empty row (index 0 when allowEmpty && !query.trim()) + results

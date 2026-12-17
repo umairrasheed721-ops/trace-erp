@@ -265,13 +265,26 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
   }
 
   if (search && String(search).trim()) {
-    const q = String(search).trim().toLowerCase();
-    rows = rows.filter(
-      (r) =>
-        (r.name || '').toLowerCase().includes(q) ||
-        (r.phone || '').toLowerCase().includes(q) ||
-        (r.city || '').toLowerCase().includes(q)
-    );
+    const normSearch = (v) =>
+      String(v || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/['’`]/g, '')
+        .replace(/[-_—–./(),]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const tokens = normSearch(search).split(' ').filter(Boolean);
+    const qDigits = String(search).replace(/[^\d]/g, '');
+    rows = rows.filter((r) => {
+      const hay = normSearch([r.name, r.city, r.phone, r.assigned_manager_name, r.secondary_manager_name].filter(Boolean).join(' '));
+      if (tokens.length > 0 && tokens.every((t) => hay.includes(t))) return true;
+      if (qDigits.length >= 4) {
+        const pDigits = String(r.phone || '').replace(/[^\d]/g, '');
+        if (pDigits.includes(qDigits) || (qDigits.startsWith('03') && pDigits.includes(`92${qDigits.slice(1)}`))) return true;
+      }
+      return false;
+    });
   }
 
   return rows;
@@ -1029,15 +1042,19 @@ function listBills({ date = '', from = '', to = '', category = 'all', payment_te
   }
 
   if (search && String(search).trim()) {
-    const q = `%${String(search).trim()}%`;
-    clauses.push(`(
-      b.bill_number LIKE ?
-      OR COALESCE(p.name, b.party_snapshot_name) LIKE ?
-      OR b.notes LIKE ?
-      OR COALESCE(b.customer_phone, p.phone, '') LIKE ?
-      OR EXISTS (SELECT 1 FROM wholesale_bill_items bi WHERE bi.bill_id = b.id AND bi.label LIKE ?)
-    )`);
-    params.push(q, q, q, q, q);
+    const tokens = String(search).trim().split(/\s+/).filter(Boolean);
+    for (const tok of tokens) {
+      const q = `%${tok}%`;
+      clauses.push(`(
+        b.bill_number LIKE ?
+        OR COALESCE(p.name, b.party_snapshot_name, '') LIKE ?
+        OR COALESCE(p.city, '') LIKE ?
+        OR COALESCE(b.notes, '') LIKE ?
+        OR COALESCE(b.customer_phone, p.phone, '') LIKE ?
+        OR EXISTS (SELECT 1 FROM wholesale_bill_items bi WHERE bi.bill_id = b.id AND bi.label LIKE ?)
+      )`);
+      params.push(q, q, q, q, q, q);
+    }
   }
 
   const rows = db.prepare(`

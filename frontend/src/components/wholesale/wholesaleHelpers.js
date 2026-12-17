@@ -354,3 +354,34 @@ export function formatWhatsAppPartyCard(p, index, { statusTag = '', roleTag = ''
   const phone = String(p.phone || '').trim()
   return phone ? `${line1}\n${line2}\n📞 ${phone}` : `${line1}\n${line2}`
 }
+
+// Normalize search text (strips Urdu/Latin diacritics like Liāqatpur -> liaqatpur, collapses punctuation)
+export function normalizeSearchText(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[-_—–./(),]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// Exact multi-token cross-field matcher: e.g. "HKB Lahore" matches Name="HKB mall road" + City="Lahore"
+export function matchesSmartSearch(fields, rawQuery) {
+  const normQ = normalizeSearchText(rawQuery)
+  if (!normQ) return true
+  const tokens = normQ.split(' ').filter(Boolean)
+  if (tokens.length === 0) return true
+  const list = Array.isArray(fields) ? fields : [fields]
+  const haystack = normalizeSearchText(list.filter(Boolean).join(' '))
+  if (tokens.every((t) => haystack.includes(t))) return true
+  // Fallback for digit-only phone search (ignores spaces/dashes/+92 vs 03)
+  const qDigits = String(rawQuery || '').replace(/[^\d]/g, '')
+  if (qDigits.length >= 4) {
+    const hDigits = list.map((x) => String(x || '').replace(/[^\d]/g, '')).join(' ')
+    if (hDigits.includes(qDigits)) return true
+    if (qDigits.startsWith('03') && hDigits.includes(`92${qDigits.slice(1)}`)) return true
+  }
+  return false
+}
