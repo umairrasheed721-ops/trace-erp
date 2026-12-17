@@ -6,7 +6,8 @@ import {
   normalizePkPhone,
   openWhatsAppDirect,
   buildPartyReminderText,
-  printHtmlDocument
+  printHtmlDocument,
+  formatWhatsAppPartyCard
 } from './wholesaleHelpers'
 import { PartyLedgerModal } from './WholesalePartiesTab'
 
@@ -161,7 +162,13 @@ export default function WholesaleManagerRecoveryTab({
     if (compactMobile) {
       const cleanPhone = normalizePkPhone(rawPhone)
       try { navigator.clipboard?.writeText(messageText).catch(() => {}) } catch (_) {}
-      const encoded = encodeURIComponent(String(messageText || '').slice(0, 4500))
+      if (String(messageText || '').length > 4200) {
+        addToast('📋 Poori list copy ho gayi hai — WhatsApp khulte hi Paste kar dein!', 'info', 3500)
+        const base = cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://wa.me/'
+        window.open(base, '_blank', 'noopener,noreferrer')
+        return
+      }
+      const encoded = encodeURIComponent(String(messageText || ''))
       const url = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`
       window.open(url, '_blank', 'noopener,noreferrer')
       return
@@ -180,25 +187,31 @@ export default function WholesaleManagerRecoveryTab({
       return
     }
 
-    const lines = [
-      `📊 *TRACE WHOLESALE — WEEKLY RECOVERY REPORT*`,
-      `👤 *Manager:* ${mgr.manager_name}`,
-      `📅 *Week:* ${weekTitle} (${fmtDate(data?.week_start)} – ${fmtDate(data?.week_end)})`,
-      `✅ *Recovered This Week:* ${fmtRs(mgr.week_recovered)} (${paidList.length}/${mgr.total_parties} Parties · ${mgr.party_recovery_pct}%)`,
-      missedList.length > 0 ? `🚨 *Missed Vasooli:* ${missedList.length} Parties (${fmtRs(mgr.missed_balance_total)})` : null,
-      `⏳ *Total Pending Recovery:* ${unpaidList.length} Parties (${fmtRs(mgr.unpaid_balance_total)})`,
-      `────────────────────`,
-      `*Pending / Recovery Nahi Aayi:*`,
-      ...unpaidList.map((p, idx) => {
-        const tag = p.week_status === 'missed' ? '🚨 MISSED' : (p.week_status === 'due_today' ? '🔥 TODAY' : (p.vasooli_day || 'Flexible'))
-        const roleTag = p.manager_role === 'secondary' ? ` · 🤝 Support (${p.co_manager_name})` : (p.secondary_manager_name ? ` · 🤝 w/ ${p.secondary_manager_name}` : '')
-        return `${idx + 1}. *${p.name}*${p.city ? ` (${p.city})` : ''} — *${fmtRs(p.net_balance)}* [${tag}${roleTag}${p.days_since_payment > 0 ? ` · ${p.days_since_payment}d` : ''}]${p.phone ? ` 📞 ${p.phone}` : ''}`
-      }),
-      `────────────────────`,
-      `Baraye meharbani pending parties se follow-up kar ke recovery update karein.`
-    ].filter(Boolean).join('\n')
+    const cards = unpaidList.map((p, idx) => {
+      const statusTag = p.week_status === 'missed'
+        ? `🚨 Missed${p.vasooli_day ? ` (${p.vasooli_day.slice(0, 3)})` : ''}`
+        : (p.week_status === 'due_today' ? '🔥 Today' : (p.vasooli_day ? p.vasooli_day.slice(0, 3) : ''))
+      const roleTag = p.manager_role === 'secondary'
+        ? `🤝 Support (${p.co_manager_name})`
+        : (p.secondary_manager_name ? `🤝 ${p.secondary_manager_name}` : '')
+      return formatWhatsAppPartyCard(p, idx, { statusTag, roleTag })
+    })
 
-    await openWhatsAppSmart(mgr.manager_phone || '', lines)
+    const headerLines = [
+      `📊 *WEEKLY RECOVERY REPORT*`,
+      `👤 *${mgr.manager_name}*`,
+      `📅 ${weekTitle}`,
+      ``,
+      `✅ *Aayi:* ${fmtRs(mgr.week_recovered)} (${paidList.length}/${mgr.total_parties} · ${mgr.party_recovery_pct}%)`,
+      `⏳ *Baqi:* ${fmtRs(mgr.unpaid_balance_total)} (${unpaidList.length} Parties)`,
+      missedList.length > 0 ? `🚨 *Missed:* ${missedList.length} Parties (${fmtRs(mgr.missed_balance_total)})` : null,
+      ``,
+      `*PENDING LIST:*`
+    ].filter((x) => x !== null).join('\n')
+
+    const fullMsg = `${headerLines}\n\n${cards.join('\n\n')}\n\n_Baraye meharbani pending parties se follow-up kar ke update karein._`
+
+    await openWhatsAppSmart(mgr.manager_phone || '', fullMsg)
     addToast(
       mgr.manager_phone
         ? `📲 ${mgr.manager_name} ko ${unpaidList.length} pending parties ka follow-up bhej diya!`

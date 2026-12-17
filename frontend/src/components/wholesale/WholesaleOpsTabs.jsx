@@ -10,7 +10,8 @@ import {
   openWhatsAppDirect,
   buildPartyReminderText,
   uploadCompressedPhoto,
-  printHtmlDocument
+  printHtmlDocument,
+  formatWhatsAppPartyCard
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
@@ -270,24 +271,20 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   const handleShareListToManager = async (mgr) => {
     const target = mgr.list
     if (!target || target.length === 0) return
-    const dayTagHdr = dayFilter !== 'all' ? ` (📅 Day: *${activeDayTitle}*)` : ''
-    const lines = [
+    const dayTagHdr = dayFilter !== 'all' ? ` • 📅 ${activeDayTitle}` : ''
+    const totalDue = target.reduce((s, p) => s + (Number(p.net_balance) || 0), 0)
+    const cards = target.map((p, i) => formatWhatsAppPartyCard(p, i, {
+      roleTag: p.__isSupport ? '🤝 Support' : ''
+    }))
+    const header = [
       `Assalam-o-Alaikum *${mgr.name}*,`,
       ``,
-      `⚠️ *TRACE WHOLESALE — Unpaid / Vasooli Follow-up List*${dayTagHdr}`,
-      `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())}) • *${target.length} Parties*`,
-      `━━━━━━━━━━━━━━━━━━━━`,
-      ...target.map((p, i) => {
-        const city = p.city ? ` (${p.city})` : ''
-        const phone = p.phone ? ` | 📞 ${p.phone}` : ''
-        const vDay = p.vasooli_day ? `[${p.vasooli_day}]` : `[${p.days_since_payment}d]`
-        const supportTag = p.__isSupport ? ' 🤝 [Support]' : ''
-        return `${i + 1}. *${p.name}*${city} — *${fmtRs(p.net_balance)}* ${vDay}${supportTag}${phone}`
-      }),
-      `━━━━━━━━━━━━━━━━━━━━`,
-      `Baraye meharbani in parties se payment follow-up kar ke update dein. Shukriya!`
-    ]
-    await openWhatsAppDirect(mgr.phone, lines.join('\n'), addToast)
+      `⚠️ *VASOOLI FOLLOW-UP LIST*`,
+      `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())})${dayTagHdr}`,
+      `📋 *${target.length} Parties*  •  💰 *${fmtRs(totalDue)}*`
+    ].join('\n')
+    const fullMsg = `${header}\n\n${cards.join('\n\n')}\n\n_Baraye meharbani follow-up kar ke update dein. Shukriya!_`
+    await openWhatsAppDirect(mgr.phone, fullMsg, addToast)
   }
 
   const handleSendCustomerReminder = async (party) => {
@@ -305,19 +302,13 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
     if (targetList.length === 0) return addToast('Is filter/day mein koi receivable party nahi hai', 'info')
 
     const total = targetList.reduce((acc, p) => acc + (Number(p.net_balance) || 0), 0)
-    const lines = [
-      `📅 *TRACE WHOLESALE — ${dayFilter !== 'all' ? `${activeDayTitle.toUpperCase()} ` : 'WEEKLY '}VASOOLI LIST*`,
-      `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())}) • Day Filter: *${activeDayTitle}*${isSuperAdmin ? ` | Total Due: *${fmtRs(total)}*` : ` | ${targetList.length} Parties`}`,
-      `━━━━━━━━━━━━━━━━━━━━`,
-      ...targetList.map((p, i) => {
-        const dayTag = p.vasooli_day ? `[${p.vasooli_day}]` : `[${p.days_since_payment}d]`
-        const phoneTag = p.phone ? ` | 📞 ${p.phone}` : ''
-        return `${i + 1}. ${p.name}${p.city ? ` (${p.city})` : ''} — *${fmtRs(p.net_balance)}* ${dayTag}${phoneTag}`
-      }),
-      `━━━━━━━━━━━━━━━━━━━━`,
-      `_Vasooli ke baad Day Book mein IN entry zaroor dalein._`
-    ]
-    navigator.clipboard.writeText(lines.join('\n'))
+    const cards = targetList.map((p, i) => formatWhatsAppPartyCard(p, i))
+    const header = [
+      `📅 *${dayFilter !== 'all' ? `${activeDayTitle.toUpperCase()} ` : 'WEEKLY '}VASOOLI LIST*`,
+      `🗓️ ${data?.today_weekday || ''} (${fmtDate(data?.today_date || todayPktDate())})`,
+      `📋 *${targetList.length} Parties*${isSuperAdmin ? `  •  💰 *${fmtRs(total)}*` : ''}`
+    ].join('\n')
+    navigator.clipboard.writeText(`${header}\n\n${cards.join('\n\n')}\n\n_Vasooli ke baad Day Book mein IN entry zaroor dalein._`)
     addToast('📋 Team Weekly Vasooli List WhatsApp ke liye copy ho gayi!', 'success')
   }
 

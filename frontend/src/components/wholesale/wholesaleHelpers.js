@@ -329,3 +329,28 @@ export function incrementBillNumberHint(billNo) {
   const nextNum = String(Number(numStr) + 1).padStart(numStr.length, '0')
   return `${prefix}${nextNum}`
 }
+
+// Avoid duplicate city like "King Brand (Shahkot) (Shahkot)" in WhatsApp lists
+export function formatCleanPartyTitle(nameRaw, cityRaw) {
+  const name = String(nameRaw || '').trim()
+  const city = String(cityRaw || '').trim()
+  if (!city) return name
+  const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  if (norm(name).includes(norm(city))) return name
+  return `${name} (${city})`
+}
+
+// Mobile-friendly 2-3 line WhatsApp card for easy scanning & 1-tap calling on phone
+export function formatWhatsAppPartyCard(p, index, { statusTag = '', roleTag = '' } = {}) {
+  const title = formatCleanPartyTitle(p.name, p.city)
+  const metaParts = []
+  if (statusTag) metaParts.push(statusTag)
+  else if (p.vasooli_day) metaParts.push(p.vasooli_day.slice(0, 3))
+  if (Number(p.days_since_payment) > 0) metaParts.push(`${p.days_since_payment}d`)
+  if (roleTag) metaParts.push(roleTag)
+
+  const line1 = `*${index + 1}. ${title}*`
+  const line2 = `💰 *${fmtRs(p.net_balance)}*${metaParts.length ? `  •  ${metaParts.join('  •  ')}` : ''}`
+  const phone = String(p.phone || '').trim()
+  return phone ? `${line1}\n${line2}\n📞 ${phone}` : `${line1}\n${line2}`
+}
