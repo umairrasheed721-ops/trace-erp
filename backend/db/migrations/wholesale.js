@@ -551,5 +551,21 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #22 (sync -RET verification) failed:', e.message);
     }
+  },
+
+  // 23. Add Secondary / Support Manager columns on wholesale_parties for Dual-Manager & Load Handover
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_parties)').all().map((c) => c.name);
+      if (!cols.includes('secondary_manager_name')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN secondary_manager_name TEXT DEFAULT ''");
+      }
+      if (!cols.includes('secondary_manager_phone')) {
+        db.exec("ALTER TABLE wholesale_parties ADD COLUMN secondary_manager_phone TEXT DEFAULT ''");
+      }
+      console.log('✅ [Wholesale Migration #23] Verified secondary_manager_name & secondary_manager_phone on wholesale_parties.');
+    } catch (e) {
+      console.error('Wholesale Migration #23 (secondary_manager) failed:', e.message);
+    }
   }
 ];

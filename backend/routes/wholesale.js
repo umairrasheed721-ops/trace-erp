@@ -396,6 +396,22 @@ router.post('/managers', (req, res) => {
   }
 });
 
+router.post('/parties/handover-manager', (req, res) => {
+  try {
+    const data = svc.handoverPartiesToSecondary(req.body || {}, resolveActor(req));
+    if (data.shifted_count === 0) {
+      return res.status(400).json({ success: false, message: 'Kisi bhi selected party par 2nd / Support Manager attached nahi hai' });
+    }
+    res.json({
+      success: true,
+      data,
+      message: `🔄 ${data.shifted_count} party/parties ka ownership 2nd Manager par shift ho gaya!`
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/audit-logs', (req, res) => {
   try {
     if (req.user.role !== 'admin' && req.user.role !== 'manager') {

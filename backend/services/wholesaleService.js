@@ -304,13 +304,20 @@ function createParty(payload, actor = '') {
   const creditLimit = Math.max(0, Number(payload.credit_limit) || 0);
   const managerName = String(payload.assigned_manager_name || '').trim();
   const managerPhone = String(payload.assigned_manager_phone || '').trim();
+  let secondaryManagerName = String(payload.secondary_manager_name || '').trim();
+  let secondaryManagerPhone = String(payload.secondary_manager_phone || '').trim();
+  if (secondaryManagerName && managerName && secondaryManagerName.toLowerCase() === managerName.toLowerCase()) {
+    secondaryManagerName = '';
+    secondaryManagerPhone = '';
+  }
 
   const res = db.prepare(`
     INSERT INTO wholesale_parties (
       name, phone, city, party_type, opening_balance, opening_balance_type,
-      initial_balance_confirmed, vasooli_day, credit_limit, assigned_manager_name, assigned_manager_phone, notes, created_by
+      initial_balance_confirmed, vasooli_day, credit_limit, assigned_manager_name, assigned_manager_phone,
+      secondary_manager_name, secondary_manager_phone, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     name,
     String(payload.phone || '').trim(),
@@ -322,6 +329,8 @@ function createParty(payload, actor = '') {
     creditLimit,
     managerName,
     managerPhone,
+    secondaryManagerName,
+    secondaryManagerPhone,
     String(payload.notes || '').trim(),
     actor
   );
@@ -329,6 +338,9 @@ function createParty(payload, actor = '') {
   const createdId = Number(res.lastInsertRowid);
   if (managerName) {
     try { upsertSavedManager({ name: managerName, phone: managerPhone }, actor); } catch (_) {}
+  }
+  if (secondaryManagerName) {
+    try { upsertSavedManager({ name: secondaryManagerName, phone: secondaryManagerPhone }, actor); } catch (_) {}
   }
   if (payload.ai_raw_name) {
     learnAiPartyAlias(payload.ai_raw_name, createdId);
@@ -365,12 +377,21 @@ function updateParty(id, payload, actor = '') {
   const creditLimit = payload.credit_limit !== undefined ? Math.max(0, Number(payload.credit_limit) || 0) : (existing.credit_limit || 0);
   const managerName = payload.assigned_manager_name !== undefined ? String(payload.assigned_manager_name || '').trim() : (existing.assigned_manager_name || '');
   const managerPhone = payload.assigned_manager_phone !== undefined ? String(payload.assigned_manager_phone || '').trim() : (existing.assigned_manager_phone || '');
+  let secondaryManagerName = payload.secondary_manager_name !== undefined ? String(payload.secondary_manager_name || '').trim() : (existing.secondary_manager_name || '');
+  let secondaryManagerPhone = payload.secondary_manager_phone !== undefined ? String(payload.secondary_manager_phone || '').trim() : (existing.secondary_manager_phone || '');
+  if (secondaryManagerName && managerName && secondaryManagerName.toLowerCase() === managerName.toLowerCase()) {
+    secondaryManagerName = '';
+    secondaryManagerPhone = '';
+  }
   const isActive = payload.is_active !== undefined ? (payload.is_active ? 1 : 0) : existing.is_active;
 
   db.prepare(`
     UPDATE wholesale_parties
     SET name = ?, phone = ?, city = ?, party_type = ?, opening_balance = ?, opening_balance_type = ?,
-        initial_balance_confirmed = 1, vasooli_day = ?, credit_limit = ?, assigned_manager_name = ?, assigned_manager_phone = ?, notes = ?, is_active = ?,
+        initial_balance_confirmed = 1, vasooli_day = ?, credit_limit = ?,
+        assigned_manager_name = ?, assigned_manager_phone = ?,
+        secondary_manager_name = ?, secondary_manager_phone = ?,
+        notes = ?, is_active = ?,
         updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -384,6 +405,8 @@ function updateParty(id, payload, actor = '') {
     creditLimit,
     managerName,
     managerPhone,
+    secondaryManagerName,
+    secondaryManagerPhone,
     String(payload.notes ?? existing.notes).trim(),
     isActive,
     partyId
@@ -391,6 +414,9 @@ function updateParty(id, payload, actor = '') {
 
   if (managerName) {
     try { upsertSavedManager({ name: managerName, phone: managerPhone }, actor); } catch (_) {}
+  }
+  if (secondaryManagerName) {
+    try { upsertSavedManager({ name: secondaryManagerName, phone: secondaryManagerPhone }, actor); } catch (_) {}
   }
 
   const newPhone = String(payload.phone ?? existing.phone).trim();
@@ -2308,9 +2334,16 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
     });
   }
 
-  const getMgrKeyForParty = (p) => {
-    const raw = String(p?.assigned_manager_name || '').trim();
-    return raw ? raw.toLowerCase() : '__unassigned__';
+  const getMgrKeysForParty = (p) => {
+    const keys = [];
+    const primary = String(p?.assigned_manager_name || '').trim();
+    const secondary = String(p?.secondary_manager_name || '').trim();
+    const pKey = primary ? primary.toLowerCase() : '__unassigned__';
+    keys.push(pKey);
+    if (secondary && secondary.toLowerCase() !== pKey) {
+      keys.push(secondary.toLowerCase());
+    }
+    return keys;
   };
 
   for (const r of inRows) {
@@ -2362,21 +2395,24 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
     }
 
     // 4-Week trend accumulation (Real Cash+Online+Cross recovery only)
+    // Credit BOTH Primary & 2nd Support Manager, while overallTrend counts each payment ONCE!
     if (isReal && overallTrendByWeek.has(rowMonday)) {
       const partyObj = partyById.get(pid);
       if (!partyObj) continue;
-      const mKey = getMgrKeyForParty(partyObj);
-      if (!trendByMgrWeek.has(mKey)) trendByMgrWeek.set(mKey, new Map());
-      const mMap = trendByMgrWeek.get(mKey);
-      if (!mMap.has(rowMonday)) {
-        mMap.set(rowMonday, { recovered: 0, cash_in: 0, online_in: 0, cross_in: 0, paidPartyIds: new Set() });
+      const mgrKeys = getMgrKeysForParty(partyObj);
+      for (const mKey of mgrKeys) {
+        if (!trendByMgrWeek.has(mKey)) trendByMgrWeek.set(mKey, new Map());
+        const mMap = trendByMgrWeek.get(mKey);
+        if (!mMap.has(rowMonday)) {
+          mMap.set(rowMonday, { recovered: 0, cash_in: 0, online_in: 0, cross_in: 0, paidPartyIds: new Set() });
+        }
+        const cell = mMap.get(rowMonday);
+        cell.recovered += amt;
+        if (mode === 'online') cell.online_in += amt;
+        else if (mode === 'cross') cell.cross_in += amt;
+        else cell.cash_in += amt;
+        cell.paidPartyIds.add(pid);
       }
-      const cell = mMap.get(rowMonday);
-      cell.recovered += amt;
-      if (mode === 'online') cell.online_in += amt;
-      else if (mode === 'cross') cell.cross_in += amt;
-      else cell.cash_in += amt;
-      cell.paidPartyIds.add(pid);
 
       const ov = overallTrendByWeek.get(rowMonday);
       ov.recovered += amt;
@@ -2420,6 +2456,9 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
         manager_phone: phone || '',
         is_unassigned: Boolean(isUnassigned),
         total_parties: 0,
+        primary_parties_count: 0,
+        support_parties_count: 0,
+        shared_primary_count: 0,
         paid_parties_count: 0,
         unpaid_parties_count: 0,
         missed_count: 0,
@@ -2455,6 +2494,64 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
     cleared: 7
   };
 
+  // Unique-party Shop Totals (NEVER double-counted when a party has 2 managers!)
+  const totals = {
+    total_parties: 0,
+    shared_parties_count: 0,
+    paid_parties_count: 0,
+    unpaid_parties_count: 0,
+    missed_count: 0,
+    due_today_count: 0,
+    upcoming_count: 0,
+    opening_receivable: 0,
+    current_receivable: 0,
+    week_recovered: 0,
+    week_cash_in: 0,
+    week_online_in: 0,
+    week_cross_in: 0,
+    week_discount_in: 0,
+    week_sale_returns: 0,
+    week_credit_sales: 0,
+    unpaid_balance_total: 0,
+    missed_balance_total: 0
+  };
+
+  const attachPartyToManager = (mgr, entry, role, openingBal, currentBal, weekRec, pay, wb) => {
+    mgr.parties.push(entry);
+    mgr.total_parties += 1;
+    if (role === 'secondary') {
+      mgr.support_parties_count += 1;
+    } else {
+      mgr.primary_parties_count += 1;
+      if (entry.secondary_manager_name) mgr.shared_primary_count += 1;
+    }
+    if (entry.paid_this_week) {
+      mgr.paid_parties_count += 1;
+    } else {
+      mgr.unpaid_parties_count += 1;
+      mgr.unpaid_balance_total += Math.max(0, currentBal);
+      if (entry.week_status === 'missed') {
+        mgr.missed_count += 1;
+        mgr.missed_balance_total += Math.max(0, currentBal);
+      } else if (entry.week_status === 'due_today') {
+        mgr.due_today_count += 1;
+      } else if (entry.week_status === 'upcoming') {
+        mgr.upcoming_count += 1;
+      } else if (entry.week_status === 'new_bill') {
+        mgr.new_bill_count += 1;
+      }
+    }
+    mgr.opening_receivable += Math.max(0, openingBal);
+    mgr.current_receivable += Math.max(0, currentBal);
+    mgr.week_recovered += weekRec;
+    mgr.week_cash_in += pay.cash_in;
+    mgr.week_online_in += pay.online_in;
+    mgr.week_cross_in += pay.cross_in;
+    mgr.week_discount_in += pay.discount_in;
+    mgr.week_sale_returns += wb.week_sale_returns;
+    mgr.week_credit_sales += wb.week_credit_sales;
+  };
+
   for (const p of currentParties) {
     const pid = Number(p.id);
     const pay = selectedPartyPay.get(pid) || {
@@ -2475,8 +2572,12 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
     if (!hasDueOrActivity) continue;
 
     const rawMgr = String(p.assigned_manager_name || '').trim();
+    const rawSecMgr = String(p.secondary_manager_name || '').trim();
     const mKey = rawMgr ? rawMgr.toLowerCase() : '__unassigned__';
-    const mgr = ensureManager(mKey, rawMgr || 'Unassigned Parties', p.assigned_manager_phone || '', !rawMgr);
+    const secKey = rawSecMgr ? rawSecMgr.toLowerCase() : '';
+    const hasDistinctSecondary = Boolean(rawSecMgr && secKey !== mKey);
+
+    const primaryMgr = ensureManager(mKey, rawMgr || 'Unassigned Parties', p.assigned_manager_phone || '', !rawMgr);
 
     const vDay = String(p.vasooli_day || '').trim();
     const partyDowIdx = WEEKDAY_ORDER[vDay.toLowerCase()] || 0;
@@ -2502,7 +2603,7 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
       }
     }
 
-    const partyEntry = {
+    const baseEntry = {
       id: pid,
       name: p.name,
       city: p.city || '',
@@ -2510,6 +2611,8 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
       vasooli_day: vDay,
       assigned_manager_name: rawMgr,
       assigned_manager_phone: p.assigned_manager_phone || '',
+      secondary_manager_name: hasDistinctSecondary ? rawSecMgr : '',
+      secondary_manager_phone: hasDistinctSecondary ? (p.secondary_manager_phone || '') : '',
       opening_week_balance: Math.round(openingBal * 100) / 100,
       net_balance: Math.round(currentBal * 100) / 100,
       days_since_payment: Number(p.days_since_payment) || 0,
@@ -2528,34 +2631,59 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
       payments: pay.payments
     };
 
-    mgr.parties.push(partyEntry);
-    mgr.total_parties += 1;
-    if (paidThisWeek) {
-      mgr.paid_parties_count += 1;
-    } else {
-      mgr.unpaid_parties_count += 1;
-      mgr.unpaid_balance_total += Math.max(0, currentBal);
-      if (weekStatus === 'missed') {
-        mgr.missed_count += 1;
-        mgr.missed_balance_total += Math.max(0, currentBal);
-      } else if (weekStatus === 'due_today') {
-        mgr.due_today_count += 1;
-      } else if (weekStatus === 'upcoming') {
-        mgr.upcoming_count += 1;
-      } else if (weekStatus === 'new_bill') {
-        mgr.new_bill_count += 1;
-      }
+    // 1) Credit Primary Manager
+    attachPartyToManager(
+      primaryMgr,
+      {
+        ...baseEntry,
+        manager_role: 'primary',
+        co_manager_name: hasDistinctSecondary ? rawSecMgr : ''
+      },
+      'primary',
+      openingBal, currentBal, weekRec, pay, wb
+    );
+
+    // 2) Credit 2nd / Support Manager (if attached) so BOTH managers' weekly recovery updates together!
+    if (hasDistinctSecondary) {
+      const secondaryMgr = ensureManager(secKey, rawSecMgr, p.secondary_manager_phone || '', false);
+      attachPartyToManager(
+        secondaryMgr,
+        {
+          ...baseEntry,
+          manager_role: 'secondary',
+          co_manager_name: rawMgr || 'Unassigned'
+        },
+        'secondary',
+        openingBal, currentBal, weekRec, pay, wb
+      );
     }
 
-    mgr.opening_receivable += Math.max(0, openingBal);
-    mgr.current_receivable += Math.max(0, currentBal);
-    mgr.week_recovered += weekRec;
-    mgr.week_cash_in += pay.cash_in;
-    mgr.week_online_in += pay.online_in;
-    mgr.week_cross_in += pay.cross_in;
-    mgr.week_discount_in += pay.discount_in;
-    mgr.week_sale_returns += wb.week_sale_returns;
-    mgr.week_credit_sales += wb.week_credit_sales;
+    // 3) Accumulate Unique Shop Totals ONCE per party (zero double-counting!)
+    totals.total_parties += 1;
+    if (hasDistinctSecondary) totals.shared_parties_count += 1;
+    if (paidThisWeek) {
+      totals.paid_parties_count += 1;
+    } else {
+      totals.unpaid_parties_count += 1;
+      totals.unpaid_balance_total += Math.max(0, currentBal);
+      if (weekStatus === 'missed') {
+        totals.missed_count += 1;
+        totals.missed_balance_total += Math.max(0, currentBal);
+      } else if (weekStatus === 'due_today') {
+        totals.due_today_count += 1;
+      } else if (weekStatus === 'upcoming') {
+        totals.upcoming_count += 1;
+      }
+    }
+    totals.opening_receivable += Math.max(0, openingBal);
+    totals.current_receivable += Math.max(0, currentBal);
+    totals.week_recovered += weekRec;
+    totals.week_cash_in += pay.cash_in;
+    totals.week_online_in += pay.online_in;
+    totals.week_cross_in += pay.cross_in;
+    totals.week_discount_in += pay.discount_in;
+    totals.week_sale_returns += wb.week_sale_returns;
+    totals.week_credit_sales += wb.week_credit_sales;
   }
 
   // Finalize manager arrays, percentages, sorting, and 4-week trends
@@ -2616,48 +2744,18 @@ function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
     return b.current_receivable - a.current_receivable;
   });
 
-  // Overall Shop Totals across all managers
-  const totals = managers.reduce(
-    (acc, m) => {
-      acc.total_parties += m.total_parties;
-      acc.paid_parties_count += m.paid_parties_count;
-      acc.unpaid_parties_count += m.unpaid_parties_count;
-      acc.missed_count += m.missed_count;
-      acc.due_today_count += m.due_today_count;
-      acc.upcoming_count += m.upcoming_count;
-      acc.opening_receivable += m.opening_receivable;
-      acc.current_receivable += m.current_receivable;
-      acc.week_recovered += m.week_recovered;
-      acc.week_cash_in += m.week_cash_in;
-      acc.week_online_in += m.week_online_in;
-      acc.week_cross_in += m.week_cross_in;
-      acc.week_discount_in += m.week_discount_in;
-      acc.week_sale_returns += m.week_sale_returns;
-      acc.week_credit_sales += m.week_credit_sales;
-      acc.unpaid_balance_total += m.unpaid_balance_total;
-      acc.missed_balance_total += m.missed_balance_total;
-      return acc;
-    },
-    {
-      total_parties: 0,
-      paid_parties_count: 0,
-      unpaid_parties_count: 0,
-      missed_count: 0,
-      due_today_count: 0,
-      upcoming_count: 0,
-      opening_receivable: 0,
-      current_receivable: 0,
-      week_recovered: 0,
-      week_cash_in: 0,
-      week_online_in: 0,
-      week_cross_in: 0,
-      week_discount_in: 0,
-      week_sale_returns: 0,
-      week_credit_sales: 0,
-      unpaid_balance_total: 0,
-      missed_balance_total: 0
-    }
-  );
+  // Round unique shop totals (already deduplicated by party_id above!)
+  totals.opening_receivable = Math.round(totals.opening_receivable * 100) / 100;
+  totals.current_receivable = Math.round(totals.current_receivable * 100) / 100;
+  totals.week_recovered = Math.round(totals.week_recovered * 100) / 100;
+  totals.week_cash_in = Math.round(totals.week_cash_in * 100) / 100;
+  totals.week_online_in = Math.round(totals.week_online_in * 100) / 100;
+  totals.week_cross_in = Math.round(totals.week_cross_in * 100) / 100;
+  totals.week_discount_in = Math.round(totals.week_discount_in * 100) / 100;
+  totals.week_sale_returns = Math.round(totals.week_sale_returns * 100) / 100;
+  totals.week_credit_sales = Math.round(totals.week_credit_sales * 100) / 100;
+  totals.unpaid_balance_total = Math.round(totals.unpaid_balance_total * 100) / 100;
+  totals.missed_balance_total = Math.round(totals.missed_balance_total * 100) / 100;
   totals.party_recovery_pct = totals.total_parties > 0 ? Math.round((totals.paid_parties_count / totals.total_parties) * 100) : 0;
   totals.amount_recovery_pct = totals.opening_receivable > 0 ? Math.round((totals.week_recovered / totals.opening_receivable) * 100) : (totals.week_recovered > 0 ? 100 : 0);
 
@@ -3225,39 +3323,95 @@ function readSavedManagersRosterRaw() {
 
 function listSavedManagers() {
   const map = new Map();
-  for (const m of readSavedManagersRosterRaw()) {
-    const k = m.name.toLowerCase();
+  const upsertEntry = (nameRaw, phoneRaw, primaryAdd = 0, supportAdd = 0) => {
+    const name = String(nameRaw || '').trim();
+    if (!name) return;
+    const k = name.toLowerCase();
+    const phone = String(phoneRaw || '').trim();
     if (!map.has(k)) {
-      map.set(k, { name: m.name, phone: m.phone || '', party_count: 0 });
-    } else if (!map.get(k).phone && m.phone) {
-      map.get(k).phone = m.phone;
+      map.set(k, { name, phone, party_count: primaryAdd + supportAdd, primary_count: primaryAdd, support_count: supportAdd });
+    } else {
+      const cur = map.get(k);
+      cur.primary_count += primaryAdd;
+      cur.support_count += supportAdd;
+      cur.party_count = cur.primary_count + cur.support_count;
+      if (!cur.phone && phone) cur.phone = phone;
     }
+  };
+  for (const m of readSavedManagersRosterRaw()) {
+    upsertEntry(m.name, m.phone, 0, 0);
   }
-  const rows = db.prepare(`
+  const primaryRows = db.prepare(`
     SELECT
       TRIM(assigned_manager_name) AS name,
       MAX(CASE WHEN TRIM(COALESCE(assigned_manager_phone, '')) != '' THEN TRIM(assigned_manager_phone) ELSE '' END) AS phone,
-      COUNT(*) AS party_count
+      COUNT(*) AS cnt
     FROM wholesale_parties
-    WHERE is_active = 1
-      AND TRIM(COALESCE(assigned_manager_name, '')) != ''
+    WHERE is_active = 1 AND TRIM(COALESCE(assigned_manager_name, '')) != ''
     GROUP BY LOWER(TRIM(assigned_manager_name))
   `).all();
-  for (const r of rows) {
-    const name = String(r.name || '').trim();
-    if (!name) continue;
-    const k = name.toLowerCase();
-    const phone = String(r.phone || '').trim();
-    const count = Number(r.party_count) || 0;
-    if (!map.has(k)) {
-      map.set(k, { name, phone, party_count: count });
-    } else {
-      const cur = map.get(k);
-      cur.party_count = count;
-      if (!cur.phone && phone) cur.phone = phone;
-    }
-  }
+  for (const r of primaryRows) upsertEntry(r.name, r.phone, Number(r.cnt) || 0, 0);
+
+  const secondaryRows = db.prepare(`
+    SELECT
+      TRIM(secondary_manager_name) AS name,
+      MAX(CASE WHEN TRIM(COALESCE(secondary_manager_phone, '')) != '' THEN TRIM(secondary_manager_phone) ELSE '' END) AS phone,
+      COUNT(*) AS cnt
+    FROM wholesale_parties
+    WHERE is_active = 1 AND TRIM(COALESCE(secondary_manager_name, '')) != ''
+    GROUP BY LOWER(TRIM(secondary_manager_name))
+  `).all();
+  for (const r of secondaryRows) upsertEntry(r.name, r.phone, 0, Number(r.cnt) || 0);
+
   return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// 1-Click Handover: Shift party ownership from Primary Manager -> 2nd / Support Manager
+function handoverPartiesToSecondary(payload = {}, actor = '') {
+  const rawIds = Array.isArray(payload.party_ids)
+    ? payload.party_ids
+    : (payload.party_id ? [payload.party_id] : []);
+  const ids = Array.from(new Set(rawIds.map((x) => Number(x)).filter((n) => n > 0)));
+  if (ids.length === 0) throw new Error('Kam az kam 1 party select karein');
+
+  const shifted = [];
+  let skipped = 0;
+
+  const updateStmt = db.prepare(`
+    UPDATE wholesale_parties
+    SET assigned_manager_name = ?,
+        assigned_manager_phone = ?,
+        secondary_manager_name = '',
+        secondary_manager_phone = '',
+        updated_at = datetime('now', '+5 hours')
+    WHERE id = ?
+  `);
+
+  const txn = db.transaction(() => {
+    for (const pid of ids) {
+      const row = db.prepare('SELECT id, name, assigned_manager_name, assigned_manager_phone, secondary_manager_name, secondary_manager_phone FROM wholesale_parties WHERE id = ?').get(pid);
+      if (!row) { skipped += 1; continue; }
+      const newPrimary = String(row.secondary_manager_name || '').trim();
+      const newPhone = String(row.secondary_manager_phone || '').trim();
+      if (!newPrimary) { skipped += 1; continue; }
+      const oldPrimary = String(row.assigned_manager_name || '').trim();
+
+      updateStmt.run(newPrimary, newPhone, pid);
+      writeAuditLog({
+        entity_type: 'party',
+        entity_id: pid,
+        action: 'HANDOVER',
+        summary: `🔄 Manager Handover "${row.name}": ${oldPrimary || 'Unassigned'} → ${newPrimary}`,
+        old_snapshot: { assigned_manager_name: oldPrimary, secondary_manager_name: newPrimary },
+        new_snapshot: { assigned_manager_name: newPrimary, secondary_manager_name: '' },
+        actor
+      });
+      shifted.push({ id: pid, name: row.name, from_manager: oldPrimary, to_manager: newPrimary });
+    }
+  });
+  txn();
+
+  return { shifted_count: shifted.length, skipped_count: skipped, shifted_parties: shifted };
 }
 
 function upsertSavedManager(payload = {}, actor = '') {
@@ -4538,6 +4692,7 @@ module.exports = {
   getManagerWeeklyRecovery,
   listSavedManagers,
   upsertSavedManager,
+  handoverPartiesToSecondary,
   getAnalytics,
   listAuditLogs,
   getDailySummary,

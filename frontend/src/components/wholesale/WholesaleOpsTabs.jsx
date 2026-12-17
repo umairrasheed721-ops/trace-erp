@@ -28,6 +28,9 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   const [savedManagers, setSavedManagers] = useState([])
   const [bulkManagerValue, setBulkManagerValue] = useState('')
   const [savingBulkMgr, setSavingBulkMgr] = useState(false)
+  const [bulkSecManagerValue, setBulkSecManagerValue] = useState('')
+  const [savingBulkSecMgr, setSavingBulkSecMgr] = useState(false)
+  const [shiftingBulkMgr, setShiftingBulkMgr] = useState(false)
 
   const loadVasooli = async () => {
     setLoading(true)
@@ -71,15 +74,18 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
       const vd = String(p.vasooli_day || '').trim()
       if (dayFilter === 'flexible' && vd) return false
       if (dayFilter !== 'all' && dayFilter !== 'flexible' && vd.toLowerCase() !== dayFilter.toLowerCase()) return false
-      if (managerFilter === '__unassigned' && String(p.assigned_manager_name || '').trim()) return false
-      if (managerFilter !== 'all' && managerFilter !== '__unassigned' && String(p.assigned_manager_name || '').trim() !== managerFilter) return false
+      const pMgr = String(p.assigned_manager_name || '').trim()
+      const sMgr = String(p.secondary_manager_name || '').trim()
+      if (managerFilter === '__unassigned' && (pMgr || sMgr)) return false
+      if (managerFilter !== 'all' && managerFilter !== '__unassigned' && pMgr !== managerFilter && sMgr !== managerFilter) return false
       if (search.trim()) {
         const q = search.trim().toLowerCase()
         return (
           (p.name || '').toLowerCase().includes(q) ||
           (p.city || '').toLowerCase().includes(q) ||
           (p.phone || '').toLowerCase().includes(q) ||
-          (p.assigned_manager_name || '').toLowerCase().includes(q) ||
+          pMgr.toLowerCase().includes(q) ||
+          sMgr.toLowerCase().includes(q) ||
           vd.toLowerCase().includes(q)
         )
       }
@@ -89,27 +95,40 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
 
   const allManagersList = useMemo(() => {
     const map = new Map()
-    for (const p of parties) {
-      const mName = String(p.assigned_manager_name || '').trim()
-      if (!mName) continue
+    const addMgr = (nameRaw) => {
+      const mName = String(nameRaw || '').trim()
+      if (!mName) return
       if (!map.has(mName)) map.set(mName, { name: mName, count: 0 })
       map.get(mName).count += 1
+    }
+    for (const p of parties) {
+      addMgr(p.assigned_manager_name)
+      const sec = String(p.secondary_manager_name || '').trim()
+      if (sec && sec.toLowerCase() !== String(p.assigned_manager_name || '').trim().toLowerCase()) addMgr(sec)
     }
     return Array.from(map.values())
   }, [parties])
 
-  // Manager share groups scoped to active Day / Filter so Monday share sends Monday's list!
+  // Manager share groups scoped to active Day / Filter (includes both Primary & 2nd Support Manager!)
   const managerGroups = useMemo(() => {
     const map = new Map()
-    for (const p of filtered) {
-      const mName = String(p.assigned_manager_name || '').trim()
-      if (!mName) continue
+    const pushToMgr = (mNameRaw, mPhoneRaw, partyObj, isSupport) => {
+      const mName = String(mNameRaw || '').trim()
+      if (!mName) return
       if (!map.has(mName)) {
-        map.set(mName, { name: mName, phone: p.assigned_manager_phone || '', list: [] })
+        map.set(mName, { name: mName, phone: mPhoneRaw || '', list: [] })
       }
       const g = map.get(mName)
-      if (!g.phone && p.assigned_manager_phone) g.phone = p.assigned_manager_phone
-      g.list.push(p)
+      if (!g.phone && mPhoneRaw) g.phone = mPhoneRaw
+      g.list.push({ ...partyObj, __isSupport: isSupport })
+    }
+    for (const p of filtered) {
+      const pMgr = String(p.assigned_manager_name || '').trim()
+      const sMgr = String(p.secondary_manager_name || '').trim()
+      if (pMgr) pushToMgr(pMgr, p.assigned_manager_phone || '', p, false)
+      if (sMgr && sMgr.toLowerCase() !== pMgr.toLowerCase()) {
+        pushToMgr(sMgr, p.secondary_manager_phone || '', p, true)
+      }
     }
     return Array.from(map.values())
   }, [filtered])
@@ -191,6 +210,61 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
     }
   }
 
+  const handleBulkAssignSecManager = async () => {
+    const ids = Array.from(selectedPartyIds)
+    if (ids.length === 0) return
+    if (!bulkSecManagerValue) return addToast('Pehle 2nd / Support Manager select karein', 'error')
+    setSavingBulkSecMgr(true)
+    const isClear = bulkSecManagerValue === '__clear__'
+    const matched = savedManagers.find((m) => m.name.toLowerCase() === bulkSecManagerValue.toLowerCase())
+    const targetName = isClear ? '' : (matched?.name || bulkSecManagerValue)
+    const targetPhone = isClear ? '' : (matched?.phone || '')
+    try {
+      for (const pid of ids) {
+        await wsFetch(`/parties/${pid}`, {
+          method: 'PUT',
+          token,
+          body: { secondary_manager_name: targetName, secondary_manager_phone: targetPhone }
+        })
+      }
+      addToast(
+        isClear
+          ? `✅ ${ids.length} parties se 2nd / Support Manager remove kar diya!`
+          : `🤝 ${ids.length} parties par "${targetName}" 2nd / Support Manager attach ho gaya!`,
+        'success'
+      )
+      setSelectedPartyIds(new Set())
+      await loadVasooli()
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setSavingBulkSecMgr(false)
+    }
+  }
+
+  const handleBulkHandoverToSecondary = async () => {
+    const ids = Array.from(selectedPartyIds)
+    if (ids.length === 0) return
+    if (!window.confirm(`Selected ${ids.length} parties me jin par 2nd Manager attached hai, unka Primary Manager 2nd Manager ko bana dein (load shift)?`)) return
+    setShiftingBulkMgr(true)
+    try {
+      const res = await wsFetch('/parties/handover-manager', {
+        method: 'POST',
+        token,
+        body: { party_ids: ids }
+      })
+      addToast(res.message || '🔄 Parties shift ho gayin!', 'success')
+      setSelectedPartyIds(new Set())
+      await loadVasooli()
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      addToast(err.message, 'error')
+    } finally {
+      setShiftingBulkMgr(false)
+    }
+  }
+
   const activeDayTitle = dayFilter === 'all' ? 'All Days' : dayFilter === 'flexible' ? 'Flexible / Unset Day' : dayFilter
 
   const handleShareListToManager = async (mgr) => {
@@ -207,7 +281,8 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
         const city = p.city ? ` (${p.city})` : ''
         const phone = p.phone ? ` | 📞 ${p.phone}` : ''
         const vDay = p.vasooli_day ? `[${p.vasooli_day}]` : `[${p.days_since_payment}d]`
-        return `${i + 1}. *${p.name}*${city} — *${fmtRs(p.net_balance)}* ${vDay}${phone}`
+        const supportTag = p.__isSupport ? ' 🤝 [Support]' : ''
+        return `${i + 1}. *${p.name}*${city} — *${fmtRs(p.net_balance)}* ${vDay}${supportTag}${phone}`
       }),
       `━━━━━━━━━━━━━━━━━━━━`,
       `Baraye meharbani in parties se payment follow-up kar ke update dein. Shukriya!`
@@ -525,7 +600,41 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
             onClick={handleBulkAssignManager}
             style={{ borderColor: 'rgba(168,85,247,0.5)', color: '#a855f7', fontWeight: 800 }}
           >
-            {savingBulkMgr ? 'Saving...' : `👤 Assign Manager`}
+            {savingBulkMgr ? 'Saving...' : `👤 Assign Primary`}
+          </button>
+          <span style={{ color: 'var(--border-bright)' }}>|</span>
+          <select
+            className="form-select"
+            style={{ width: 175, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
+            value={bulkSecManagerValue}
+            onChange={(e) => setBulkSecManagerValue(e.target.value)}
+          >
+            <option value="">🤝 2nd Support Mgr...</option>
+            {savedManagers.map((m) => (
+              <option key={`sec_${m.name.toLowerCase()}`} value={m.name}>
+                🤝 {m.name}{m.phone ? ` (${m.phone})` : ''}
+              </option>
+            ))}
+            <option value="__clear__">🚫 Clear 2nd Manager</option>
+          </select>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={savingBulkSecMgr || !bulkSecManagerValue}
+            onClick={handleBulkAssignSecManager}
+            style={{ borderColor: 'rgba(14,165,233,0.5)', color: '#0284c7', fontWeight: 800 }}
+          >
+            {savingBulkSecMgr ? 'Saving...' : `🤝 Assign 2nd`}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={shiftingBulkMgr}
+            onClick={handleBulkHandoverToSecondary}
+            style={{ borderColor: 'rgba(16,185,129,0.5)', color: '#10b981', fontWeight: 800 }}
+            title="Selected shared parties ko 2nd Manager par permanently shift karein (Primary load kam karein)"
+          >
+            {shiftingBulkMgr ? 'Shifting...' : `🔄 Shift → 2nd Mgr`}
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedPartyIds(new Set())}>
             ✕ Clear
@@ -611,6 +720,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                           <span>{p.phone ? `📞 ${p.phone}` : '⚠️ Phone number missing'}</span>
                           {p.assigned_manager_name && <span style={{ color: '#a855f7', fontWeight: 600 }}>👤 {p.assigned_manager_name}</span>}
+                          {p.secondary_manager_name && <span style={{ color: '#0284c7', fontWeight: 600 }}>🤝 {p.secondary_manager_name}</span>}
                         </div>
                       </td>
                       <td style={{ padding: '10px 14px' }}>

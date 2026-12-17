@@ -62,6 +62,30 @@ export default function WholesaleManagerRecoveryTab({
   const [partyTab, setPartyTab] = useState('unpaid') // 'unpaid' | 'paid' | 'all'
   const [partySearch, setPartySearch] = useState('')
   const [internalLedgerPartyId, setInternalLedgerPartyId] = useState(null)
+  const [handoverBusyId, setHandoverBusyId] = useState(null)
+
+  const handleHandoverToSecondary = async (party) => {
+    if (!party?.secondary_manager_name) return
+    const ok = window.confirm(
+      `🔄 Load Shift Confirm:\n\n"${party.name}" ko "${party.assigned_manager_name || 'Unassigned'}" se permanently "${party.secondary_manager_name}" par shift kar dein?\n\nIs ke baad "${party.secondary_manager_name}" Primary Manager ban jaye ga aur "${party.assigned_manager_name || 'previous'}" ka load kam ho jaye ga.`
+    )
+    if (!ok) return
+    setHandoverBusyId(party.id)
+    try {
+      const res = await wsFetch('/parties/handover-manager', {
+        method: 'POST',
+        token,
+        body: { party_id: party.id }
+      })
+      addToast(res.message || `🔄 "${party.name}" → ${party.secondary_manager_name} par shift ho gaya!`, 'success')
+      await loadData(weekStart)
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      addToast(err.message || 'Handover fail ho gaya', 'error')
+    } finally {
+      setHandoverBusyId(null)
+    }
+  }
 
   const cardBg = compactMobile ? (isDark ? '#151c2c' : '#ffffff') : 'var(--bg-surface)'
   const elevBg = compactMobile ? (isDark ? '#1e293b' : '#f1f5f9') : 'var(--bg-elevated)'
@@ -167,7 +191,8 @@ export default function WholesaleManagerRecoveryTab({
       `*Pending / Recovery Nahi Aayi:*`,
       ...unpaidList.map((p, idx) => {
         const tag = p.week_status === 'missed' ? '🚨 MISSED' : (p.week_status === 'due_today' ? '🔥 TODAY' : (p.vasooli_day || 'Flexible'))
-        return `${idx + 1}. *${p.name}*${p.city ? ` (${p.city})` : ''} — *${fmtRs(p.net_balance)}* [${tag}${p.days_since_payment > 0 ? ` · ${p.days_since_payment}d` : ''}]${p.phone ? ` 📞 ${p.phone}` : ''}`
+        const roleTag = p.manager_role === 'secondary' ? ` · 🤝 Support (${p.co_manager_name})` : (p.secondary_manager_name ? ` · 🤝 w/ ${p.secondary_manager_name}` : '')
+        return `${idx + 1}. *${p.name}*${p.city ? ` (${p.city})` : ''} — *${fmtRs(p.net_balance)}* [${tag}${roleTag}${p.days_since_payment > 0 ? ` · ${p.days_since_payment}d` : ''}]${p.phone ? ` 📞 ${p.phone}` : ''}`
       }),
       `────────────────────`,
       `Baraye meharbani pending parties se follow-up kar ke recovery update karein.`
@@ -482,6 +507,7 @@ export default function WholesaleManagerRecoveryTab({
                       {totals.week_cross_in > 0 && <span>🔁 Cross: {fmtRs(totals.week_cross_in)}</span>}
                       {totals.week_discount_in > 0 && <span style={{ color: '#f59e0b' }}>🏷️ Disc: {fmtRs(totals.week_discount_in)}</span>}
                       {totals.week_sale_returns > 0 && <span style={{ color: '#a855f7' }}>↩️ Wapsi: {fmtRs(totals.week_sale_returns)}</span>}
+                      {totals.shared_parties_count > 0 && <span style={{ color: '#0284c7' }}>🤝 {totals.shared_parties_count} Shared (Unique Total)</span>}
                     </div>
                   )}
                 </div>
@@ -647,8 +673,13 @@ export default function WholesaleManagerRecoveryTab({
                               <span>{m.is_unassigned ? '📂' : '👤'}</span>
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.manager_name}</span>
                             </div>
-                            <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                              {m.manager_phone ? `📞 ${m.manager_phone}` : (m.is_unassigned ? 'Parties bina manager ke' : 'Phone set nahi')}
+                            <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                              <span>{m.manager_phone ? `📞 ${m.manager_phone}` : (m.is_unassigned ? 'Parties bina manager ke' : 'Phone set nahi')}</span>
+                              {(m.support_parties_count > 0 || m.shared_primary_count > 0) && (
+                                <span style={{ fontSize: '0.66rem', fontWeight: 800, padding: '1px 6px', borderRadius: 99, background: 'rgba(14,165,233,0.14)', color: '#0284c7' }}>
+                                  {m.primary_parties_count} Own{m.support_parties_count > 0 ? ` · 🤝 ${m.support_parties_count} Support` : ''}{m.shared_primary_count > 0 ? ` · 🤝 ${m.shared_primary_count} Shared` : ''}
+                                </span>
+                              )}
                             </div>
                           </div>
                           <span
@@ -905,6 +936,30 @@ export default function WholesaleManagerRecoveryTab({
                                   {p.city || 'No City'} · {p.vasooli_day ? `📅 ${p.vasooli_day}` : 'Flexible'}
                                   {p.days_since_payment > 0 && !p.paid_this_week ? ` · ${p.days_since_payment}d unpaid` : ''}
                                 </div>
+                                {p.secondary_manager_name && (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                                    <span style={{ fontSize: '0.65rem', fontWeight: 800, padding: '2px 6px', borderRadius: 6, background: 'rgba(14,165,233,0.14)', color: '#0284c7' }}>
+                                      {p.manager_role === 'secondary' ? `🤝 Support for ${p.co_manager_name}` : `🤝 2nd: ${p.secondary_manager_name}`}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={handoverBusyId === p.id}
+                                      onClick={() => handleHandoverToSecondary(p)}
+                                      style={{
+                                        padding: '2px 7px',
+                                        borderRadius: 6,
+                                        border: '1px solid rgba(16,185,129,0.45)',
+                                        background: 'rgba(16,185,129,0.12)',
+                                        color: '#10b981',
+                                        fontSize: '0.65rem',
+                                        fontWeight: 800,
+                                        cursor: 'pointer'
+                                      }}
+                                    >
+                                      {handoverBusyId === p.id ? '...' : `🔄 Shift → ${p.secondary_manager_name}`}
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                               <span
                                 style={{
@@ -1071,9 +1126,16 @@ export default function WholesaleManagerRecoveryTab({
                                       <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({p.city})</span>
                                     )}
                                   </div>
-                                  <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                                    {p.phone ? `📞 ${p.phone}` : '⚠️ Phone missing'}
-                                    {p.last_payment_date ? ` · Last Paid: ${fmtDate(p.last_payment_date)}` : ''}
+                                  <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                    <span>
+                                      {p.phone ? `📞 ${p.phone}` : '⚠️ Phone missing'}
+                                      {p.last_payment_date ? ` · Last Paid: ${fmtDate(p.last_payment_date)}` : ''}
+                                    </span>
+                                    {p.secondary_manager_name && (
+                                      <span style={{ fontSize: '0.65rem', fontWeight: 800, padding: '1px 6px', borderRadius: 6, background: 'rgba(14,165,233,0.14)', color: '#0284c7' }}>
+                                        {p.manager_role === 'secondary' ? `🤝 Support for ${p.co_manager_name}` : `🤝 2nd: ${p.secondary_manager_name}`}
+                                      </span>
+                                    )}
                                   </div>
                                 </td>
                                 <td style={{ padding: '10px 10px', fontSize: '0.77rem', fontWeight: 700, color: p.vasooli_day ? '#818cf8' : 'var(--text-muted)' }}>
@@ -1126,6 +1188,18 @@ export default function WholesaleManagerRecoveryTab({
                                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => openLedger(p.id)}>
                                       📖 Khata
                                     </button>
+                                    {p.secondary_manager_name && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        disabled={handoverBusyId === p.id}
+                                        onClick={() => handleHandoverToSecondary(p)}
+                                        style={{ color: '#10b981', borderColor: 'rgba(16,185,129,0.45)', fontWeight: 800 }}
+                                        title={`Shift ownership permanently to ${p.secondary_manager_name}`}
+                                      >
+                                        {handoverBusyId === p.id ? '...' : `🔄 Shift → ${p.secondary_manager_name}`}
+                                      </button>
+                                    )}
                                     {!p.paid_this_week && p.net_balance > 0.01 && (
                                       <button
                                         type="button"

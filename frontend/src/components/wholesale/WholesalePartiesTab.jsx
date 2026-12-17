@@ -28,11 +28,13 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
     credit_limit: initialParty?.credit_limit ?? '',
     assigned_manager_name: initialParty?.assigned_manager_name || '',
     assigned_manager_phone: initialParty?.assigned_manager_phone || '',
+    secondary_manager_name: initialParty?.secondary_manager_name || '',
+    secondary_manager_phone: initialParty?.secondary_manager_phone || '',
     notes: initialParty?.notes || ''
   }))
   const [saving, setSaving] = useState(false)
   const [savedManagers, setSavedManagers] = useState([])
-  const [addingNewManager, setAddingNewManager] = useState(false)
+  const [addingNewManagerSlot, setAddingNewManagerSlot] = useState(null) // null | 'primary' | 'secondary'
   const [newManagerName, setNewManagerName] = useState('')
   const [newManagerPhone, setNewManagerPhone] = useState('')
   const [savingManager, setSavingManager] = useState(false)
@@ -60,10 +62,14 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
       else if (!map.get(k).phone && p) map.get(k).phone = p
     }
     for (const m of savedManagers) upsert(m.name, m.phone)
-    for (const p of (parties || [])) upsert(p.assigned_manager_name, p.assigned_manager_phone)
+    for (const p of (parties || [])) {
+      upsert(p.assigned_manager_name, p.assigned_manager_phone)
+      upsert(p.secondary_manager_name, p.secondary_manager_phone)
+    }
     upsert(form.assigned_manager_name, form.assigned_manager_phone)
+    upsert(form.secondary_manager_name, form.secondary_manager_phone)
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name))
-  }, [savedManagers, parties, form.assigned_manager_name, form.assigned_manager_phone])
+  }, [savedManagers, parties, form.assigned_manager_name, form.assigned_manager_phone, form.secondary_manager_name, form.secondary_manager_phone])
 
   const handleSaveNewManager = async () => {
     const n = newManagerName.trim()
@@ -77,8 +83,12 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
         body: { name: n, phone: ph }
       })
       if (Array.isArray(res?.data)) setSavedManagers(res.data)
-      setForm((prev) => ({ ...prev, assigned_manager_name: n, assigned_manager_phone: ph }))
-      setAddingNewManager(false)
+      if (addingNewManagerSlot === 'secondary') {
+        setForm((prev) => ({ ...prev, secondary_manager_name: n, secondary_manager_phone: ph }))
+      } else {
+        setForm((prev) => ({ ...prev, assigned_manager_name: n, assigned_manager_phone: ph }))
+      }
+      setAddingNewManagerSlot(null)
       setNewManagerName('')
       setNewManagerPhone('')
       addToast(`✅ Manager "${n}" list mein save & select ho gaya!`, 'success')
@@ -116,12 +126,22 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
         : (['receivable', 'payable'].includes(form.opening_balance_type)
             ? form.opening_balance_type
             : (form.party_type === 'vendor' ? 'payable' : 'receivable'))
-      const finalMgrName = addingNewManager && newManagerName.trim()
+      const finalMgrName = addingNewManagerSlot === 'primary' && newManagerName.trim()
         ? newManagerName.trim()
         : String(form.assigned_manager_name || '').trim()
-      const finalMgrPhone = addingNewManager && newManagerName.trim()
+      const finalMgrPhone = addingNewManagerSlot === 'primary' && newManagerName.trim()
         ? (newManagerPhone.trim() || String(form.assigned_manager_phone || '').trim())
         : String(form.assigned_manager_phone || '').trim()
+      let finalSecName = addingNewManagerSlot === 'secondary' && newManagerName.trim()
+        ? newManagerName.trim()
+        : String(form.secondary_manager_name || '').trim()
+      let finalSecPhone = addingNewManagerSlot === 'secondary' && newManagerName.trim()
+        ? (newManagerPhone.trim() || String(form.secondary_manager_phone || '').trim())
+        : String(form.secondary_manager_phone || '').trim()
+      if (finalSecName && finalMgrName && finalSecName.toLowerCase() === finalMgrName.toLowerCase()) {
+        finalSecName = ''
+        finalSecPhone = ''
+      }
       const res = await wsFetch(isEdit ? `/parties/${initialParty.id}` : '/parties', {
         method: isEdit ? 'PUT' : 'POST',
         token,
@@ -129,6 +149,8 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
           ...form,
           assigned_manager_name: finalMgrName,
           assigned_manager_phone: finalMgrPhone,
+          secondary_manager_name: finalSecName,
+          secondary_manager_phone: finalSecPhone,
           opening_balance: isCashCustomer ? 0 : parsedBal,
           opening_balance_type: resolvedType,
           confirm_zero_balance: isCashCustomer ? true : Boolean(form.confirm_zero_balance)
@@ -236,32 +258,35 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
-              <label className="form-label">Assigned Manager (Optional)</label>
+              <label className="form-label">Primary Manager (Optional)</label>
               <select
                 className="form-select"
                 value={
-                  addingNewManager
+                  addingNewManagerSlot === 'primary'
                     ? '__add_new__'
                     : (managerOptions.find((m) => m.name.toLowerCase() === String(form.assigned_manager_name || '').trim().toLowerCase())?.name || '')
                 }
                 onChange={(e) => {
                   const val = e.target.value
                   if (val === '__add_new__') {
-                    setAddingNewManager(true)
+                    setAddingNewManagerSlot('primary')
                     setNewManagerName('')
                     setNewManagerPhone('')
                     return
                   }
-                  setAddingNewManager(false)
+                  if (addingNewManagerSlot === 'primary') setAddingNewManagerSlot(null)
                   if (!val) {
                     setForm({ ...form, assigned_manager_name: '', assigned_manager_phone: '' })
                     return
                   }
                   const matched = managerOptions.find((m) => m.name.toLowerCase() === val.toLowerCase())
+                  const nextName = matched?.name || val
+                  const clearDupSec = String(form.secondary_manager_name || '').trim().toLowerCase() === nextName.toLowerCase()
                   setForm({
                     ...form,
-                    assigned_manager_name: matched?.name || val,
-                    assigned_manager_phone: matched?.phone || ''
+                    assigned_manager_name: nextName,
+                    assigned_manager_phone: matched?.phone || '',
+                    ...(clearDupSec ? { secondary_manager_name: '', secondary_manager_phone: '' } : {})
                   })
                 }}
               >
@@ -275,20 +300,124 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
               </select>
             </div>
             <div>
-              <label className="form-label">Manager WhatsApp #</label>
+              <label className="form-label">Primary Manager WhatsApp #</label>
               <input
                 className="form-input"
                 placeholder="e.g. 03001234567"
-                value={addingNewManager ? newManagerPhone : form.assigned_manager_phone}
+                value={addingNewManagerSlot === 'primary' ? newManagerPhone : form.assigned_manager_phone}
                 onChange={(e) => {
-                  if (addingNewManager) setNewManagerPhone(e.target.value)
+                  if (addingNewManagerSlot === 'primary') setNewManagerPhone(e.target.value)
                   else setForm({ ...form, assigned_manager_phone: e.target.value })
                 }}
               />
             </div>
           </div>
 
-          {addingNewManager && (
+          {/* 2nd / Support Manager (Dual-Manager Load Sharing & Gradual Handover) */}
+          <div
+            style={{
+              background: 'rgba(14, 165, 233, 0.06)',
+              border: '1px solid rgba(14, 165, 233, 0.25)',
+              borderRadius: 'var(--radius-sm)',
+              padding: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#0284c7' }}>
+                🤝 2nd / Support Manager (Load Share — Optional)
+              </span>
+              {form.secondary_manager_name && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextPrimary = form.secondary_manager_name
+                    const nextPhone = form.secondary_manager_phone
+                    setForm((prev) => ({
+                      ...prev,
+                      assigned_manager_name: nextPrimary,
+                      assigned_manager_phone: nextPhone,
+                      secondary_manager_name: '',
+                      secondary_manager_phone: ''
+                    }))
+                    addToast(`🔄 "${nextPrimary}" Primary ban gaya — Update Party click kar ke save karein!`, 'info')
+                  }}
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: 7,
+                    border: '1px solid rgba(14,165,233,0.45)',
+                    background: 'rgba(14,165,233,0.14)',
+                    color: '#0284c7',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    cursor: 'pointer'
+                  }}
+                >
+                  🔄 Shift to 2nd Manager
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div>
+                <select
+                  className="form-select"
+                  value={
+                    addingNewManagerSlot === 'secondary'
+                      ? '__add_new__'
+                      : (managerOptions.find((m) => m.name.toLowerCase() === String(form.secondary_manager_name || '').trim().toLowerCase())?.name || '')
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value
+                    if (val === '__add_new__') {
+                      setAddingNewManagerSlot('secondary')
+                      setNewManagerName('')
+                      setNewManagerPhone('')
+                      return
+                    }
+                    if (addingNewManagerSlot === 'secondary') setAddingNewManagerSlot(null)
+                    if (!val) {
+                      setForm({ ...form, secondary_manager_name: '', secondary_manager_phone: '' })
+                      return
+                    }
+                    const matched = managerOptions.find((m) => m.name.toLowerCase() === val.toLowerCase())
+                    setForm({
+                      ...form,
+                      secondary_manager_name: matched?.name || val,
+                      secondary_manager_phone: matched?.phone || ''
+                    })
+                  }}
+                >
+                  <option value="">— No Support Manager —</option>
+                  {managerOptions
+                    .filter((m) => m.name.toLowerCase() !== String(form.assigned_manager_name || '').trim().toLowerCase())
+                    .map((m) => (
+                      <option key={`sec_${m.name.toLowerCase()}`} value={m.name}>
+                        🤝 {m.name}{m.phone ? ` (${m.phone})` : ''}
+                      </option>
+                    ))}
+                  <option value="__add_new__">➕ Add New Manager...</option>
+                </select>
+              </div>
+              <div>
+                <input
+                  className="form-input"
+                  placeholder="2nd Mgr WhatsApp #"
+                  value={addingNewManagerSlot === 'secondary' ? newManagerPhone : form.secondary_manager_phone}
+                  onChange={(e) => {
+                    if (addingNewManagerSlot === 'secondary') setNewManagerPhone(e.target.value)
+                    else setForm({ ...form, secondary_manager_phone: e.target.value })
+                  }}
+                />
+              </div>
+            </div>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+              Payment aane par Primary aur 2nd dono managers ka weekly recovery automatically OK mark hoga (Shop total 1 baar hi count hoga).
+            </div>
+          </div>
+
+          {addingNewManagerSlot && (
             <div
               style={{
                 background: 'rgba(168, 85, 247, 0.08)',
@@ -301,7 +430,7 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
               }}
             >
               <div style={{ fontSize: '0.73rem', fontWeight: 800, color: '#a855f7' }}>
-                ➕ Add New Manager (Hamesha Dropdown Mein Save Ho Jaye Ga)
+                ➕ Add New {addingNewManagerSlot === 'secondary' ? '2nd / Support ' : ''}Manager (Hamesha Dropdown Mein Save Ho Jaye Ga)
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <input
@@ -325,7 +454,7 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
-                    setAddingNewManager(false)
+                    setAddingNewManagerSlot(null)
                     setNewManagerName('')
                     setNewManagerPhone('')
                   }}
@@ -1494,6 +1623,8 @@ export default function WholesalePartiesTab({
       if (p.city && String(p.city).trim()) citySet.add(String(p.city).trim())
       const mName = String(p.assigned_manager_name || p.assigned_manager || '').trim()
       if (mName) mgrSet.add(mName)
+      const sName = String(p.secondary_manager_name || '').trim()
+      if (sName) mgrSet.add(sName)
     }
     return {
       cities: Array.from(citySet).sort((a, b) => a.localeCompare(b)),
@@ -1510,8 +1641,9 @@ export default function WholesalePartiesTab({
       if (filter === 'payable' && !(p.net_balance < -0.01)) return false
       if (cityFilter !== 'all' && String(p.city || '').trim() !== cityFilter) return false
       const mName = String(p.assigned_manager_name || p.assigned_manager || '').trim()
-      if (managerFilter === '__unassigned__' && mName) return false
-      if (managerFilter !== 'all' && managerFilter !== '__unassigned__' && mName !== managerFilter) return false
+      const sName = String(p.secondary_manager_name || '').trim()
+      if (managerFilter === '__unassigned__' && (mName || sName)) return false
+      if (managerFilter !== 'all' && managerFilter !== '__unassigned__' && mName !== managerFilter && sName !== managerFilter) return false
       const vDay = String(p.vasooli_day || '').trim()
       if (dayFilter === '__flexible__' && vDay) return false
       if (dayFilter !== 'all' && dayFilter !== '__flexible__' && vDay.toLowerCase() !== dayFilter.toLowerCase()) return false
@@ -1860,6 +1992,11 @@ export default function WholesalePartiesTab({
                             {p.assigned_manager_name && (
                               <span style={{ fontSize: '0.65rem', background: 'rgba(168,85,247,0.12)', color: '#a855f7', padding: '1px 6px', borderRadius: 6, fontWeight: 700 }}>
                                 👤 {p.assigned_manager_name}
+                              </span>
+                            )}
+                            {p.secondary_manager_name && (
+                              <span style={{ fontSize: '0.65rem', background: 'rgba(14,165,233,0.12)', color: '#0284c7', padding: '1px 6px', borderRadius: 6, fontWeight: 700 }} title="2nd / Support Manager">
+                                🤝 {p.secondary_manager_name}
                               </span>
                             )}
                             {p.vasooli_day && (
