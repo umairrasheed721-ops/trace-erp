@@ -1087,11 +1087,30 @@ export default function WholesaleMobileApp({
               <button
                 type="button"
                 disabled={isDayClosed}
-                onClick={() => setAiBillModalMode(billMode)}
+                onClick={() => setQuickBillSheet({ mode: billMode === 'sale' ? 'sale_return' : 'purchase_return' })}
                 className="btn btn-secondary"
                 style={{
                   justifyContent: 'center',
                   padding: '10px 8px',
+                  fontWeight: 800,
+                  fontSize: '0.8rem',
+                  borderColor: 'rgba(225,29,72,0.45)',
+                  background: 'rgba(225,29,72,0.1)',
+                  color: '#e11d48',
+                  opacity: isDayClosed ? 0.5 : 1
+                }}
+              >
+                ↩️ Add {billMode === 'sale' ? 'Sale' : 'Vendor'} Return
+              </button>
+              <button
+                type="button"
+                disabled={isDayClosed}
+                onClick={() => setAiBillModalMode(billMode)}
+                className="btn btn-secondary"
+                style={{
+                  gridColumn: '1 / -1',
+                  justifyContent: 'center',
+                  padding: '9px 8px',
                   fontWeight: 800,
                   fontSize: '0.8rem',
                   borderColor: aiReady ? 'rgba(245,158,11,0.5)' : borderCol,
@@ -2196,6 +2215,7 @@ function MobileQuickCashSheet({ initial, selectedDate, parties, token, addToast,
   const [uploading, setUploading] = useState(false)
   const [saving, setSaving] = useState(false)
   const cameraRef = useRef(null)
+  const galleryRef = useRef(null)
 
   const handlePhoto = async (file) => {
     if (!file) return
@@ -2387,24 +2407,54 @@ function MobileQuickCashSheet({ initial, selectedDate, parties, token, addToast,
           />
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <input
             ref={cameraRef}
             type="file"
             accept="image/*"
             capture="environment"
             style={{ display: 'none' }}
-            onChange={(e) => handlePhoto(e.target.files?.[0])}
+            onChange={(e) => {
+              handlePhoto(e.target.files?.[0])
+              e.target.value = ''
+            }}
           />
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => cameraRef.current?.click()}
-            className="btn btn-secondary"
-            style={{ flex: 1, justifyContent: 'center', fontWeight: 800 }}
-          >
-            {uploading ? '⏳ Uploading...' : photoUrl ? '✅ Receipt Attached (Change)' : '📸 Camera Receipt Photo'}
-          </button>
+          <input
+            ref={galleryRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              handlePhoto(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => cameraRef.current?.click()}
+              className="btn btn-secondary"
+              style={{ justifyContent: 'center', fontWeight: 800, fontSize: '0.8rem' }}
+            >
+              {uploading ? '⏳...' : '📸 Camera'}
+            </button>
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => galleryRef.current?.click()}
+              className="btn btn-secondary"
+              style={{ justifyContent: 'center', fontWeight: 800, fontSize: '0.8rem', borderColor: 'rgba(99,102,241,0.4)', color: 'var(--brand)' }}
+            >
+              {uploading ? '⏳...' : '🖼️ Gallery'}
+            </button>
+          </div>
+          {photoUrl && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 10px', borderRadius: 8, background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.35)', fontSize: '0.75rem', fontWeight: 800, color: '#10b981' }}>
+              <span>✅ Receipt Photo Attached</span>
+              <button type="button" onClick={() => setPhotoUrl('')} style={{ border: 'none', background: 'transparent', color: '#ef4444', fontWeight: 900, cursor: 'pointer' }}>✕ Remove</button>
+            </div>
+          )}
         </div>
 
         <button
@@ -2422,6 +2472,7 @@ function MobileQuickCashSheet({ initial, selectedDate, parties, token, addToast,
 
 function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, token, addToast, onClose, onSaved }) {
   const [billType, setBillType] = useState(initialMode)
+  const isReturnMode = billType === 'sale_return' || billType === 'purchase_return'
   const [paymentTerms, setPaymentTerms] = useState('credit')
   const [billNumber, setBillNumber] = useState('')
   const [partyId, setPartyId] = useState('')
@@ -2431,6 +2482,14 @@ function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, tok
   const [uploading, setUploading] = useState(false)
   const [saving, setSaving] = useState(false)
   const cameraRef = useRef(null)
+  const galleryRef = useRef(null)
+
+  const selectBillType = (nextType) => {
+    setBillType(nextType)
+    if (nextType === 'sale_return' || nextType === 'purchase_return') {
+      setPaymentTerms('credit')
+    }
+  }
 
   const handlePhoto = async (file) => {
     if (!file) return
@@ -2450,7 +2509,8 @@ function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, tok
     e.preventDefault()
     if (!billNumber.trim()) return addToast('Bill Number zaroori hai', 'error')
     if (!totalAmount || Number(totalAmount) <= 0) return addToast('Valid bill amount enter karein', 'error')
-    if (paymentTerms === 'credit' && !partyId) return addToast('Credit bill ke liye Party select karein', 'error')
+    const effectiveTerms = isReturnMode ? 'credit' : paymentTerms
+    if (effectiveTerms === 'credit' && !partyId) return addToast(`${isReturnMode ? 'Return / Wapsi' : 'Credit bill'} ke liye Party select karein`, 'error')
 
     setSaving(true)
     try {
@@ -2462,13 +2522,19 @@ function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, tok
           bill_date: selectedDate,
           bill_number: billNumber.trim(),
           party_id: partyId ? Number(partyId) : null,
-          payment_terms: paymentTerms,
+          payment_terms: effectiveTerms,
           total_amount: Number(totalAmount),
-          notes: notes.trim(),
+          notes: notes.trim() || (isReturnMode ? 'Maal Wapsi / Return' : ''),
           photo_url: photoUrl
         }
       })
-      addToast(`✅ ${billType === 'sale' ? 'Sales' : 'Vendor'} Bill #${billNumber.trim()} save ho gaya`, 'success')
+      const labelMap = {
+        sale: 'Sales Bill',
+        sale_return: 'Sale Return (Wapsi)',
+        purchase: 'Vendor Bill',
+        purchase_return: 'Vendor Return'
+      }
+      addToast(`✅ ${labelMap[billType] || 'Bill'} #${billNumber.trim()} save ho gaya`, 'success')
       await onSaved()
     } catch (err) {
       addToast(err.message, 'error')
@@ -2509,88 +2575,91 @@ function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, tok
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: '1rem', color: 'var(--text-primary)' }}>
-            🧾 Quick New Bill ({fmtDate(selectedDate)})
+          <strong style={{ fontSize: '1rem', color: isReturnMode ? '#e11d48' : 'var(--text-primary)' }}>
+            {isReturnMode ? '↩️ Quick Return / Wapsi' : '🧾 Quick New Bill'} ({fmtDate(selectedDate)})
           </strong>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕</button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <button
-            type="button"
-            onClick={() => setBillType('sale')}
-            style={{
-              padding: 9,
-              borderRadius: 10,
-              border: `1.5px solid ${billType === 'sale' ? 'var(--brand)' : 'var(--border)'}`,
-              background: billType === 'sale' ? 'rgba(99,102,241,0.16)' : 'var(--bg-elevated)',
-              color: billType === 'sale' ? 'var(--brand)' : 'var(--text-secondary)',
-              fontWeight: 900,
-              fontSize: '0.82rem',
-              cursor: 'pointer'
-            }}
-          >
-            🧾 Sale Bill
-          </button>
-          <button
-            type="button"
-            onClick={() => setBillType('purchase')}
-            style={{
-              padding: 9,
-              borderRadius: 10,
-              border: `1.5px solid ${billType === 'purchase' ? '#ef4444' : 'var(--border)'}`,
-              background: billType === 'purchase' ? 'rgba(239,68,68,0.16)' : 'var(--bg-elevated)',
-              color: billType === 'purchase' ? '#ef4444' : 'var(--text-secondary)',
-              fontWeight: 900,
-              fontSize: '0.82rem',
-              cursor: 'pointer'
-            }}
-          >
-            📦 Vendor Bill
-          </button>
+        {/* 2x2 Bill & Return Category Selector */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+          {[
+            { id: 'sale', label: '🧾 Sale Bill', col: 'var(--brand)', bg: 'rgba(99,102,241,0.16)' },
+            { id: 'sale_return', label: '↩️ Sale Return (Wapsi)', col: '#e11d48', bg: 'rgba(225,29,72,0.15)' },
+            { id: 'purchase', label: '📦 Vendor Bill', col: '#f59e0b', bg: 'rgba(245,158,11,0.16)' },
+            { id: 'purchase_return', label: '↩️ Vendor Return', col: '#be123c', bg: 'rgba(190,18,60,0.15)' }
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => selectBillType(opt.id)}
+              style={{
+                padding: '9px 6px',
+                borderRadius: 10,
+                border: `1.5px solid ${billType === opt.id ? opt.col : 'var(--border)'}`,
+                background: billType === opt.id ? opt.bg : 'var(--bg-elevated)',
+                color: billType === opt.id ? opt.col : 'var(--text-secondary)',
+                fontWeight: 900,
+                fontSize: '0.78rem',
+                cursor: 'pointer'
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <button
-            type="button"
-            onClick={() => setPaymentTerms('credit')}
-            style={{
-              padding: 8,
-              borderRadius: 9,
-              border: `1px solid ${paymentTerms === 'credit' ? '#f59e0b' : 'var(--border)'}`,
-              background: paymentTerms === 'credit' ? 'rgba(245,158,11,0.16)' : 'var(--bg-elevated)',
-              color: paymentTerms === 'credit' ? '#f59e0b' : 'var(--text-secondary)',
-              fontWeight: 800,
-              fontSize: '0.78rem',
-              cursor: 'pointer'
-            }}
-          >
-            📒 Credit / Khata
-          </button>
-          <button
-            type="button"
-            onClick={() => setPaymentTerms('cash')}
-            style={{
-              padding: 8,
-              borderRadius: 9,
-              border: `1px solid ${paymentTerms === 'cash' ? '#10b981' : 'var(--border)'}`,
-              background: paymentTerms === 'cash' ? 'rgba(16,185,129,0.16)' : 'var(--bg-elevated)',
-              color: paymentTerms === 'cash' ? '#10b981' : 'var(--text-secondary)',
-              fontWeight: 800,
-              fontSize: '0.78rem',
-              cursor: 'pointer'
-            }}
-          >
-            💵 Cash
-          </button>
-        </div>
+        {isReturnMode ? (
+          <div style={{ padding: '7px 10px', borderRadius: 9, background: 'rgba(225,29,72,0.1)', border: '1px solid rgba(225,29,72,0.32)', fontSize: '0.74rem', fontWeight: 700, color: '#e11d48' }}>
+            {billType === 'sale_return'
+              ? '↩️ Customer Maal Wapsi — Party ke Khate se balance kam (-Jama) hoga.'
+              : '↩️ Vendor / Supplier Return — Vendor ke payable balance se minus hoga.'}
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => setPaymentTerms('credit')}
+              style={{
+                padding: 8,
+                borderRadius: 9,
+                border: `1px solid ${paymentTerms === 'credit' ? '#f59e0b' : 'var(--border)'}`,
+                background: paymentTerms === 'credit' ? 'rgba(245,158,11,0.16)' : 'var(--bg-elevated)',
+                color: paymentTerms === 'credit' ? '#f59e0b' : 'var(--text-secondary)',
+                fontWeight: 800,
+                fontSize: '0.78rem',
+                cursor: 'pointer'
+              }}
+            >
+              📒 Credit / Khata
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentTerms('cash')}
+              style={{
+                padding: 8,
+                borderRadius: 9,
+                border: `1px solid ${paymentTerms === 'cash' ? '#10b981' : 'var(--border)'}`,
+                background: paymentTerms === 'cash' ? 'rgba(16,185,129,0.16)' : 'var(--bg-elevated)',
+                color: paymentTerms === 'cash' ? '#10b981' : 'var(--text-secondary)',
+                fontWeight: 800,
+                fontSize: '0.78rem',
+                cursor: 'pointer'
+              }}
+            >
+              💵 Cash
+            </button>
+          </div>
+        )}
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 8 }}>
           <div>
-            <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Bill #</label>
+            <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+              {isReturnMode ? 'Return / Bill #' : 'Bill #'}
+            </label>
             <input
               type="text"
-              placeholder="e.g. 1425"
+              placeholder={isReturnMode ? 'e.g. 4822-RET ya 4822' : 'e.g. 1425'}
               value={billNumber}
               onChange={(e) => setBillNumber(e.target.value)}
               required
@@ -2599,7 +2668,9 @@ function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, tok
             />
           </div>
           <div>
-            <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Total Amount (Rs.)</label>
+            <label style={{ fontSize: '0.72rem', fontWeight: 700, color: isReturnMode ? '#e11d48' : 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+              {isReturnMode ? '↩️ Return Amount (Rs.)' : 'Total Amount (Rs.)'}
+            </label>
             <input
               type="number"
               inputMode="decimal"
@@ -2609,14 +2680,14 @@ function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, tok
               onChange={(e) => setTotalAmount(e.target.value)}
               required
               className="form-input"
-              style={{ width: '100%', height: 42, fontSize: '1.1rem', fontWeight: 900 }}
+              style={{ width: '100%', height: 42, fontSize: '1.1rem', fontWeight: 900, borderColor: isReturnMode ? 'rgba(225,29,72,0.5)' : undefined }}
             />
           </div>
         </div>
 
         <div>
           <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-            Party {paymentTerms === 'credit' ? '(Required)' : '(Optional for Cash)'}
+            Party {isReturnMode || paymentTerms === 'credit' ? '(Required)' : '(Optional for Cash)'}
           </label>
           <WholesalePartySearchSelect
             parties={parties}
@@ -2628,40 +2699,78 @@ function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, tok
 
         <input
           type="text"
-          placeholder="Notes / Items summary (optional)"
+          placeholder={isReturnMode ? 'Wapsi / Return detail (e.g. 4 pcs damage return)' : 'Notes / Items summary (optional)'}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           className="form-input"
           style={{ height: 40 }}
         />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <input
             ref={cameraRef}
             type="file"
             accept="image/*"
             capture="environment"
             style={{ display: 'none' }}
-            onChange={(e) => handlePhoto(e.target.files?.[0])}
+            onChange={(e) => {
+              handlePhoto(e.target.files?.[0])
+              e.target.value = ''
+            }}
           />
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => cameraRef.current?.click()}
-            className="btn btn-secondary"
-            style={{ flex: 1, justifyContent: 'center', fontWeight: 800 }}
-          >
-            {uploading ? '⏳ Uploading...' : photoUrl ? '✅ Bill Photo Attached (Change)' : '📸 Camera Bill Photo'}
-          </button>
+          <input
+            ref={galleryRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              handlePhoto(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => cameraRef.current?.click()}
+              className="btn btn-secondary"
+              style={{ justifyContent: 'center', fontWeight: 800, fontSize: '0.8rem' }}
+            >
+              {uploading ? '⏳...' : '📸 Camera'}
+            </button>
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => galleryRef.current?.click()}
+              className="btn btn-secondary"
+              style={{ justifyContent: 'center', fontWeight: 800, fontSize: '0.8rem', borderColor: 'rgba(99,102,241,0.4)', color: 'var(--brand)' }}
+            >
+              {uploading ? '⏳...' : '🖼️ Gallery'}
+            </button>
+          </div>
+          {photoUrl && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 10px', borderRadius: 8, background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.35)', fontSize: '0.75rem', fontWeight: 800, color: '#10b981' }}>
+              <span>✅ Bill Photo Attached</span>
+              <button type="button" onClick={() => setPhotoUrl('')} style={{ border: 'none', background: 'transparent', color: '#ef4444', fontWeight: 900, cursor: 'pointer' }}>✕ Remove</button>
+            </div>
+          )}
         </div>
 
         <button
           type="submit"
           disabled={saving || uploading}
           className="btn btn-primary"
-          style={{ width: '100%', height: 46, justifyContent: 'center', fontWeight: 900, fontSize: '0.95rem' }}
+          style={{
+            width: '100%',
+            height: 46,
+            justifyContent: 'center',
+            fontWeight: 900,
+            fontSize: '0.95rem',
+            background: isReturnMode ? '#e11d48' : undefined,
+            borderColor: isReturnMode ? '#e11d48' : undefined
+          }}
         >
-          {saving ? '⏳ Saving...' : '✅ Save Bill'}
+          {saving ? '⏳ Saving...' : isReturnMode ? (billType === 'sale_return' ? '↩️ Save Sale Return (Wapsi)' : '↩️ Save Vendor Return') : '✅ Save Bill'}
         </button>
       </form>
     </div>

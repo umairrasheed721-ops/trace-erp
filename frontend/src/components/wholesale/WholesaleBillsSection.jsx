@@ -575,6 +575,29 @@ export default function WholesaleBillsSection({
               />
               <button
                 type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const retCat = isSale ? 'sale_return' : 'purchase_return'
+                  const normCat = isSale ? 'sale' : 'purchase'
+                  if (billCategory === retCat) {
+                    setBillCategory(normCat)
+                  } else {
+                    setBillCategory(retCat)
+                    setPaymentTerms('credit')
+                  }
+                }}
+                style={{
+                  borderColor: billCategory.endsWith('_return') ? '#e11d48' : 'rgba(225,29,72,0.45)',
+                  background: billCategory.endsWith('_return') ? '#e11d48' : 'rgba(225,29,72,0.1)',
+                  color: billCategory.endsWith('_return') ? '#fff' : '#e11d48',
+                  fontWeight: 800
+                }}
+                title="Maal Wapsi / Return Bill Mode toggle karein"
+              >
+                {billCategory.endsWith('_return') ? '↩️ Return Mode ON' : `↩️ Add ${isSale ? 'Sale' : 'Vendor'} Return`}
+              </button>
+              <button
+                type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => aiScanInputRef.current?.click()}
                 disabled={scanningAi}
@@ -776,7 +799,9 @@ export default function WholesaleBillsSection({
 
             {/* Total Amount */}
             <div>
-              <label className="form-label" style={{ fontSize: '0.72rem' }}>Total Amount (Rs) *</label>
+              <label className="form-label" style={{ fontSize: '0.72rem', color: billCategory.endsWith('_return') ? '#e11d48' : undefined }}>
+                {billCategory.endsWith('_return') ? '↩️ Return / Wapsi Amount (Rs) *' : 'Total Amount (Rs) *'}
+              </label>
               <input
                 type="number"
                 min="1"
@@ -785,6 +810,7 @@ export default function WholesaleBillsSection({
                 placeholder="e.g. 24500"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
+                style={{ borderColor: billCategory.endsWith('_return') ? 'rgba(225,29,72,0.55)' : undefined }}
                 required
               />
             </div>
@@ -841,9 +867,15 @@ export default function WholesaleBillsSection({
                 type="submit"
                 className="btn btn-primary"
                 disabled={saving || uploadingPhoto}
-                style={{ flex: 1, justifyContent: 'center', whiteSpace: 'nowrap' }}
+                style={{
+                  flex: 1,
+                  justifyContent: 'center',
+                  whiteSpace: 'nowrap',
+                  background: billCategory.endsWith('_return') ? '#e11d48' : undefined,
+                  borderColor: billCategory.endsWith('_return') ? '#e11d48' : undefined
+                }}
               >
-                {saving ? 'Saving...' : '➕ Save Bill'}
+                {saving ? 'Saving...' : billCategory.endsWith('_return') ? '↩️ Save Return' : '➕ Save Bill'}
               </button>
             </div>
           </div>
@@ -1219,6 +1251,33 @@ export default function WholesaleBillsSection({
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
+                  <label className="form-label">Entry Type</label>
+                  <select
+                    className="form-select"
+                    value={editingBill.bill_category || (isSale ? 'sale' : 'purchase')}
+                    onChange={(e) => {
+                      const nextCat = e.target.value
+                      setEditingBill({
+                        ...editingBill,
+                        bill_category: nextCat,
+                        ...(nextCat.endsWith('_return') ? { payment_terms: 'credit' } : {})
+                      })
+                    }}
+                  >
+                    {isSale ? (
+                      <>
+                        <option value="sale">🧾 Sale Bill</option>
+                        <option value="sale_return">↩️ Sale Return (Maal Wapsi)</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="purchase">📦 Stock Purchase Bill</option>
+                        <option value="purchase_return">↩️ Supplier Return</option>
+                      </>
+                    )}
+                  </select>
+                </div>
+                <div>
                   <label className="form-label">Terms</label>
                   <select
                     className="form-select"
@@ -1229,18 +1288,19 @@ export default function WholesaleBillsSection({
                     <option value="credit">📒 Credit</option>
                   </select>
                 </div>
-                <div>
-                  <label className="form-label">Amount (Rs)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    className="form-input"
-                    value={editingBill.total_amount}
-                    onChange={(e) => setEditingBill({ ...editingBill, total_amount: e.target.value })}
-                    required
-                  />
-                </div>
+              </div>
+
+              <div>
+                <label className="form-label">Amount (Rs)</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  className="form-input"
+                  value={editingBill.total_amount}
+                  onChange={(e) => setEditingBill({ ...editingBill, total_amount: e.target.value })}
+                  required
+                />
               </div>
 
               <div>

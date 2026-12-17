@@ -238,3 +238,24 @@ To ensure high-performance, cost-effective, and token-efficient pair programming
     - When fetching data from Shopify:
       - If the response returns exactly 250 records, the agent and UI must account for potential data truncation (e.g. notifying the merchant to narrow the date range or implementing pagination/cursor handling).
       - Never assume a single 250-limit call represents complete historical data for high-volume stores without date bounds.
+
+41. **Local CPU & Large SQLite File Search Guard (STRICT MANDATORY)**:
+    - `backend/trace_erp.db` (and `.db-wal` / `.db-shm` / `.sqlite` files) is **5+ GB**. Running recursive `grep -rn` across `backend/` or the workspace root without excluding database/binary/build files saturates CPU cores (90%+ per process) and stalls background tasks on macOS.
+    - **Mandatory Search Rules for ALL Agents & Subagents**:
+      - Prefer `rg` (ripgrep) or targeted code subdirectories (`backend/routes/`, `backend/engines/`, `backend/services/`, `frontend/src/`).
+      - Whenever `grep -r` or `grep -rn` is used, ALWAYS pass:
+        `--exclude="*.db" --exclude="*.db-*" --exclude="*.sqlite*" --exclude="*.zip" --exclude-dir=node_modules --exclude-dir=public --exclude-dir=.git --exclude-dir=dist`
+      - NEVER run bare `grep -rn <pattern> backend/` or `grep -rn <pattern> .`.
+
+42. **Smart Model Selection & Quota Guard (STRICT MANDATORY)**:
+    - Whenever the user explicitly writes `"check model"` in a prompt OR assigns a complex/multi-file task (`3+ files` or deep architecture/math/AI logic), the agent MUST analyze the task BEFORE writing code or running edits, recommend the best model balancing **minimum quota, speed, and accuracy**, and ask for user confirmation first:
+      - **Simple / 1–2 file UI tweaks, labels, CSS, quick lookups**: `Gemini 4 Hydrogen (Low)` (fastest, lowest quota).
+      - **Medium / 2–4 file features, standard React/Node CRUD, filters, bug fixes**: `Gemini 4 Carbon (Medium)` (balanced speed & accuracy).
+      - **Complex / 3+ files, deep financial/PNL/ledger/AI prompt architecture, tricky root-cause debugging**: `Claude Sonnet 5.5` or `Gemini 4 Neon` (or `Claude Opus 5.5` for critical multi-layer architecture).
+    - Present a brief 2-line Roman Urdu recommendation (e.g. *"Is task ke liye `<Model>` best rahega (reason: ...). Kya isi par start karun ya aap model switch kareinge?"*) and wait for confirmation before executing.
+
+43. **Desktop & Mobile UI 100% Feature Parity & Dual Camera/Gallery Standard (STRICT MANDATORY)**:
+    - **Zero Desktop/Mobile Drift**: Whenever ANY feature, form field, entry type (e.g., Sale Return / Maal Wapsi, Vendor Return, Manager Dropdown, Dual Manager, Verification, Filters, Quick Actions), or bug fix is added or discovered missing in ONE interface (Desktop OR Mobile PWA — e.g., `WholesaleBillsSection.jsx` vs `WholesaleMobileApp.jsx`), the agent MUST proactively audit the counterpart UI and implement the feature in **BOTH Desktop UI AND Mobile PWA UI** in the exact same commit — NEVER ship a feature on only one surface.
+    - **Mandatory Dual Photo Attachment (Camera + Gallery) on Mobile**: NEVER place `capture="environment"` on the sole `<input type="file" accept="image/*" />` of any mobile form or modal (doing so blocks Android/iOS users from selecting existing photos from their phone Gallery). Every mobile image attachment control MUST provide **BOTH** explicit **`📸 Camera`** (`capture="environment"`) AND **`🖼️ Gallery`** (no `capture` attribute) options (or a plain `accept="image/*"` picker that lets the OS show both Camera & Gallery).
+
+
