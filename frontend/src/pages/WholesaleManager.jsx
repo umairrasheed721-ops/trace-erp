@@ -24,6 +24,7 @@ import {
 } from '../components/wholesale/WholesaleOpsTabs'
 import { WholesalePhotoLightbox } from '../components/wholesale/WholesalePhotoViewer'
 import WholesaleMobileApp from '../components/wholesale/WholesaleMobileApp'
+import WholesaleManagerRecoveryTab from '../components/wholesale/WholesaleManagerRecoveryTab'
 
 export default function WholesaleManager() {
   const { token, user, addToast } = useApp()
@@ -466,6 +467,7 @@ export default function WholesaleManager() {
           { id: 'daybook', label: `📒 Day Book (${daybookCount})` },
           { id: 'parties', label: `👥 Parties & Khata (${parties.length})` },
           { id: 'vasooli', label: `📅 Vasooli Reminders${summary?.vasooli_due_today_count > 0 ? ` (${summary.vasooli_due_today_count})` : ''}` },
+          { id: 'manager_recovery', label: '📊 Manager Recovery' },
           { id: 'cheques', label: `🏦 PDC Cheques${summary?.due_cheques_count > 0 ? ` (${summary.due_cheques_count} Due)` : ''}` },
           ...(isSuperAdmin ? [{ id: 'analytics', label: '📈 Monthly & Aging' }] : []),
           ...(isAdmin ? [{ id: 'audit', label: '🛡️ Audit Log' }] : [])
@@ -703,6 +705,17 @@ export default function WholesaleManager() {
       {/* TAB 6: WEEKLY VASOOLI & PAYMENT REMINDERS */}
       {activeTab === 'vasooli' && (
         <WholesaleVasooliTab
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          onRefreshAll={refreshAll}
+          onOpenManagerRecovery={() => setActiveTab('manager_recovery')}
+        />
+      )}
+
+      {/* TAB 6B: WEEK-WISE MANAGER RECOVERY SCOREBOARD */}
+      {activeTab === 'manager_recovery' && (
+        <WholesaleManagerRecoveryTab
           token={token}
           addToast={addToast}
           isSuperAdmin={isSuperAdmin}

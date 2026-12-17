@@ -2192,6 +2192,503 @@ function shiftDateIso(ymd, days) {
   return new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + days)).toISOString().slice(0, 10);
 }
 
+function getMondayOfWeek(ymd) {
+  const clean = sanitizeDate(ymd);
+  const [y, m, d] = clean.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  const dow = dt.getUTCDay(); // 0=Sun, 1=Mon..6=Sat
+  const diff = dow === 0 ? -6 : 1 - dow;
+  return shiftDateIso(clean, diff);
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEKDAY_ORDER = {
+  monday: 1,
+  tuesday: 2,
+  wednesday: 3,
+  thursday: 4,
+  friday: 5,
+  saturday: 6,
+  sunday: 7
+};
+
+function formatWeekRangeLabel(startYmd, endYmd) {
+  const [, sm, sd] = startYmd.split('-').map(Number);
+  const [, em, ed] = endYmd.split('-').map(Number);
+  const sMon = SHORT_MONTHS[(sm || 1) - 1] || '';
+  const eMon = SHORT_MONTHS[(em || 1) - 1] || '';
+  const sDay = String(sd || 1).padStart(2, '0');
+  const eDay = String(ed || 1).padStart(2, '0');
+  if (sm === em) return `${sDay}–${eDay} ${sMon}`;
+  return `${sDay} ${sMon} – ${eDay} ${eMon}`;
+}
+
+// ── Week-Wise Manager Recovery Scoreboard & 4-Week Trend ─────────────────────
+function getManagerWeeklyRecovery({ week_start = '', weeks = 4 } = {}) {
+  const today = todayPkt();
+  const currentWeekStart = getMondayOfWeek(today);
+  const weekStart = week_start ? getMondayOfWeek(week_start) : currentWeekStart;
+  const weekEnd = shiftDateIso(weekStart, 6);
+  const prevWeekStart = shiftDateIso(weekStart, -7);
+  const nextWeekStart = shiftDateIso(weekStart, 7);
+  const weeksCount = Math.min(8, Math.max(2, Number(weeks) || 4));
+
+  const isCurrentWeek = weekStart === currentWeekStart;
+  const isPastWeek = weekEnd < today;
+  const isFutureWeek = weekStart > today;
+  const todayWeekday = todayWeekdayPkt();
+  const todayDowIdx = WEEKDAY_ORDER[String(todayWeekday || '').toLowerCase()] || 1;
+
+  // Build ordered trailing weeks ending at selected weekStart (oldest -> newest)
+  const trendWeeks = [];
+  for (let i = weeksCount - 1; i >= 0; i -= 1) {
+    const ws = shiftDateIso(weekStart, -7 * i);
+    const we = shiftDateIso(ws, 6);
+    trendWeeks.push({
+      week_start: ws,
+      week_end: we,
+      label: formatWeekRangeLabel(ws, we),
+      short_label: ws === currentWeekStart ? 'This Wk' : (ws === shiftDateIso(currentWeekStart, -7) ? 'Last Wk' : formatWeekRangeLabel(ws, we)),
+      is_selected: ws === weekStart,
+      is_current: ws === currentWeekStart
+    });
+  }
+  const trendStart = trendWeeks[0].week_start;
+
+  // 1. Live active parties + exact zero-drift opening balance entering Monday of selected week
+  const currentParties = listParties({ includeInactive: false });
+  const openingDate = shiftDateIso(weekStart, -1);
+  const openingParties = listParties({ includeInactive: true, upToDate: openingDate });
+  const openingMap = new Map();
+  for (const op of openingParties) {
+    openingMap.set(Number(op.id), Number(op.net_balance) || 0);
+  }
+
+  // Party lookup for manager attribution across all trailing weeks
+  const partyById = new Map();
+  for (const p of currentParties) {
+    partyById.set(Number(p.id), p);
+  }
+
+  // 2. Single lightweight SQL scan of Daybook IN entries across [trendStart .. weekEnd]
+  const inRows = db.prepare(`
+    SELECT id, party_id, entry_date, payment_mode, amount, reference_no, description
+    FROM wholesale_daybook
+    WHERE party_id IS NOT NULL
+      AND direction = 'in'
+      AND entry_date >= ?
+      AND entry_date <= ?
+    ORDER BY entry_date DESC, id DESC
+  `).all(trendStart, weekEnd);
+
+  const selectedPartyPay = new Map();
+  // trendByMgrWeek: managerKey -> weekStart -> { recovered, cash_in, online_in, cross_in, paidPartyIds: Set }
+  const trendByMgrWeek = new Map();
+  const overallTrendByWeek = new Map();
+  for (const tw of trendWeeks) {
+    overallTrendByWeek.set(tw.week_start, {
+      week_start: tw.week_start,
+      week_end: tw.week_end,
+      label: tw.label,
+      short_label: tw.short_label,
+      is_selected: tw.is_selected,
+      is_current: tw.is_current,
+      recovered: 0,
+      cash_in: 0,
+      online_in: 0,
+      cross_in: 0,
+      paidPartyIds: new Set()
+    });
+  }
+
+  const getMgrKeyForParty = (p) => {
+    const raw = String(p?.assigned_manager_name || '').trim();
+    return raw ? raw.toLowerCase() : '__unassigned__';
+  };
+
+  for (const r of inRows) {
+    const pid = Number(r.party_id);
+    const amt = Number(r.amount) || 0;
+    if (amt <= 0) continue;
+    const mode = String(r.payment_mode || 'cash').toLowerCase();
+    const isDiscount = mode === 'discount';
+    const isReal = !isDiscount;
+    const rowMonday = getMondayOfWeek(r.entry_date);
+
+    // Selected week per-party breakdown
+    if (r.entry_date >= weekStart && r.entry_date <= weekEnd) {
+      if (!selectedPartyPay.has(pid)) {
+        selectedPartyPay.set(pid, {
+          cash_in: 0,
+          online_in: 0,
+          cross_in: 0,
+          discount_in: 0,
+          recovered: 0,
+          payment_count: 0,
+          last_week_payment_date: '',
+          payments: []
+        });
+      }
+      const acc = selectedPartyPay.get(pid);
+      if (mode === 'online') acc.online_in += amt;
+      else if (mode === 'cross') acc.cross_in += amt;
+      else if (mode === 'discount') acc.discount_in += amt;
+      else acc.cash_in += amt;
+
+      if (isReal) {
+        acc.recovered += amt;
+        acc.payment_count += 1;
+        if (!acc.last_week_payment_date || r.entry_date > acc.last_week_payment_date) {
+          acc.last_week_payment_date = r.entry_date;
+        }
+      }
+      if (acc.payments.length < 15) {
+        acc.payments.push({
+          id: r.id,
+          date: r.entry_date,
+          mode,
+          amount: Math.round(amt * 100) / 100,
+          ref: r.reference_no || '',
+          note: r.description || ''
+        });
+      }
+    }
+
+    // 4-Week trend accumulation (Real Cash+Online+Cross recovery only)
+    if (isReal && overallTrendByWeek.has(rowMonday)) {
+      const partyObj = partyById.get(pid);
+      if (!partyObj) continue;
+      const mKey = getMgrKeyForParty(partyObj);
+      if (!trendByMgrWeek.has(mKey)) trendByMgrWeek.set(mKey, new Map());
+      const mMap = trendByMgrWeek.get(mKey);
+      if (!mMap.has(rowMonday)) {
+        mMap.set(rowMonday, { recovered: 0, cash_in: 0, online_in: 0, cross_in: 0, paidPartyIds: new Set() });
+      }
+      const cell = mMap.get(rowMonday);
+      cell.recovered += amt;
+      if (mode === 'online') cell.online_in += amt;
+      else if (mode === 'cross') cell.cross_in += amt;
+      else cell.cash_in += amt;
+      cell.paidPartyIds.add(pid);
+
+      const ov = overallTrendByWeek.get(rowMonday);
+      ov.recovered += amt;
+      if (mode === 'online') ov.online_in += amt;
+      else if (mode === 'cross') ov.cross_in += amt;
+      else ov.cash_in += amt;
+      ov.paidPartyIds.add(pid);
+    }
+  }
+
+  // 3. Selected week bills (Credit Sales & Maal Wapsi/Returns) per party
+  const weekBillRows = db.prepare(`
+    SELECT
+      party_id,
+      COALESCE(SUM(CASE WHEN bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS week_credit_sales,
+      COALESCE(SUM(CASE WHEN bill_category = 'sale_return' THEN total_amount ELSE 0 END), 0) AS week_sale_returns
+    FROM wholesale_bills
+    WHERE party_id IS NOT NULL
+      AND COALESCE(is_void, 0) = 0
+      AND COALESCE(is_hold, 0) = 0
+      AND bill_date >= ?
+      AND bill_date <= ?
+    GROUP BY party_id
+  `).all(weekStart, weekEnd);
+
+  const weekBillsByParty = new Map();
+  for (const br of weekBillRows) {
+    weekBillsByParty.set(Number(br.party_id), {
+      week_credit_sales: Number(br.week_credit_sales) || 0,
+      week_sale_returns: Number(br.week_sale_returns) || 0
+    });
+  }
+
+  // 4. Build Manager Groups + Party Status Classification
+  const managerMap = new Map();
+  const ensureManager = (key, displayName, phone, isUnassigned) => {
+    if (!managerMap.has(key)) {
+      managerMap.set(key, {
+        manager_key: key,
+        manager_name: displayName,
+        manager_phone: phone || '',
+        is_unassigned: Boolean(isUnassigned),
+        total_parties: 0,
+        paid_parties_count: 0,
+        unpaid_parties_count: 0,
+        missed_count: 0,
+        due_today_count: 0,
+        upcoming_count: 0,
+        new_bill_count: 0,
+        opening_receivable: 0,
+        current_receivable: 0,
+        week_recovered: 0,
+        week_cash_in: 0,
+        week_online_in: 0,
+        week_cross_in: 0,
+        week_discount_in: 0,
+        week_sale_returns: 0,
+        week_credit_sales: 0,
+        unpaid_balance_total: 0,
+        missed_balance_total: 0,
+        parties: []
+      });
+    }
+    const g = managerMap.get(key);
+    if (!g.manager_phone && phone) g.manager_phone = phone;
+    return g;
+  };
+
+  const STATUS_SORT_RANK = {
+    missed: 1,
+    due_today: 2,
+    pending: 3,
+    upcoming: 4,
+    new_bill: 5,
+    recovered: 6,
+    cleared: 7
+  };
+
+  for (const p of currentParties) {
+    const pid = Number(p.id);
+    const pay = selectedPartyPay.get(pid) || {
+      cash_in: 0, online_in: 0, cross_in: 0, discount_in: 0, recovered: 0, payment_count: 0, last_week_payment_date: '', payments: []
+    };
+    const wb = weekBillsByParty.get(pid) || { week_credit_sales: 0, week_sale_returns: 0 };
+    const openingBal = Number(openingMap.get(pid)) || 0;
+    const currentBal = Number(p.net_balance) || 0;
+    const weekRec = Number(pay.recovered) || 0;
+
+    // Exclude pure vendors unless they owe money or sent recovery
+    if (p.party_type === 'vendor' && currentBal <= 0.01 && openingBal <= 0.01 && weekRec <= 0) continue;
+    // Exclude settled cash customers with zero activity/balance in this week
+    if (p.party_type === 'cash_customer' && currentBal <= 0.01 && openingBal <= 0.01 && weekRec <= 0) continue;
+
+    // Must have opening receivable, current receivable, or recovery/return activity in selected week
+    const hasDueOrActivity = openingBal > 0.01 || currentBal > 0.01 || weekRec > 0 || pay.discount_in > 0 || wb.week_sale_returns > 0;
+    if (!hasDueOrActivity) continue;
+
+    const rawMgr = String(p.assigned_manager_name || '').trim();
+    const mKey = rawMgr ? rawMgr.toLowerCase() : '__unassigned__';
+    const mgr = ensureManager(mKey, rawMgr || 'Unassigned Parties', p.assigned_manager_phone || '', !rawMgr);
+
+    const vDay = String(p.vasooli_day || '').trim();
+    const partyDowIdx = WEEKDAY_ORDER[vDay.toLowerCase()] || 0;
+    const paidThisWeek = weekRec > 0;
+
+    let weekStatus = 'pending';
+    if (paidThisWeek) {
+      weekStatus = currentBal <= 0.01 ? 'cleared' : 'recovered';
+    } else if (openingBal <= 0.01 && wb.week_credit_sales > 0) {
+      weekStatus = 'new_bill';
+    } else if (isPastWeek) {
+      weekStatus = (openingBal > 0.01 || currentBal > 0.01) ? 'missed' : 'cleared';
+    } else if (isFutureWeek) {
+      weekStatus = 'upcoming';
+    } else {
+      // Current active week
+      if (partyDowIdx > 0) {
+        if (partyDowIdx < todayDowIdx) weekStatus = 'missed';
+        else if (partyDowIdx === todayDowIdx) weekStatus = 'due_today';
+        else weekStatus = 'upcoming';
+      } else {
+        weekStatus = (Number(p.days_since_payment) || 0) >= 15 ? 'missed' : 'pending';
+      }
+    }
+
+    const partyEntry = {
+      id: pid,
+      name: p.name,
+      city: p.city || '',
+      phone: p.phone || '',
+      vasooli_day: vDay,
+      assigned_manager_name: rawMgr,
+      assigned_manager_phone: p.assigned_manager_phone || '',
+      opening_week_balance: Math.round(openingBal * 100) / 100,
+      net_balance: Math.round(currentBal * 100) / 100,
+      days_since_payment: Number(p.days_since_payment) || 0,
+      last_payment_date: p.last_payment_date || '',
+      paid_this_week: paidThisWeek,
+      week_status: weekStatus,
+      week_recovered: Math.round(weekRec * 100) / 100,
+      week_cash_in: Math.round(pay.cash_in * 100) / 100,
+      week_online_in: Math.round(pay.online_in * 100) / 100,
+      week_cross_in: Math.round(pay.cross_in * 100) / 100,
+      week_discount_in: Math.round(pay.discount_in * 100) / 100,
+      week_credit_sales: Math.round(wb.week_credit_sales * 100) / 100,
+      week_sale_returns: Math.round(wb.week_sale_returns * 100) / 100,
+      payment_count: pay.payment_count,
+      last_week_payment_date: pay.last_week_payment_date,
+      payments: pay.payments
+    };
+
+    mgr.parties.push(partyEntry);
+    mgr.total_parties += 1;
+    if (paidThisWeek) {
+      mgr.paid_parties_count += 1;
+    } else {
+      mgr.unpaid_parties_count += 1;
+      mgr.unpaid_balance_total += Math.max(0, currentBal);
+      if (weekStatus === 'missed') {
+        mgr.missed_count += 1;
+        mgr.missed_balance_total += Math.max(0, currentBal);
+      } else if (weekStatus === 'due_today') {
+        mgr.due_today_count += 1;
+      } else if (weekStatus === 'upcoming') {
+        mgr.upcoming_count += 1;
+      } else if (weekStatus === 'new_bill') {
+        mgr.new_bill_count += 1;
+      }
+    }
+
+    mgr.opening_receivable += Math.max(0, openingBal);
+    mgr.current_receivable += Math.max(0, currentBal);
+    mgr.week_recovered += weekRec;
+    mgr.week_cash_in += pay.cash_in;
+    mgr.week_online_in += pay.online_in;
+    mgr.week_cross_in += pay.cross_in;
+    mgr.week_discount_in += pay.discount_in;
+    mgr.week_sale_returns += wb.week_sale_returns;
+    mgr.week_credit_sales += wb.week_credit_sales;
+  }
+
+  // Finalize manager arrays, percentages, sorting, and 4-week trends
+  const managers = Array.from(managerMap.values()).map((m) => {
+    m.parties.sort((a, b) => {
+      const ra = STATUS_SORT_RANK[a.week_status] || 99;
+      const rb = STATUS_SORT_RANK[b.week_status] || 99;
+      if (ra !== rb) return ra - rb;
+      if (a.paid_this_week && b.paid_this_week) return b.week_recovered - a.week_recovered;
+      return b.net_balance - a.net_balance;
+    });
+
+    const mTrendMap = trendByMgrWeek.get(m.manager_key) || new Map();
+    const weekly_trend = trendWeeks.map((tw) => {
+      const cell = mTrendMap.get(tw.week_start);
+      return {
+        week_start: tw.week_start,
+        week_end: tw.week_end,
+        label: tw.label,
+        short_label: tw.short_label,
+        is_selected: tw.is_selected,
+        is_current: tw.is_current,
+        recovered: Math.round((cell?.recovered || 0) * 100) / 100,
+        cash_in: Math.round((cell?.cash_in || 0) * 100) / 100,
+        online_in: Math.round((cell?.online_in || 0) * 100) / 100,
+        paid_parties_count: cell ? cell.paidPartyIds.size : 0
+      };
+    });
+
+    const openingRec = Math.round(m.opening_receivable * 100) / 100;
+    const weekRec = Math.round(m.week_recovered * 100) / 100;
+    const dueBaseCount = Math.max(0, m.total_parties - m.new_bill_count);
+    const partyRecoveryPct = dueBaseCount > 0 ? Math.min(100, Math.round((m.paid_parties_count / dueBaseCount) * 100)) : (m.paid_parties_count > 0 ? 100 : 0);
+    const amountRecoveryPct = openingRec > 0 ? Math.round((weekRec / openingRec) * 100) : (weekRec > 0 ? 100 : 0);
+
+    return {
+      ...m,
+      opening_receivable: openingRec,
+      current_receivable: Math.round(m.current_receivable * 100) / 100,
+      week_recovered: weekRec,
+      week_cash_in: Math.round(m.week_cash_in * 100) / 100,
+      week_online_in: Math.round(m.week_online_in * 100) / 100,
+      week_cross_in: Math.round(m.week_cross_in * 100) / 100,
+      week_discount_in: Math.round(m.week_discount_in * 100) / 100,
+      week_sale_returns: Math.round(m.week_sale_returns * 100) / 100,
+      week_credit_sales: Math.round(m.week_credit_sales * 100) / 100,
+      unpaid_balance_total: Math.round(m.unpaid_balance_total * 100) / 100,
+      missed_balance_total: Math.round(m.missed_balance_total * 100) / 100,
+      party_recovery_pct: partyRecoveryPct,
+      amount_recovery_pct: amountRecoveryPct,
+      weekly_trend
+    };
+  });
+
+  managers.sort((a, b) => {
+    if (a.is_unassigned !== b.is_unassigned) return a.is_unassigned ? 1 : -1;
+    if (b.week_recovered !== a.week_recovered) return b.week_recovered - a.week_recovered;
+    return b.current_receivable - a.current_receivable;
+  });
+
+  // Overall Shop Totals across all managers
+  const totals = managers.reduce(
+    (acc, m) => {
+      acc.total_parties += m.total_parties;
+      acc.paid_parties_count += m.paid_parties_count;
+      acc.unpaid_parties_count += m.unpaid_parties_count;
+      acc.missed_count += m.missed_count;
+      acc.due_today_count += m.due_today_count;
+      acc.upcoming_count += m.upcoming_count;
+      acc.opening_receivable += m.opening_receivable;
+      acc.current_receivable += m.current_receivable;
+      acc.week_recovered += m.week_recovered;
+      acc.week_cash_in += m.week_cash_in;
+      acc.week_online_in += m.week_online_in;
+      acc.week_cross_in += m.week_cross_in;
+      acc.week_discount_in += m.week_discount_in;
+      acc.week_sale_returns += m.week_sale_returns;
+      acc.week_credit_sales += m.week_credit_sales;
+      acc.unpaid_balance_total += m.unpaid_balance_total;
+      acc.missed_balance_total += m.missed_balance_total;
+      return acc;
+    },
+    {
+      total_parties: 0,
+      paid_parties_count: 0,
+      unpaid_parties_count: 0,
+      missed_count: 0,
+      due_today_count: 0,
+      upcoming_count: 0,
+      opening_receivable: 0,
+      current_receivable: 0,
+      week_recovered: 0,
+      week_cash_in: 0,
+      week_online_in: 0,
+      week_cross_in: 0,
+      week_discount_in: 0,
+      week_sale_returns: 0,
+      week_credit_sales: 0,
+      unpaid_balance_total: 0,
+      missed_balance_total: 0
+    }
+  );
+  totals.party_recovery_pct = totals.total_parties > 0 ? Math.round((totals.paid_parties_count / totals.total_parties) * 100) : 0;
+  totals.amount_recovery_pct = totals.opening_receivable > 0 ? Math.round((totals.week_recovered / totals.opening_receivable) * 100) : (totals.week_recovered > 0 ? 100 : 0);
+
+  const overall_trend = trendWeeks.map((tw) => {
+    const ov = overallTrendByWeek.get(tw.week_start);
+    return {
+      week_start: tw.week_start,
+      week_end: tw.week_end,
+      label: tw.label,
+      short_label: tw.short_label,
+      is_selected: tw.is_selected,
+      is_current: tw.is_current,
+      recovered: Math.round((ov?.recovered || 0) * 100) / 100,
+      cash_in: Math.round((ov?.cash_in || 0) * 100) / 100,
+      online_in: Math.round((ov?.online_in || 0) * 100) / 100,
+      paid_parties_count: ov ? ov.paidPartyIds.size : 0
+    };
+  });
+
+  return {
+    today_date: today,
+    today_weekday: todayWeekday,
+    week_start: weekStart,
+    week_end: weekEnd,
+    week_label: formatWeekRangeLabel(weekStart, weekEnd),
+    prev_week_start: prevWeekStart,
+    next_week_start: nextWeekStart,
+    current_week_start: currentWeekStart,
+    is_current_week: isCurrentWeek,
+    is_past_week: isPastWeek,
+    is_future_week: isFutureWeek,
+    trend_weeks: trendWeeks,
+    overall_trend,
+    totals,
+    managers
+  };
+}
+
 // ── Monthly / Date-Range Analytics & Stuck Aging Summary ─────────────────────
 function getAnalytics({ from = '', to = '' } = {}) {
   const today = todayPkt();
@@ -3956,6 +4453,7 @@ module.exports = {
   updateChequeStatus,
   deleteCheque,
   getVasooliSchedule,
+  getManagerWeeklyRecovery,
   getAnalytics,
   listAuditLogs,
   getDailySummary,

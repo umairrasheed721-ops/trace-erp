@@ -19,6 +19,7 @@ import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { PartyLedgerModal } from './WholesalePartiesTab'
 import WholesaleBulkAiScanModal from './WholesaleBulkAiScanModal'
 import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
+import WholesaleManagerRecoveryTab from './WholesaleManagerRecoveryTab'
 
 function openMobileWhatsApp(rawPhone, messageText, addToast) {
   const cleanPhone = normalizePkPhone(rawPhone)
@@ -179,6 +180,8 @@ export default function WholesaleMobileApp({
   // Vasooli live state
   const [vasooliData, setVasooliData] = useState(null)
   const [vasooliLoading, setVasooliLoading] = useState(false)
+  const [vasooliSubTab, setVasooliSubTab] = useState('queue') // 'queue' | 'managers'
+  const [recoveryRefreshSignal, setRecoveryRefreshSignal] = useState(0)
   const [vasooliFilter, setVasooliFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
   const [vasooliDay, setVasooliDay] = useState('all')
   const [vasooliSearch, setVasooliSearch] = useState('')
@@ -207,6 +210,7 @@ export default function WholesaleMobileApp({
     if (mTab === 'vasooli' || vasooliData) {
       loadVasooli()
     }
+    setRecoveryRefreshSignal((n) => n + 1)
   }
 
   // Modals & Bottom Sheets
@@ -1008,6 +1012,34 @@ export default function WholesaleMobileApp({
                   {parties.length} Total Parties →
                 </div>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVasooliSubTab('managers')
+                  setMTab('vasooli')
+                }}
+                style={{
+                  gridColumn: '1 / -1',
+                  background: isDark ? '#1a2340' : '#eef2ff',
+                  border: '1px solid rgba(99,102,241,0.4)',
+                  borderRadius: 14,
+                  padding: '13px 14px',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: '0.86rem', fontWeight: 900, color: 'var(--text-primary)' }}>📊 Manager Weekly Recovery</div>
+                  <div style={{ fontSize: '0.73rem', fontWeight: 700, color: '#6366f1', marginTop: 2 }}>
+                    Week-wise Paid vs Pending, Missed Vasooli & 4-Week Trend →
+                  </div>
+                </div>
+                <span style={{ fontSize: '1.1rem' }}>📈</span>
+              </button>
             </div>
           </div>
         )}
@@ -1670,9 +1702,50 @@ export default function WholesaleMobileApp({
           </div>
         )}
 
-        {/* ══════════════════ TAB 5: VASOOLI (DAY-WISE COLLECTION) ══════════════════ */}
+        {/* ══════════════════ TAB 5: VASOOLI (DAY-WISE COLLECTION & MANAGER WEEKLY) ══════════════════ */}
         {mTab === 'vasooli' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Daily Queue vs Manager Weekly Segmented Switcher */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, background: cardBg, padding: 4, borderRadius: 11, border: `1px solid ${borderCol}` }}>
+              {[
+                { id: 'queue', label: '📅 Daily Queue' },
+                { id: 'managers', label: '📊 Manager Weekly' }
+              ].map((seg) => (
+                <button
+                  key={seg.id}
+                  type="button"
+                  onClick={() => setVasooliSubTab(seg.id)}
+                  style={{
+                    padding: '9px 8px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: vasooliSubTab === seg.id ? '#4f46e5' : 'transparent',
+                    color: vasooliSubTab === seg.id ? '#fff' : 'var(--text-secondary)',
+                    fontSize: '0.8rem',
+                    fontWeight: 900,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {seg.label}
+                </button>
+              ))}
+            </div>
+
+            {vasooliSubTab === 'managers' ? (
+              <WholesaleManagerRecoveryTab
+                token={token}
+                addToast={addToast}
+                isSuperAdmin={isSuperAdmin}
+                compactMobile
+                isDark={isDark}
+                isDayClosed={isDayClosed}
+                refreshSignal={recoveryRefreshSignal}
+                onCollectCash={(p) => setQuickCashSheet({ direction: 'in', partyId: String(p.id), partyName: p.name })}
+                onOpenLedgerExternal={(pid) => setLedgerPartyId(pid)}
+                onRefreshAll={handleRefreshEverything}
+              />
+            ) : (
+              <>
             {/* Top Vasooli Summary Banner */}
             <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 13, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
@@ -1876,6 +1949,8 @@ export default function WholesaleMobileApp({
                   </div>
                 )
               })
+            )}
+              </>
             )}
           </div>
         )}

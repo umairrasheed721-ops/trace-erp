@@ -15,7 +15,7 @@ import {
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
 // ── 1. Weekly Vasooli & Payment Reminder System ──────────────────────────────
-export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onRefreshAll }) {
+export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onRefreshAll, onOpenManagerRecovery = null }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
@@ -349,6 +349,16 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {typeof onOpenManagerRecovery === 'function' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onOpenManagerRecovery}
+              style={{ borderColor: 'rgba(99,102,241,0.5)', color: '#818cf8', fontWeight: 800 }}
+            >
+              📊 Manager Weekly Recovery →
+            </button>
+          )}
           <button type="button" className="btn btn-secondary btn-sm" onClick={loadVasooli} disabled={loading}>
             🔄 Refresh
           </button>

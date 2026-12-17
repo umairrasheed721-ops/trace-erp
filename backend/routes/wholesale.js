@@ -366,6 +366,18 @@ router.get('/vasooli', (req, res) => {
   }
 });
 
+router.get('/manager-weekly-recovery', (req, res) => {
+  try {
+    const data = svc.getManagerWeeklyRecovery({
+      week_start: req.query.week_start || '',
+      weeks: req.query.weeks || 4
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/audit-logs', (req, res) => {
   try {
     if (req.user.role !== 'admin' && req.user.role !== 'manager') {
