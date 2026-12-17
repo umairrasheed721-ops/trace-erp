@@ -362,16 +362,24 @@ export default function WholesaleDayBookAiModal({
         continue
       }
 
-      // 3) Check Cash Sale Bill already settled for this Party + Date + Amount (prevents Ledger double credit!)
-      const cashBillMatch = existingBills.find((b) => (
-        !usedCashBillIds.has(b.id) &&
-        b.bill_category === 'sale' &&
-        b.payment_terms === 'cash' &&
-        !b.is_void &&
-        !b.is_hold &&
-        Number(b.party_id) === pid &&
-        Math.abs((Number(b.total_amount) || 0) - amt) < 0.01
-      ))
+      // 3) Check Cash Sale Bill already settled for this Bill Ref # OR Party + Date + Amount (prevents Ledger double credit!)
+      const textBlob = `${String(r.description || '')} ${String(r.reference_no || '')} ${String(r.party_name_raw || '')}`
+      const refBillMatch = textBlob.match(/\b(?:Bill\s*#?\s*)?(\d{4,6})\b/i)
+      const extractedRefNo = refBillMatch ? refBillMatch[1] : ''
+      const cashBillMatch = existingBills.find((b) => {
+        if (usedCashBillIds.has(b.id)) return false
+        if (b.bill_category !== 'sale' || b.payment_terms !== 'cash' || b.is_void || b.is_hold) return false
+        if (extractedRefNo && String(b.bill_number || '').trim() === extractedRefNo && (!b.party_id || Number(b.party_id) === pid)) {
+          return true
+        }
+        if (Number(b.party_id) !== pid) return false
+        return (
+          Math.abs((Number(b.total_amount) || 0) - amt) < 0.01 ||
+          (Number(b.paid_cash) > 0 && Math.abs(Number(b.paid_cash) - amt) < 0.01) ||
+          (Number(b.paid_online) > 0 && Math.abs(Number(b.paid_online) - amt) < 0.01) ||
+          (Number(b.return_amount) > 0 && Math.abs(((Number(b.total_amount) || 0) - (Number(b.return_amount) || 0)) - amt) < 0.01)
+        )
+      })
       if (cashBillMatch) {
         usedCashBillIds.add(cashBillMatch.id)
         map.set(r.uid, {

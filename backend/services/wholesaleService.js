@@ -1730,37 +1730,67 @@ function createDayBookEntry(payload, actor = '') {
         `).get(matchReason, existingMatch.id);
       }
 
-      // Layer 4: Cash Sale Bill Double-Credit Guard (from AI Day Book scan)
-      // If a Cash Sale Bill for this exact Party + Date + Amount is ALREADY saved, inserting a Day Book IN row
-      // with party_id would double-credit the customer's Khata Ledger AND double-count Expected Shop Cash!
-      if (fromAiScan && partyId) {
-        const cashBill = db.prepare(`
-          SELECT id, bill_number, total_amount
-          FROM wholesale_bills
-          WHERE bill_date = ?
-            AND party_id = ?
-            AND bill_category = 'sale'
-            AND payment_terms = 'cash'
-            AND COALESCE(is_void, 0) = 0
-            AND COALESCE(is_hold, 0) = 0
-            AND ABS(total_amount - ?) < 0.01
-          ORDER BY id ASC
-          LIMIT 1
-        `).get(entryDate, partyId, roundedAmt);
+      // Layer 4: Cash Sale Bill Double-Credit Guard (AI Day Book Scan AND Manual Day Book Entry!)
+      // Matches by EITHER:
+      //   (a) Bill Reference # written in description/reference_no matching a Cash Sale Bill on this date, OR
+      //   (b) Same Date + Same Party + Same Amount matching a Cash Sale Bill (or its paid_cash/paid_online amount).
+      // Protects Party Ledger from EVER being double-credited when a Cash Bill is already settled via Sales!
+      // Note: Non-party Cash Bill reference rows (partyId === null) do NOT touch any Party Ledger, so manual Bill # reference entries without party_id are allowed cleanly.
+      if (partyId) {
+        let cashBill = null;
+        if (extractedBillNo) {
+          cashBill = db.prepare(`
+            SELECT id, bill_number, total_amount, party_id
+            FROM wholesale_bills
+            WHERE bill_date = ?
+              AND bill_category = 'sale'
+              AND payment_terms = 'cash'
+              AND COALESCE(is_void, 0) = 0
+              AND COALESCE(is_hold, 0) = 0
+              AND TRIM(bill_number) = ?
+              AND (party_id IS NULL OR party_id = ?)
+            ORDER BY id ASC
+            LIMIT 1
+          `).get(entryDate, extractedBillNo, partyId);
+        }
+        if (!cashBill) {
+          cashBill = db.prepare(`
+            SELECT id, bill_number, total_amount, party_id
+            FROM wholesale_bills
+            WHERE bill_date = ?
+              AND party_id = ?
+              AND bill_category = 'sale'
+              AND payment_terms = 'cash'
+              AND COALESCE(is_void, 0) = 0
+              AND COALESCE(is_hold, 0) = 0
+              AND (
+                ABS(total_amount - ?) < 0.01
+                OR (COALESCE(paid_cash, 0) > 0 AND ABS(paid_cash - ?) < 0.01)
+                OR (COALESCE(paid_online, 0) > 0 AND ABS(paid_online - ?) < 0.01)
+                OR (COALESCE(return_amount, 0) > 0 AND ABS((total_amount - return_amount) - ?) < 0.01)
+              )
+            ORDER BY id ASC
+            LIMIT 1
+          `).get(entryDate, partyId, roundedAmt, roundedAmt, roundedAmt, roundedAmt);
+        }
 
         if (cashBill) {
-          return {
-            id: null,
-            entry_date: entryDate,
-            direction,
-            payment_mode: paymentMode,
-            amount: roundedAmt,
-            party_id: partyId,
-            merged_duplicate: 1,
-            skipped_cash_bill: 1,
-            matched_bill_number: cashBill.bill_number,
-            merged_reason: 'cash_bill_already_settled'
-          };
+          if (fromAiScan) {
+            return {
+              id: null,
+              entry_date: entryDate,
+              direction,
+              payment_mode: paymentMode,
+              amount: roundedAmt,
+              party_id: partyId,
+              merged_duplicate: 1,
+              skipped_cash_bill: 1,
+              matched_bill_number: cashBill.bill_number,
+              merged_reason: 'cash_bill_already_settled'
+            };
+          }
+          // Manual Day Book entry with party_id selected against an already-settled Cash Bill:
+          throw new Error(`🛡️ Cash Bill #${cashBill.bill_number} is party ke Ledger me pehle se settled hai! Dobara Party select kar ke Day Book me enter karne se Ledger double hit ho jaye ga. (Sirf Bill # reference likhna hai to Party khali chhor dein)`);
         }
       }
     }
@@ -2916,6 +2946,18 @@ function getDailySummary(dateStr) {
     SELECT
       COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN 1 END) AS cash_sales_count,
       COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_sales_total,
+      COALESCE(SUM(CASE
+        WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN
+          CASE
+            WHEN (COALESCE(paid_cash, 0) + COALESCE(paid_online, 0)) > 0 THEN COALESCE(paid_cash, 0)
+            ELSE MAX(0, total_amount - COALESCE(return_amount, 0))
+          END
+        ELSE 0
+      END), 0) AS cash_sales_physical_cash,
+      COALESCE(SUM(CASE
+        WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN COALESCE(paid_online, 0)
+        ELSE 0
+      END), 0) AS cash_sales_online_total,
       COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN 1 END) AS credit_sales_count,
       COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END), 0) AS credit_sales_total,
       COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' THEN 1 END) AS purchases_count,
@@ -2970,8 +3012,9 @@ function getDailySummary(dateStr) {
     }
   }
 
+  // Physical Cash Drawer Flow: counts ONLY actual physical cash from Cash Bills (excludes Online MR/MA cash bills & returns)
   const expectedShopCash =
-    (Number(billStats.cash_sales_total) || 0) -
+    (Number(billStats.cash_sales_physical_cash) || 0) -
     (Number(billStats.cash_purchases_total) || 0) +
     (Number(daybookStats.cash_in) || 0) -
     (Number(daybookStats.cash_out) || 0);
@@ -3032,6 +3075,7 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false, maskGra
   const todayBillsByParty = db.prepare(`
     SELECT
       party_id,
+      SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'cash' THEN total_amount ELSE 0 END) AS cash_sale,
       SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'sale' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_sale,
       SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'credit' THEN total_amount ELSE 0 END) AS credit_purchase,
       SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category IN ('sale_return', 'purchase_return') THEN total_amount ELSE 0 END) AS returns_amt
@@ -3057,6 +3101,7 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false, maskGra
   const moveMap = new Map();
   for (const b of todayBillsByParty) {
     const tags = [];
+    if (b.cash_sale > 0) tags.push(`Cash Bill ${fmtNum(b.cash_sale)}`);
     if (b.credit_sale > 0) tags.push(`+${fmtNum(b.credit_sale)} Bill`);
     if (b.credit_purchase > 0) tags.push(`+${fmtNum(b.credit_purchase)} Stock`);
     if (b.returns_amt > 0) tags.push(`Return ${fmtNum(b.returns_amt)}`);
