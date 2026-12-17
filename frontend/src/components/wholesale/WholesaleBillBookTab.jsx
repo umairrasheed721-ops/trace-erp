@@ -1532,23 +1532,31 @@ export default function WholesaleBillBookTab({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.85fr', gap: 8 }}>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.72rem' }}>💵 Cash Paid</label>
-                  <input type="number" min="0" step="any" className="form-input" placeholder="0" value={directEntry.paid_cash} onChange={(e) => setDirectEntry({ ...directEntry, paid_cash: e.target.value })} />
+              {directEntry.payment_terms === 'cash' ? (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.85fr', gap: 8 }}>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.72rem' }}>💵 Cash Paid</label>
+                      <input type="number" min="0" step="any" className="form-input" placeholder="0" value={directEntry.paid_cash} onChange={(e) => setDirectEntry({ ...directEntry, paid_cash: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.72rem' }}>🏦 Online Paid</label>
+                      <input type="number" min="0" step="any" className="form-input" placeholder="0" value={directEntry.paid_online} onChange={(e) => setDirectEntry({ ...directEntry, paid_online: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.72rem' }}>Ref (M/MR)</label>
+                      <input className="form-input" placeholder="M/MR" value={directEntry.paid_online_ref} onChange={(e) => setDirectEntry({ ...directEntry, paid_online_ref: e.target.value })} />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div style={{ padding: '7px 10px', borderRadius: 8, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(14,165,233,0.35)', fontSize: '0.73rem', fontWeight: 700, color: '#0284c7' }}>
+                  📒 Credit Party Rule: Bill se sirf Sale (+Lene) Ledger me jaye ga — Credit party ki payment sirf Day Book se enter karein (Day Book me auto-entry nahi hogi).
                 </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.72rem' }}>🏦 Online Paid</label>
-                  <input type="number" min="0" step="any" className="form-input" placeholder="0" value={directEntry.paid_online} onChange={(e) => setDirectEntry({ ...directEntry, paid_online: e.target.value })} />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Ref (M/MR)</label>
-                  <input className="form-input" placeholder="M/MR" value={directEntry.paid_online_ref} onChange={(e) => setDirectEntry({ ...directEntry, paid_online_ref: e.target.value })} />
-                </div>
-              </div>
+              )}
 
-              {/* 1-Click Payment Quickies */}
-              {netDue > 0 && (
+              {/* 1-Click Payment Quickies (Cash Bills only) */}
+              {directEntry.payment_terms === 'cash' && netDue > 0 && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                   <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)' }}>⚡ Quickies:</span>
                   <button
@@ -1755,14 +1763,14 @@ export default function WholesaleBillBookTab({
                 onChange={(val) => setFinForm({ ...finForm, party_id: val })}
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: finForm.bill_category === 'sale_return' ? '1fr' : '1fr 1fr 1fr', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: (finForm.bill_category === 'sale_return' || finForm.payment_terms !== 'cash') ? '1fr' : '1fr 1fr 1fr', gap: 8 }}>
               <div>
                 <label className="form-label" style={{ fontSize: '0.72rem', color: finForm.bill_category === 'sale_return' ? '#e11d48' : undefined }}>
                   {finForm.bill_category === 'sale_return' ? '↩️ Wapsi / Return Amount * (-Jama)' : 'Total Amount *'}
                 </label>
                 <input type="number" min="1" step="any" className="form-input" required value={finForm.total_amount} onChange={(e) => setFinForm({ ...finForm, total_amount: e.target.value })} />
               </div>
-              {finForm.bill_category !== 'sale_return' && (
+              {finForm.bill_category !== 'sale_return' && finForm.payment_terms === 'cash' && (
                 <>
                   <div>
                     <label className="form-label" style={{ fontSize: '0.72rem' }}>Cash Paid</label>
@@ -1775,8 +1783,13 @@ export default function WholesaleBillBookTab({
                 </>
               )}
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: finForm.bill_category === 'sale_return' ? '1fr' : '1fr 1fr', gap: 8 }}>
-              {finForm.bill_category !== 'sale_return' && (
+            {finForm.bill_category !== 'sale_return' && finForm.payment_terms !== 'cash' && (
+              <div style={{ padding: '6px 9px', borderRadius: 8, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(14,165,233,0.35)', fontSize: '0.71rem', fontWeight: 700, color: '#0284c7' }}>
+                📒 Credit Party: Sirf Bill Ledger me post hoga — Payment sirf Day Book se enter/scan hogi.
+              </div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: (finForm.bill_category === 'sale_return' || finForm.payment_terms !== 'cash') ? '1fr' : '1fr 1fr', gap: 8 }}>
+              {finForm.bill_category !== 'sale_return' && finForm.payment_terms === 'cash' && (
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Online Ref (MR/MA)</label>
                   <input className="form-input" placeholder="Optional" value={finForm.paid_online_ref} onChange={(e) => setFinForm({ ...finForm, paid_online_ref: e.target.value })} />

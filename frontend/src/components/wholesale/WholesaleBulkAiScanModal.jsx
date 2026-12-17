@@ -1097,27 +1097,40 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 </div>
               )}
 
-              {/* Split Cash + Online Paid (Minus from Bill) */}
-              <div style={{ borderTop: '1px dashed var(--border)', paddingTop: 8, marginTop: 4, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.68rem' }}>💵 Cash Paid (−)</label>
-                  <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', fontWeight: 700 }} value={cashPaid} onChange={(e) => setCashPaid(e.target.value)} />
+              {/* Payment Split: ONLY for Cash bills (Credit party payments come strictly from Day Book!) */}
+              {paymentTerms === 'credit' ? (
+                <div style={{ borderTop: '1px dashed var(--border)', paddingTop: 8, marginTop: 4 }}>
+                  <div style={{ padding: '7px 10px', borderRadius: 8, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(14,165,233,0.35)', fontSize: '0.73rem', fontWeight: 700, color: '#0284c7' }}>
+                    📒 Credit Party Rule: Is bill se sirf Sale (+Lene) Ledger me jaye ga — Credit party ki payment sirf Day Book se enter/scan karein (Day Book me koi auto-entry nahi banegi).
+                  </div>
                 </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.68rem' }}>🏦 Online Paid (−)</label>
-                  <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', fontWeight: 700 }} value={onlinePaid} onChange={(e) => setOnlinePaid(e.target.value)} />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.68rem' }}>Online Ref (MR/MA)</label>
-                  <input className="form-input" style={{ padding: '4px 6px' }} placeholder="e.g. MR" value={onlineRef} onChange={(e) => setOnlineRef(e.target.value)} />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.68rem', color: computed.minusMismatch ? 'var(--red)' : undefined }}>Baqaya Likha</label>
-                  <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', borderColor: computed.minusMismatch ? 'var(--red)' : undefined }} value={writtenBaqaya} onChange={(e) => setWrittenBaqaya(e.target.value)} />
-                </div>
-              </div>
-              {/* 1-Click Full Payment Quickies */}
-              {computed.netAfterReturn > 0 && (
+              ) : (
+                <>
+                  <div style={{ borderTop: '1px dashed var(--border)', paddingTop: 8, marginTop: 4, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.68rem' }}>💵 Cash Paid (−)</label>
+                      <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', fontWeight: 700 }} value={cashPaid} onChange={(e) => setCashPaid(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.68rem' }}>🏦 Online Paid (−)</label>
+                      <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', fontWeight: 700 }} value={onlinePaid} onChange={(e) => setOnlinePaid(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.68rem' }}>Online Ref (MR/MA)</label>
+                      <input className="form-input" style={{ padding: '4px 6px' }} placeholder="e.g. MR" value={onlineRef} onChange={(e) => setOnlineRef(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.68rem', color: computed.minusMismatch ? 'var(--red)' : undefined }}>Baqaya Likha</label>
+                      <input type="number" min="0" step="any" className="form-input" style={{ padding: '4px 6px', textAlign: 'right', borderColor: computed.minusMismatch ? 'var(--red)' : undefined }} value={writtenBaqaya} onChange={(e) => setWrittenBaqaya(e.target.value)} />
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '0.69rem', fontWeight: 700, color: '#059669' }}>
+                    💵 Cash Bill Payment: Seedha is Cash Party ke Ledger me hit hogi (Day Book me koi auto-entry nahi banegi).
+                  </div>
+                </>
+              )}
+              {/* 1-Click Full Payment Quickies (Cash Bills only) */}
+              {paymentTerms === 'cash' && computed.netAfterReturn > 0 && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
                   <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)' }}>⚡ Payment Quickies:</span>
                   <button
@@ -1733,15 +1746,10 @@ export default function WholesaleBulkAiScanModal({
       return false
     }
 
-    const pCash = Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0
-    const pOnline = Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0
-    const outstanding = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
-    if (!isPureReturn && row.payment_terms === 'cash' && (pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(outstanding) > 1) {
-      if (!silent) {
-        addToast(`⏳ Bill #${row.bill_number} ka payable (${fmtRs(Math.abs(outstanding))}) abhi clear nahi hai — Hold Queue mein shift kiya gaya`, 'warning')
-      }
-      return handleHoldRow(row, true)
-    }
+    const isCashTerms = !isPureReturn && row.payment_terms === 'cash'
+    const pCash = isCashTerms ? (Number(row.paid_cash ?? row.math_check?.cash_paid_detected) || 0) : 0
+    const pOnline = isCashTerms ? (Number(row.paid_online ?? row.math_check?.online_paid_detected) || 0) : 0
+    const pRef = isCashTerms ? (row.paid_online_ref ?? row.math_check?.online_ref_detected ?? '') : ''
 
     updateRow(row.uid, { status: 'saving', error: '' })
     try {
@@ -1763,9 +1771,9 @@ export default function WholesaleBulkAiScanModal({
           extra_charges: Number(row.math_check?.extra_charges_detected) || 0,
           discount_amount: Number(row.discount_amount ?? row.math_check?.discount_less_detected) || 0,
           return_amount: isPureReturn ? 0 : retAmt,
-          paid_cash: isPureReturn ? 0 : pCash,
-          paid_online: isPureReturn ? 0 : pOnline,
-          paid_online_ref: row.paid_online_ref ?? row.math_check?.online_ref_detected ?? '',
+          paid_cash: pCash,
+          paid_online: pOnline,
+          paid_online_ref: pRef,
           photo_url: row.photo_url,
           extra_photos: Array.isArray(row.extra_photos) ? row.extra_photos : [],
           notes: row.notes || (isPureReturn ? 'Maal Wapsi / Return' : '')
@@ -2444,22 +2452,16 @@ export default function WholesaleBulkAiScanModal({
                     const totAmt = Math.max(0, Number(r.total_amount) || 0)
                     const discAmt = r.discount_already_deducted ? 0 : Math.max(0, Number(r.discount_amount ?? r.math_check?.discount_less_detected) || 0)
                     const retAmt = Math.max(0, Number(r.return_amount ?? r.math_check?.return_less_detected) || 0)
-                    const pCash = Math.max(0, Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0)
-                    const pOnline = Math.max(0, Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0)
-                    const pRef = r.paid_online_ref ?? r.math_check?.online_ref_detected ?? ''
+                    const isCashRow = r.payment_terms === 'cash'
+                    const pCash = isCashRow ? Math.max(0, Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0) : 0
+                    const pOnline = isCashRow ? Math.max(0, Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0) : 0
+                    const pRef = isCashRow ? (r.paid_online_ref ?? r.math_check?.online_ref_detected ?? '') : ''
                     const outstanding = Math.round((totAmt - discAmt - retAmt - pCash - pOnline) * 100) / 100
                     const rawDiffWithoutDisc = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
                     const updateStep3Payment = (patch) => {
-                      const nextTot = Math.max(0, Number(patch.total_amount ?? totAmt) || 0)
-                      const nextDisc = Math.max(0, Number(patch.discount_amount ?? discAmt) || 0)
-                      const nextRet = Math.max(0, Number(patch.return_amount ?? retAmt) || 0)
-                      const nextCash = Math.max(0, Number(patch.paid_cash ?? pCash) || 0)
-                      const nextOnline = Math.max(0, Number(patch.paid_online ?? pOnline) || 0)
-                      const nextOut = nextTot - nextDisc - nextRet - nextCash - nextOnline
                       updateRow(r.uid, {
                         ...patch,
-                        discount_already_deducted: false,
-                        ...(nextRet > 0 || ((nextCash > 0 || nextOnline > 0) && Math.abs(nextOut) > 1) ? { payment_terms: 'credit' } : nextOut === 0 && (nextCash > 0 || nextOnline > 0) ? { payment_terms: 'cash' } : {})
+                        discount_already_deducted: false
                       })
                     }
                     return (
@@ -2514,6 +2516,12 @@ export default function WholesaleBulkAiScanModal({
                         </div>
                       </div>
 
+                      {!isCashRow ? (
+                        <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(14,165,233,0.35)', fontSize: '0.73rem', fontWeight: 700, color: '#0284c7' }}>
+                          📒 <strong>Credit Party Rule:</strong> Is bill se sirf Sale (+Lene) Ledger me jaye ga — Credit party ki payment sirf <strong>Day Book</strong> se enter/scan karein (Day Book me koi auto-entry nahi hogi).
+                        </div>
+                      ) : (
+                      <>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.85fr', gap: 8 }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>
@@ -2626,6 +2634,8 @@ export default function WholesaleBulkAiScanModal({
                           </div>
                         )
                       })()}
+                      </>
+                      )}
 
                       <div style={{
                         padding: '9px 12px',
@@ -2710,20 +2720,14 @@ export default function WholesaleBulkAiScanModal({
                   {showTerms && (() => {
                     const totAmt = Math.max(0, Number(r.total_amount) || 0)
                     const retAmt = Math.max(0, Number(r.return_amount ?? r.math_check?.return_less_detected) || 0)
-                    const pCash = Math.max(0, Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0)
-                    const pOnline = Math.max(0, Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0)
-                    const pRef = r.paid_online_ref ?? r.math_check?.online_ref_detected ?? ''
+                    const isCashRow4 = r.payment_terms === 'cash'
+                    const pCash = isCashRow4 ? Math.max(0, Number(r.paid_cash ?? r.math_check?.cash_paid_detected) || 0) : 0
+                    const pOnline = isCashRow4 ? Math.max(0, Number(r.paid_online ?? r.math_check?.online_paid_detected) || 0) : 0
+                    const pRef = isCashRow4 ? (r.paid_online_ref ?? r.math_check?.online_ref_detected ?? '') : ''
                     const standingBal = Math.round((totAmt - retAmt - pCash - pOnline) * 100) / 100
                     const hasPartialStanding = (pCash > 0 || pOnline > 0 || retAmt > 0) && Math.abs(standingBal) > 1
                     const updatePartialPayment = (patch) => {
-                      const nextRet = Math.max(0, Number(patch.return_amount ?? retAmt) || 0)
-                      const nextCash = Math.max(0, Number(patch.paid_cash ?? pCash) || 0)
-                      const nextOnline = Math.max(0, Number(patch.paid_online ?? pOnline) || 0)
-                      const nextStanding = totAmt - nextRet - nextCash - nextOnline
-                      updateRow(r.uid, {
-                        ...patch,
-                        ...(nextRet > 0 || ((nextCash > 0 || nextOnline > 0) && Math.abs(nextStanding) > 1) ? { payment_terms: 'credit' } : {})
-                      })
+                      updateRow(r.uid, patch)
                     }
                     return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -2734,25 +2738,35 @@ export default function WholesaleBulkAiScanModal({
                         <div>Bill Total: <strong>{fmtRs(totAmt)}</strong></div>
                       </div>
 
-                      {/* Return + Partial Payment & Standing Baqaya */}
-                      <div style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 0.85fr', gap: 8 }}>
+                      {/* Return + Payment (Cash payment inputs ONLY for Cash Bills; Credit payments come strictly from Day Book!) */}
+                      <div style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'grid', gridTemplateColumns: isCashRow4 ? '1fr 1fr 1fr 0.85fr' : '1fr', gap: 8 }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--red)', marginBottom: 3 }}>↩️ Wapsi (Ret)</label>
                           <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700, color: retAmt > 0 ? 'var(--red)' : undefined }} value={retAmt || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ return_amount: e.target.value })} />
                         </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>💵 Cash Paid</label>
-                          <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }} value={pCash || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ paid_cash: e.target.value })} />
-                        </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>🏦 Online Paid</label>
-                          <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }} value={pOnline || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ paid_online: e.target.value })} />
-                        </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>Online Ref</label>
-                          <input className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem' }} value={pRef} placeholder="M/MR/MA" disabled={isBusy || isSaved} onChange={(e) => updateRow(r.uid, { paid_online_ref: e.target.value })} />
-                        </div>
+                        {isCashRow4 && (
+                          <>
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>💵 Cash Paid</label>
+                              <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }} value={pCash || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ paid_cash: e.target.value })} />
+                            </div>
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>🏦 Online Paid</label>
+                              <input type="number" min="0" step="any" className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem', fontWeight: 700 }} value={pOnline || ''} placeholder="0" disabled={isBusy || isSaved} onChange={(e) => updatePartialPayment({ paid_online: e.target.value })} />
+                            </div>
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 3 }}>Online Ref</label>
+                              <input className="form-input" style={{ padding: '5px 7px', fontSize: '0.8rem' }} value={pRef} placeholder="M/MR/MA" disabled={isBusy || isSaved} onChange={(e) => updateRow(r.uid, { paid_online_ref: e.target.value })} />
+                            </div>
+                          </>
+                        )}
                       </div>
+
+                      {!isCashRow4 && (
+                        <div style={{ padding: '7px 10px', borderRadius: 8, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(14,165,233,0.35)', fontSize: '0.73rem', fontWeight: 700, color: '#0284c7' }}>
+                          📒 Credit Party: Bill sirf Sale (+Lene) me post hoga — Payment sirf Day Book se enter/scan karein (Day Book me auto-entry nahi hogi).
+                        </div>
+                      )}
 
                       {hasPartialStanding && (
                         <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', fontSize: '0.76rem', fontWeight: 700, color: '#d97706' }}>

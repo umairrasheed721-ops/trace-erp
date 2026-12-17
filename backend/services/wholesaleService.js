@@ -184,6 +184,14 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
         SUM(
           CASE
             WHEN COALESCE(is_void, 0) = 1 OR COALESCE(is_hold, 0) = 1 THEN 0
+            WHEN bill_category = 'sale' AND payment_terms = 'cash' THEN
+              CASE
+                WHEN (COALESCE(paid_cash, 0) + COALESCE(paid_online, 0)) > 0
+                  THEN MAX(0, total_amount - MIN(total_amount, COALESCE(paid_cash, 0) + COALESCE(paid_online, 0)))
+                WHEN COALESCE(return_amount, 0) > 0
+                  THEN MAX(0, total_amount - MAX(0, total_amount - COALESCE(return_amount, 0)))
+                ELSE 0
+              END
             WHEN payment_terms != 'credit' THEN 0
             WHEN bill_category = 'sale' THEN total_amount
             WHEN bill_category = 'purchase' THEN -total_amount
@@ -499,6 +507,10 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       id, bill_date AS tx_date, created_at,
       'bill' AS source, bill_category, payment_terms,
       bill_number AS ref_no, total_amount AS amount,
+      COALESCE(return_amount, 0) AS return_amount,
+      COALESCE(paid_cash, 0) AS paid_cash,
+      COALESCE(paid_online, 0) AS paid_online,
+      COALESCE(paid_online_ref, '') AS paid_online_ref,
       COALESCE(is_void, 0) AS is_void,
       notes AS description, photo_url, is_verified, created_by
     FROM wholesale_bills
@@ -529,9 +541,23 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
     if (isVoid) {
       label = `${b.bill_category === 'purchase' ? 'Vendor Bill' : 'Sales Bill'} (🚫 VOID)`;
     } else if (b.bill_category === 'sale') {
-      label = b.payment_terms === 'cash' ? 'Sales Bill (Cash)' : 'Sales Bill (Credit)';
       debit = Number(b.amount) || 0;
-      credit = b.payment_terms === 'cash' ? debit : 0;
+      if (b.payment_terms === 'cash') {
+        const pCash = Math.max(0, Number(b.paid_cash) || 0);
+        const pOnline = Math.max(0, Number(b.paid_online) || 0);
+        const pTotal = pCash + pOnline;
+        const retAmt = Math.max(0, Number(b.return_amount) || 0);
+        credit = pTotal > 0 ? Math.min(debit, pTotal) : Math.max(0, debit - retAmt);
+        const modeTag = pCash > 0 && pOnline > 0
+          ? `Cash + Online${b.paid_online_ref ? ` ${b.paid_online_ref}` : ''}`
+          : pOnline > 0
+            ? `Online${b.paid_online_ref ? ` ${b.paid_online_ref}` : ''}`
+            : 'Cash';
+        label = `Sales Bill (${modeTag})`;
+      } else {
+        label = 'Sales Bill (Credit)';
+        credit = 0;
+      }
       impact = debit - credit;
     } else if (b.bill_category === 'purchase') {
       label = b.payment_terms === 'cash' ? 'Vendor Bill (Cash)' : 'Vendor Bill (Credit)';
@@ -1079,16 +1105,13 @@ function createBill(payload, actor = '') {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
 
-  // If a profiled party has a Maal Wapsi (return_amount > 0) or partial payment with standing balance,
-  // record the Sale in Khata ('credit') + linked Sale Return (-return_amount) + Day Book IN (paidCash+paidOnline)
-  // so that Returns, Paid Amount, and Running Balance (RB) all reflect accurately in the party ledger.
-  const hasLedgerSplit = !isVoid && !isHold && Boolean(partyId) && category === 'sale' && (
-    returnAmount > 0 ||
-    ((paidCash > 0 || paidOnline > 0) && (amount - paidCash - paidOnline > 1))
-  );
-  const paymentTerms = hasLedgerSplit ? 'credit' : requestedTerms;
-  if (hasLedgerSplit && requestedTerms === 'cash' && paidCash === 0 && paidOnline === 0 && amount > returnAmount) {
-    paidCash = Math.round((amount - returnAmount) * 100) / 100;
+  // Single-Source-of-Truth Separation:
+  // - Cash Bills stay 'cash': any Cash/Online payment entered on the Cash Bill hits that Party's Ledger directly (NO auto Day Book entry!).
+  // - Credit Bills stay 'credit': ONLY the Sale Bill (+Lene) & linked Return (-Jama) hit Ledger; Credit party payments come strictly from Day Book!
+  const paymentTerms = requestedTerms;
+  if (paymentTerms === 'credit') {
+    paidCash = 0;
+    paidOnline = 0;
   }
 
   const customerPhone = String(payload.customer_phone ?? payload.phone ?? '').trim();
@@ -1111,7 +1134,7 @@ function createBill(payload, actor = '') {
 
   const extraCharges = isVoid ? 0 : Math.max(0, Number(payload.extra_charges) || 0);
   const discountAmount = isVoid ? 0 : Math.max(0, Number(payload.discount_amount) || 0);
-  const paidOnlineRef = String(payload.paid_online_ref || '').trim();
+  const paidOnlineRef = paymentTerms === 'cash' ? String(payload.paid_online_ref || '').trim() : '';
   const extraPhotosJson = JSON.stringify(parseExtraPhotos(payload.extra_photos));
   const res = db.prepare(`
     INSERT INTO wholesale_bills (
@@ -1174,12 +1197,7 @@ function createBill(payload, actor = '') {
     }
   }
 
-  // 💵 Split Payment: Credit bill par jo Cash / Online wahin mila, usay Day Book IN mein sync/merge karo (no duplicate)
-  if (!isVoid && !isHold && partyId && paymentTerms === 'credit' && category === 'sale' && (paidCash > 0 || paidOnline > 0)) {
-    if (paidCash + paidOnline > amount + 1) {
-      throw new Error('Cash + Online payment bill total se zyada nahi ho sakti');
-    }
-  }
+  // Clean up any legacy auto-posted Day Book rows ONLY if bill is voided (Bills NEVER auto-insert into Day Book!)
   syncBillPaymentsWithDayBook({
     billDate,
     billNumber,
@@ -1263,13 +1281,11 @@ function updateBill(id, payload, actor = '') {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
 
-  const hasLedgerSplit = !isVoid && !isHold && Boolean(partyId) && category === 'sale' && (
-    returnAmount > 0 ||
-    ((paidCash > 0 || paidOnline > 0) && (amount - paidCash - paidOnline > 1))
-  );
-  const paymentTerms = hasLedgerSplit ? 'credit' : requestedTerms;
-  if (hasLedgerSplit && requestedTerms === 'cash' && paidCash === 0 && paidOnline === 0 && amount > returnAmount) {
-    paidCash = Math.round((amount - returnAmount) * 100) / 100;
+  // Single-Source-of-Truth Separation: keep requested Cash/Credit terms; Credit party payments come strictly from Day Book
+  const paymentTerms = requestedTerms;
+  if (paymentTerms === 'credit') {
+    paidCash = 0;
+    paidOnline = 0;
   }
 
   const customerPhone = (payload.customer_phone !== undefined || payload.phone !== undefined)
@@ -1286,7 +1302,9 @@ function updateBill(id, payload, actor = '') {
 
   const extraCharges = isVoid ? 0 : (payload.extra_charges !== undefined ? Math.max(0, Number(payload.extra_charges) || 0) : Number(existing.extra_charges || 0));
   const discountAmount = isVoid ? 0 : (payload.discount_amount !== undefined ? Math.max(0, Number(payload.discount_amount) || 0) : Number(existing.discount_amount || 0));
-  const paidOnlineRef = payload.paid_online_ref !== undefined ? String(payload.paid_online_ref || '').trim() : String(existing.paid_online_ref || '');
+  const paidOnlineRef = paymentTerms === 'cash'
+    ? (payload.paid_online_ref !== undefined ? String(payload.paid_online_ref || '').trim() : String(existing.paid_online_ref || ''))
+    : '';
   const nextExtraPhotosJson = payload.extra_photos !== undefined
     ? JSON.stringify(parseExtraPhotos(payload.extra_photos))
     : (existing.extra_photos || '[]');
@@ -1463,119 +1481,21 @@ function extractBillNoFromDayBookText(description, refNo, hasPartyId = false) {
   return '';
 }
 
+// Bills NEVER auto-insert into Day Book (strict separation: Credit payments enter strictly via Day Book; Cash bill payments settle directly on Cash Bill Ledger).
+// Only cleans up legacy auto-posted "Bill #N — ... Paid" rows if a bill is marked VOID.
 function syncBillPaymentsWithDayBook({
   billDate,
   billNumber,
-  partyId,
-  paymentTerms,
-  category,
-  isVoid,
-  isHold,
-  paidCash,
-  paidOnline,
-  onlineRef = ''
-}, actor = '') {
+  isVoid
+}) {
   const cleanNo = String(billNumber || '').trim();
   if (!cleanNo || !billDate) return;
-
-  // If voided, cash bill, or non-sale, remove any auto-posted Day Book rows for this bill (keep Hold payments intact if already collected)
-  if (isVoid || category !== 'sale' || paymentTerms !== 'credit' || !partyId) {
-    if (isVoid || paymentTerms === 'cash') {
-      db.prepare(`
-        DELETE FROM wholesale_daybook
-        WHERE entry_date = ? AND direction = 'in' AND description LIKE ?
-      `).run(billDate, `Bill #${cleanNo} — %Paid%`);
-    }
-    return;
+  if (isVoid) {
+    db.prepare(`
+      DELETE FROM wholesale_daybook
+      WHERE entry_date = ? AND direction = 'in' AND description LIKE ?
+    `).run(billDate, `Bill #${cleanNo} — %Paid%`);
   }
-  if (isHold) return;
-
-  const candidates = db.prepare(`
-    SELECT id, party_id, payment_mode, amount, reference_no, description, seq_no
-    FROM wholesale_daybook
-    WHERE entry_date = ? AND direction = 'in' AND payment_mode IN ('cash', 'online')
-    ORDER BY id ASC
-  `).all(billDate);
-
-  const matchesBillRow = (row, mode) => {
-    if (row.payment_mode !== mode) return false;
-    if (row.party_id && Number(row.party_id) !== Number(partyId)) return false;
-    const extracted = extractBillNoFromDayBookText(row.description, row.reference_no, Boolean(row.party_id));
-    return extracted === cleanNo;
-  };
-
-  // Fallback match when Day Book was scanned FIRST without "Bill #N" written on the line:
-  // match same date + same party + same mode + exact same amount (and not tied to a different Bill #)
-  const matchesUnlinkedDayBookRow = (row, mode, amt) => {
-    if (amt <= 0) return false;
-    if (row.payment_mode !== mode) return false;
-    if (!row.party_id || Number(row.party_id) !== Number(partyId)) return false;
-    if (Math.abs((Number(row.amount) || 0) - amt) >= 0.01) return false;
-    const extracted = extractBillNoFromDayBookText(row.description, row.reference_no, true);
-    if (extracted && extracted !== cleanNo) return false;
-    return true;
-  };
-
-  const syncMode = (mode, rawAmt, modeLabel) => {
-    const amt = Math.round((Number(rawAmt) || 0) * 100) / 100;
-    let matching = candidates.filter((r) => matchesBillRow(r, mode));
-    if (matching.length === 0 && amt > 0) {
-      const unlinked = candidates.filter((r) => matchesUnlinkedDayBookRow(r, mode, amt));
-      if (unlinked.length > 0) matching = [unlinked[0]];
-    }
-    if (amt <= 0) {
-      for (const r of matching) {
-        if (/^Bill #\d+ — .*Paid/i.test(String(r.description || ''))) {
-          db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(r.id);
-        }
-      }
-      return;
-    }
-    if (matching.length > 0) {
-      // Keep the row with a physical register seq_no (or earliest row) and remove extra duplicates
-      const sorted = [...matching].sort((a, b) => {
-        const aReg = !/^Bill #\d+ — .*Paid/i.test(String(a.description || '')) ? 0 : 1;
-        const bReg = !/^Bill #\d+ — .*Paid/i.test(String(b.description || '')) ? 0 : 1;
-        if (aReg !== bReg) return aReg - bReg;
-        return a.id - b.id;
-      });
-      const keep = sorted[0];
-      const existingBankRef = [onlineRef, keep.reference_no, ...sorted.map((s) => s.reference_no)]
-        .map((x) => String(x || '').trim())
-        .find((x) => x && !/^Bill\s*#/i.test(x)) || '';
-      const finalRef = mode === 'online' ? (existingBankRef || `Bill #${cleanNo}`) : `Bill #${cleanNo}`;
-      const finalDesc = mode === 'online'
-        ? `Bill #${cleanNo} — Online Paid${existingBankRef ? ` (${existingBankRef})` : ''}`
-        : `Bill #${cleanNo} — ${modeLabel}`;
-
-      db.prepare(`
-        UPDATE wholesale_daybook
-        SET party_id = ?, entry_type = 'party_payment', amount = ?, reference_no = ?, description = ?
-        WHERE id = ?
-      `).run(partyId, amt, finalRef, finalDesc, keep.id);
-
-      for (let i = 1; i < sorted.length; i++) {
-        db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(sorted[i].id);
-      }
-    } else {
-      const cleanRef = mode === 'online' ? (String(onlineRef || '').trim() || `Bill #${cleanNo}`) : `Bill #${cleanNo}`;
-      const cleanDesc = mode === 'online'
-        ? `Bill #${cleanNo} — Online Paid${onlineRef ? ` (${onlineRef})` : ''}`
-        : `Bill #${cleanNo} — ${modeLabel}`;
-      createDayBookEntry({
-        entry_date: billDate,
-        direction: 'in',
-        payment_mode: mode,
-        amount: amt,
-        party_id: partyId,
-        reference_no: cleanRef,
-        description: cleanDesc
-      }, actor);
-    }
-  };
-
-  syncMode('cash', paidCash, 'Cash Paid');
-  syncMode('online', paidOnline, 'Online Paid');
 }
 
 function deleteBill(id, actor = '') {
@@ -4502,10 +4422,20 @@ function finalizeBill(id, payload = {}, actor = '') {
   const nextFinExtraPhotosJson = payload.extra_photos !== undefined
     ? JSON.stringify(parseExtraPhotos(payload.extra_photos))
     : (existing.extra_photos || '[]');
+  const finPaidCash = paymentTerms === 'cash'
+    ? (payload.paid_cash !== undefined ? Math.max(0, Number(payload.paid_cash) || 0) : Math.max(0, Number(existing.paid_cash) || 0))
+    : 0;
+  const finPaidOnline = paymentTerms === 'cash'
+    ? (payload.paid_online !== undefined ? Math.max(0, Number(payload.paid_online) || 0) : Math.max(0, Number(existing.paid_online) || 0))
+    : 0;
+  const finOnlineRef = paymentTerms === 'cash'
+    ? String(payload.paid_online_ref ?? existing.paid_online_ref ?? '').trim()
+    : '';
   db.prepare(`
     UPDATE wholesale_bills
     SET bill_date = ?, bill_category = ?, payment_terms = ?, party_id = ?, party_snapshot_name = ?,
-        total_amount = ?, return_amount = ?, is_hold = 0, finalized_at = datetime('now', '+5 hours'),
+        total_amount = ?, return_amount = ?, paid_cash = ?, paid_online = ?, paid_online_ref = ?,
+        is_hold = 0, finalized_at = datetime('now', '+5 hours'),
         photo_url = ?, extra_photos = ?, notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -4516,6 +4446,9 @@ function finalizeBill(id, payload = {}, actor = '') {
     partySnapshot,
     Math.round(amount * 100) / 100,
     Math.round(nextReturnAmount * 100) / 100,
+    Math.round(finPaidCash * 100) / 100,
+    Math.round(finPaidOnline * 100) / 100,
+    finOnlineRef,
     String((payload.photo_url !== undefined && payload.photo_url !== '') ? payload.photo_url : (existing.photo_url || '')).trim(),
     nextFinExtraPhotosJson,
     String(payload.notes ?? existing.notes).trim(),
@@ -4526,23 +4459,6 @@ function finalizeBill(id, payload = {}, actor = '') {
   if (nextCategory === 'sale_return' && existing.bill_number) {
     db.prepare(`DELETE FROM wholesale_bills WHERE bill_category = 'sale_return' AND UPPER(TRIM(bill_number)) = UPPER(?)`).run(`${String(existing.bill_number).trim()}-RET`);
   }
-
-  // Split Cash/Online payment if collected on finalization (merges with existing Day Book rows)
-  const paidCash = payload.paid_cash !== undefined ? Math.max(0, Number(payload.paid_cash) || 0) : Math.max(0, Number(existing.paid_cash) || 0);
-  const paidOnline = payload.paid_online !== undefined ? Math.max(0, Number(payload.paid_online) || 0) : Math.max(0, Number(existing.paid_online) || 0);
-  const onlineRef = String(payload.paid_online_ref ?? existing.paid_online_ref ?? '').trim();
-  syncBillPaymentsWithDayBook({
-    billDate,
-    billNumber: existing.bill_number,
-    partyId,
-    paymentTerms,
-    category: nextCategory,
-    isVoid: 0,
-    isHold: 0,
-    paidCash,
-    paidOnline,
-    onlineRef
-  }, actor);
 
   const finalized = db.prepare(`
     SELECT b.*,
