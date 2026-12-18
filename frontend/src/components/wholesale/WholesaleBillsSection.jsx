@@ -12,6 +12,7 @@ import {
 } from './wholesaleHelpers'
 import WholesaleBulkAiScanModal, { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
+import WholesaleSessionBar from './WholesaleSessionBar'
 
 export default function WholesaleBillsSection({
   mode = 'sale', // 'sale' | 'purchase'
@@ -27,7 +28,8 @@ export default function WholesaleBillsSection({
   aiReady = false,
   onRefresh,
   onOpenNewParty,
-  onPreviewPhoto
+  onPreviewPhoto,
+  externalVerifyJump = null
 }) {
   const isSale = mode === 'sale'
   const billNoRef = useRef(null)
@@ -78,6 +80,16 @@ export default function WholesaleBillsSection({
   const [verifyFilter, setVerifyFilter] = useState('all')
   const [photoFilter, setPhotoFilter] = useState('all')
   const [search, setSearch] = useState('')
+
+  useEffect(() => {
+    if (isSale && externalVerifyJump?.filter) {
+      setVerifyFilter(externalVerifyJump.filter)
+      setTermsFilter('all')
+      setPartyFilter('all')
+      setPhotoFilter('all')
+      setSearch('')
+    }
+  }, [isSale, externalVerifyJump])
   const [editingBill, setEditingBill] = useState(null)
   const [viewingItemsBill, setViewingItemsBill] = useState(null)
 
@@ -408,6 +420,18 @@ export default function WholesaleBillsSection({
 
   return (
     <div onPaste={handlePaste}>
+      {/* Hybrid Refresh-Safe Sales Recording Session Timer (Staff, Manager & Super Admin) */}
+      {isSale && (
+        <WholesaleSessionBar
+          workDate={selectedDate}
+          sessionType="sales"
+          token={token}
+          addToast={addToast}
+          isDayClosed={isDayClosed}
+          refreshSignal={bills.length}
+        />
+      )}
+
       {/* Bill Book Sequence Gap & Duplicate Detector Banner (Sales Bills Only) */}
       {isSale && sequenceCheck && sequenceCheck.total_sale_bills > 0 && (
         <div
@@ -988,6 +1012,36 @@ export default function WholesaleBillsSection({
           style={{ maxWidth: 240 }}
         />
       </div>
+
+      {isSale && verifyFilter === 'pending' && (
+        <div
+          style={{
+            marginBottom: 10,
+            padding: '8px 12px',
+            borderRadius: 10,
+            background: 'rgba(245,158,11,0.12)',
+            border: '1px solid rgba(245,158,11,0.42)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            fontSize: '0.8rem'
+          }}
+        >
+          <span style={{ fontWeight: 700, color: '#d97706' }}>
+            ⏳ Sirf Unverified Sale Bills dikh rahe hain ({filtered.length}) — direct verify ya edit kar sakte hain
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setVerifyFilter('all')}
+            style={{ fontSize: '0.72rem', fontWeight: 700 }}
+          >
+            Show All Bills
+          </button>
+        </div>
+      )}
 
       {/* Bills Table */}
       <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>

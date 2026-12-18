@@ -10,6 +10,7 @@ import {
 import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleZoomableImage } from './WholesalePhotoViewer'
+import WholesaleSessionBar from './WholesaleSessionBar'
 
 export default function WholesaleDayBookTab({
   selectedDate,
@@ -367,6 +368,16 @@ export default function WholesaleDayBookTab({
 
   return (
     <div onPaste={handlePaste}>
+      {/* Hybrid Refresh-Safe Day Book Recording Session Timer (Staff, Manager & Super Admin) */}
+      <WholesaleSessionBar
+        workDate={selectedDate}
+        sessionType="daybook"
+        token={token}
+        addToast={addToast}
+        isDayClosed={isDayClosed}
+        refreshSignal={entries.length}
+      />
+
       {/* Summary Totals Strip (Super Admin & Manager) */}
       {(isAdmin || isSuperAdmin) && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, marginBottom: 16 }}>

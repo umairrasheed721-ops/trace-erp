@@ -15,6 +15,7 @@ const router = express.Router();
 const { db } = require('../db');
 const svc = require('../services/wholesaleService');
 const driveSvc = require('../services/wholesaleDriveService');
+const workSessionSvc = require('../services/wholesaleWorkSessionService');
 
 function resolveActor(req) {
   return req.user?.username || req.user?.name || req.user?.email || 'Operator';
@@ -235,7 +236,17 @@ router.post('/ai-settings/test', async (req, res) => {
 
 router.post('/bills/ai-scan', async (req, res) => {
   try {
-    const data = await svc.scanHandwrittenBill(req.body || {});
+    const body = req.body || {};
+    if (!body.category || body.category === 'sale' || body.category === 'sale_return') {
+      workSessionSvc.recordAutoActivity({
+        work_date: body.bill_date || body.date || svc.todayPkt(),
+        session_type: 'sales',
+        operator_username: resolveActor(req),
+        operator_role: req.user?.role || 'staff',
+        itemsDelta: 0
+      });
+    }
+    const data = await svc.scanHandwrittenBill(body);
     res.json({ success: true, data });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -244,7 +255,15 @@ router.post('/bills/ai-scan', async (req, res) => {
 
 router.post('/daybook/ai-scan', async (req, res) => {
   try {
-    const data = await svc.scanDayBookRegister(req.body || {});
+    const body = req.body || {};
+    workSessionSvc.recordAutoActivity({
+      work_date: body.entry_date || body.date || svc.todayPkt(),
+      session_type: 'daybook',
+      operator_username: resolveActor(req),
+      operator_role: req.user?.role || 'staff',
+      itemsDelta: 0
+    });
+    const data = await svc.scanDayBookRegister(body);
     res.json({ success: true, data });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -309,6 +328,10 @@ router.delete('/ai-aliases', (req, res) => {
 
 function isAdminUser(req) {
   return req.user?.role === 'admin';
+}
+
+function isManagerOrAdmin(req) {
+  return req.user?.role === 'admin' || req.user?.role === 'manager';
 }
 
 // ── Daily Cross-Check Summary, Analytics & Audit Logs ────────────────────────
@@ -538,6 +561,15 @@ router.get('/bills', (req, res) => {
 router.post('/bills', (req, res) => {
   try {
     const data = svc.createBill(req.body || {}, resolveActor(req));
+    if (data && (data.bill_category === 'sale' || data.bill_category === 'sale_return')) {
+      workSessionSvc.recordAutoActivity({
+        work_date: data.bill_date || req.body?.bill_date || svc.todayPkt(),
+        session_type: 'sales',
+        operator_username: resolveActor(req),
+        operator_role: req.user?.role || 'staff',
+        itemsDelta: 1
+      });
+    }
     res.json({ success: true, data, message: 'Bill save ho gaya' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -556,6 +588,15 @@ router.put('/bills/:id', (req, res) => {
 router.post('/bills/:id/finalize', (req, res) => {
   try {
     const data = svc.finalizeBill(req.params.id, req.body || {}, resolveActor(req));
+    if (data && (data.bill_category === 'sale' || data.bill_category === 'sale_return')) {
+      workSessionSvc.recordAutoActivity({
+        work_date: data.bill_date || svc.todayPkt(),
+        session_type: 'sales',
+        operator_username: resolveActor(req),
+        operator_role: req.user?.role || 'staff',
+        itemsDelta: 1
+      });
+    }
     res.json({ success: true, data, message: `✅ Bill #${data.bill_number} finalize ho kar Khate mein post ho gaya!` });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -569,7 +610,8 @@ router.get('/bill-book-tracker', (req, res) => {
       toNo: req.query.to || '',
       fromDate: req.query.from_date || '',
       toDate: req.query.to_date || '',
-      allDates: req.query.all_dates === '1'
+      allDates: req.query.all_dates === '1',
+      includeSessionTimings: isManagerOrAdmin(req)
     });
     res.json({ success: true, data });
   } catch (err) {
@@ -631,6 +673,13 @@ router.get('/daybook', (req, res) => {
 router.post('/daybook', (req, res) => {
   try {
     const data = svc.createDayBookEntry(req.body || {}, resolveActor(req));
+    workSessionSvc.recordAutoActivity({
+      work_date: data?.entry_date || req.body?.entry_date || svc.todayPkt(),
+      session_type: 'daybook',
+      operator_username: resolveActor(req),
+      operator_role: req.user?.role || 'staff',
+      itemsDelta: 1
+    });
     res.json({ success: true, data, message: 'Day Book entry save ho gayi' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -762,6 +811,116 @@ router.post('/day-close/reopen', (req, res) => {
     res.json({ success: true, data, message: 'Day dubara open ho gaya hai' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ── Team Work Sessions (Sales & Day Book Duration Tracking + Performance Dashboard) ──
+router.get('/work-sessions/active', (req, res) => {
+  try {
+    const data = workSessionSvc.getActiveSessions({
+      work_date: req.query.date || svc.todayPkt(),
+      operator_username: resolveActor(req)
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/work-sessions/start', (req, res) => {
+  try {
+    const body = req.body || {};
+    const data = workSessionSvc.startOrResumeSession({
+      work_date: body.work_date || body.date || svc.todayPkt(),
+      session_type: body.session_type || 'sales',
+      operator_username: resolveActor(req),
+      operator_role: req.user?.role || 'staff',
+      start_mode: body.start_mode === 'auto' ? 'auto' : 'manual'
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/work-sessions/heartbeat', (req, res) => {
+  try {
+    const body = req.body || {};
+    const data = workSessionSvc.heartbeatSession({
+      id: body.id,
+      work_date: body.work_date || body.date || svc.todayPkt(),
+      session_type: body.session_type || 'sales',
+      operator_username: resolveActor(req),
+      idle_seconds: body.idle_seconds || 0
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/work-sessions/pause', (req, res) => {
+  try {
+    const body = req.body || {};
+    const data = workSessionSvc.pauseSession({
+      id: body.id,
+      work_date: body.work_date || body.date || svc.todayPkt(),
+      session_type: body.session_type || 'sales',
+      operator_username: resolveActor(req),
+      reason: body.reason === 'auto_idle' ? 'auto_idle' : 'manual',
+      idle_tail_seconds: body.idle_tail_seconds || 0
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/work-sessions/end', (req, res) => {
+  try {
+    const body = req.body || {};
+    const data = workSessionSvc.endSession({
+      id: body.id,
+      work_date: body.work_date || body.date || svc.todayPkt(),
+      session_type: body.session_type || 'sales',
+      operator_username: resolveActor(req),
+      end_mode: body.end_mode || 'manual'
+    });
+    res.json({ success: true, data, message: 'Session complete aur record ho gaya' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// Super Admin + Manager: per-date session timing summary for Sale Bill Tracker headings
+router.get('/work-sessions/by-date', (req, res) => {
+  try {
+    if (!isManagerOrAdmin(req)) {
+      return res.status(403).json({ success: false, message: 'Timing summary sirf Manager aur Super Admin ke liye hai' });
+    }
+    const data = workSessionSvc.getDateTimingMap({
+      fromDate: req.query.from_date || '',
+      toDate: req.query.to_date || ''
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Super Admin ONLY: Day-Wise Team Performance Mini-Dashboard & Graph
+router.get('/work-sessions/performance', (req, res) => {
+  try {
+    if (!isAdminUser(req)) {
+      return res.status(403).json({ success: false, message: 'Team Performance Dashboard sirf Super Admin ke liye hai' });
+    }
+    const data = workSessionSvc.getTeamPerformanceDashboard({
+      days: Number(req.query.days) || 14,
+      operator: req.query.operator || ''
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 

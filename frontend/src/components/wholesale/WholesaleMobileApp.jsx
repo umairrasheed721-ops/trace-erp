@@ -24,6 +24,8 @@ import { PartyLedgerModal } from './WholesalePartiesTab'
 import WholesaleBulkAiScanModal from './WholesaleBulkAiScanModal'
 import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
 import WholesaleManagerRecoveryTab from './WholesaleManagerRecoveryTab'
+import WholesaleSessionBar from './WholesaleSessionBar'
+import WholesaleTeamPerformancePanel from './WholesaleTeamPerformancePanel'
 import { UiIcon } from '../UiIcon'
 
 function openMobileWhatsApp(rawPhone, messageText, addToast) {
@@ -89,6 +91,13 @@ export default function WholesaleMobileApp({
   useEffect(() => {
     if (externalTabJump?.tab) {
       setMTab(externalTabJump.tab)
+      if (externalTabJump.tab === 'bills') {
+        setBillMode('sale')
+        setBillSearch('')
+        if (externalTabJump.verifyFilter) {
+          setBillVerifyFilter(externalTabJump.verifyFilter)
+        }
+      }
     }
   }, [externalTabJump])
 
@@ -187,6 +196,7 @@ export default function WholesaleMobileApp({
   // Sub-tab & Filter States
   const [billMode, setBillMode] = useState('sale') // 'sale' | 'purchase'
   const [billSearch, setBillSearch] = useState('')
+  const [billVerifyFilter, setBillVerifyFilter] = useState('all') // 'all' | 'pending' | 'verified'
   const [dbDirFilter, setDbDirFilter] = useState('all') // 'all' | 'in' | 'out' | 'cash' | 'online'
   const [dbSearch, setDbSearch] = useState('')
   const [partySearch, setPartySearch] = useState('')
@@ -245,17 +255,28 @@ export default function WholesaleMobileApp({
     () => bills.filter((b) => (b.bill_category === 'purchase' || b.bill_category === 'purchase_return') && !b.is_void),
     [bills]
   )
+  const pendingSalesCount = useMemo(
+    () => salesBills.filter((b) => !b.is_hold && !(b.is_verified || b.verified_by)).length,
+    [salesBills]
+  )
   const activeBills = useMemo(() => {
-    const list = billMode === 'sale' ? salesBills : vendorBills
+    let list = billMode === 'sale' ? salesBills : vendorBills
+    if (billMode === 'sale' && isSuperAdmin && billVerifyFilter !== 'all') {
+      list = list.filter((b) => {
+        if (b.is_hold) return false
+        const ver = Boolean(b.is_verified || b.verified_by)
+        return billVerifyFilter === 'verified' ? ver : !ver
+      })
+    }
     if (!billSearch.trim()) return list
     return list.filter((b) =>
       matchesSmartSearch([b.bill_number, b.party_name, b.party_city, b.party_phone, b.notes], billSearch)
     )
-  }, [billMode, salesBills, vendorBills, billSearch])
+  }, [billMode, salesBills, vendorBills, billSearch, billVerifyFilter, isSuperAdmin])
 
   // Series gap detection for Sales Bills (includes void bills in existing set so VOID #4707 is never flagged as missing)
   const { missingSaleSerials, billsWithGaps } = useMemo(() => {
-    if (billMode !== 'sale' || billSearch.trim()) {
+    if (billMode !== 'sale' || billSearch.trim() || (isSuperAdmin && billVerifyFilter !== 'all')) {
       return { missingSaleSerials: [], billsWithGaps: activeBills }
     }
     const allSaleNumbers = new Set()
@@ -1237,6 +1258,15 @@ export default function WholesaleMobileApp({
                 <UiIcon name="chevronRight" size={16} style={{ color: inkMuted }} />
               </button>
             </div>
+
+            {/* Super Admin Only: Day-Wise Team Session Performance Mini-Dashboard & 14-Day Graph */}
+            {isSuperAdmin && (
+              <WholesaleTeamPerformancePanel
+                token={token}
+                addToast={addToast}
+                compact
+              />
+            )}
           </div>
         )}
 
@@ -1277,6 +1307,19 @@ export default function WholesaleMobileApp({
                 )
               })}
             </div>
+
+            {/* Hybrid Refresh-Safe Sales Recording Session Timer */}
+            {billMode === 'sale' && (
+              <WholesaleSessionBar
+                workDate={selectedDate}
+                sessionType="sales"
+                token={token}
+                addToast={addToast}
+                isDayClosed={isDayClosed}
+                compact
+                refreshSignal={salesBills.length}
+              />
+            )}
 
             {/* Action Buttons Row (1 Primary + Secondary controls) */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -1378,6 +1421,39 @@ export default function WholesaleMobileApp({
                 }}
               />
             </div>
+
+            {/* Super Admin Verification Filter Chips (Sale Book Only) */}
+            {isSuperAdmin && billMode === 'sale' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {[
+                  { id: 'all', label: `All (${salesBills.length})` },
+                  { id: 'pending', label: `Unverified (${pendingSalesCount})`, warn: pendingSalesCount > 0 },
+                  { id: 'verified', label: `Verified (${Math.max(0, salesBills.length - pendingSalesCount)})` }
+                ].map((chip) => {
+                  const active = billVerifyFilter === chip.id
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setBillVerifyFilter(chip.id)}
+                      style={{
+                        height: 28,
+                        padding: '0 10px',
+                        borderRadius: 7,
+                        border: active ? 'none' : `1px solid ${chip.warn ? 'rgba(245,158,11,0.45)' : borderCol}`,
+                        background: active ? (chip.id === 'pending' ? semAmber : inkPrimary) : cardBg,
+                        color: active ? (chip.id === 'pending' ? '#171717' : cardBg) : (chip.warn ? semAmber : inkSecondary),
+                        fontSize: 12,
+                        fontWeight: active ? 600 : 500,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {chip.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
 
             {missingSaleSerials.length > 0 && (
               <div
@@ -1702,6 +1778,17 @@ export default function WholesaleMobileApp({
         {/* ══════════════════ TAB 3: DAY BOOK ══════════════════ */}
         {mTab === 'daybook' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Hybrid Refresh-Safe Day Book Recording Session Timer */}
+            <WholesaleSessionBar
+              workDate={selectedDate}
+              sessionType="daybook"
+              token={token}
+              addToast={addToast}
+              isDayClosed={isDayClosed}
+              compact
+              refreshSignal={daybookEntries.length}
+            />
+
             {/* Summary Strip (Super Admin sees Rs totals, Staff sees counts only) */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.28)', borderRadius: 11, padding: '10px 12px' }}>

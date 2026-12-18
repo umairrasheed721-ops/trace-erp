@@ -27,6 +27,7 @@ import { WholesalePhotoLightbox } from '../components/wholesale/WholesalePhotoVi
 import WholesaleMobileApp from '../components/wholesale/WholesaleMobileApp'
 import WholesaleManagerRecoveryTab from '../components/wholesale/WholesaleManagerRecoveryTab'
 import WholesaleUnverifiedDatesModal from '../components/wholesale/WholesaleUnverifiedDatesModal'
+import WholesaleTeamPerformancePanel from '../components/wholesale/WholesaleTeamPerformancePanel'
 
 export default function WholesaleManager() {
   const { token, user, addToast } = useApp()
@@ -75,6 +76,7 @@ export default function WholesaleManager() {
   const [quickLedgerPartyId, setQuickLedgerPartyId] = useState(null)
   const [unverifiedQueueMeta, setUnverifiedQueueMeta] = useState(null)
   const [mobileTabJump, setMobileTabJump] = useState(null)
+  const [desktopBillFilterJump, setDesktopBillFilterJump] = useState(null)
 
   // Global Ctrl+K / Cmd+K shortcut for instant Quick Party Finder
   useEffect(() => {
@@ -671,6 +673,14 @@ export default function WholesaleManager() {
               </div>
             </div>
           </div>
+
+          {/* Super Admin Only: Day-Wise Team Session Performance Mini-Dashboard & 14-Day Graph */}
+          {isSuperAdmin && (
+            <WholesaleTeamPerformancePanel
+              token={token}
+              addToast={addToast}
+            />
+          )}
         </div>
       )}
 
@@ -695,6 +705,7 @@ export default function WholesaleManager() {
             onCreated
           })}
           onPreviewPhoto={openLightbox}
+          externalVerifyJump={desktopBillFilterJump}
         />
       )}
 
@@ -718,6 +729,7 @@ export default function WholesaleManager() {
             onCreated
           })}
           onPreviewPhoto={openLightbox}
+          externalVerifyJump={desktopBillFilterJump}
         />
       )}
 
@@ -740,6 +752,7 @@ export default function WholesaleManager() {
             onCreated
           })}
           onPreviewPhoto={openLightbox}
+          externalVerifyJump={desktopBillFilterJump}
         />
       )}
 
@@ -887,22 +900,25 @@ export default function WholesaleManager() {
         />
       )}
 
-      {/* Unverified Dates List View Modal with 1-Tap Quickies (Desktop + Mobile Parity) */}
+      {/* Unverified Dates List View Modal with Inline Pending Bills & 1-Tap Quickies (Desktop + Mobile Parity) */}
       {showUnverifiedModal && isSuperAdmin && (
         <WholesaleUnverifiedDatesModal
           token={token}
           addToast={addToast}
           onClose={() => setShowUnverifiedModal(false)}
-          onJumpToDate={(dt, target) => {
+          onJumpToDate={(dt, target, opts = {}) => {
             setSelectedDate(dt)
+            const vf = opts?.verifyFilter || ''
             if (showMobileApp) {
-              setMobileTabJump({ tab: target === 'daybook' ? 'daybook' : 'bills', ts: Date.now() })
+              setMobileTabJump({ tab: target === 'daybook' ? 'daybook' : 'bills', verifyFilter: vf, ts: Date.now() })
             } else {
               setActiveTab(target === 'daybook' ? 'daybook' : 'sales')
+              if (vf) setDesktopBillFilterJump({ filter: vf, ts: Date.now() })
             }
           }}
           onReopenDay={handleReopenDay}
           onVerifiedAny={refreshAll}
+          onPreviewPhoto={openLightbox}
         />
       )}
 

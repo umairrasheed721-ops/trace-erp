@@ -20,7 +20,8 @@ export default function WholesaleUnverifiedDatesModal({
   onClose,
   onJumpToDate,
   onReopenDay,
-  onVerifiedAny
+  onVerifiedAny,
+  onPreviewPhoto
 }) {
   const { theme } = useApp()
   const isDark = theme === 'dark'
@@ -30,6 +31,7 @@ export default function WholesaleUnverifiedDatesModal({
   const [data, setData] = useState(null)
   const [filter, setFilter] = useState('all') // 'all' | 'open' | 'closed'
   const [busyKey, setBusyKey] = useState('')
+  const [expandedDates, setExpandedDates] = useState(() => new Set())
 
   const baseBg = isDark ? '#141415' : '#fafafa'
   const cardBg = isDark ? '#19191b' : '#ffffff'
@@ -40,13 +42,19 @@ export default function WholesaleUnverifiedDatesModal({
   const inkMuted = isDark ? '#85858b' : '#737373'
   const semGreen = isDark ? '#4cc38a' : '#16a34a'
   const semAmber = isDark ? '#f59e0b' : '#b45309'
+  const semRed = isDark ? '#f26b6b' : '#dc2626'
   const fontMono = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
 
   const loadQueue = useCallback(async () => {
     setLoading(true)
     try {
       const res = await wsFetch('/unverified-dates', { token })
-      setData(res?.data || { total_dates: 0, total_unverified_bills: 0, total_unverified_entries: 0, dates: [] })
+      const payload = res?.data || { total_dates: 0, total_unverified_bills: 0, total_unverified_entries: 0, dates: [] }
+      setData(payload)
+      // Auto-expand inline pending bills when <= 3 dates so user can act immediately without extra taps
+      if (Array.isArray(payload.dates) && payload.dates.length > 0 && payload.dates.length <= 3) {
+        setExpandedDates(new Set(payload.dates.map((d) => d.date)))
+      }
     } catch (err) {
       addToast?.(err.message || 'Unverified sale dates load nahi ho sakin', 'error')
     } finally {
@@ -74,6 +82,15 @@ export default function WholesaleUnverifiedDatesModal({
     })
   }, [dates, filter])
 
+  const toggleExpand = (dt) => {
+    setExpandedDates((prev) => {
+      const next = new Set(prev)
+      if (next.has(dt)) next.delete(dt)
+      else next.add(dt)
+      return next
+    })
+  }
+
   const handleVerifySaleBills = async (row) => {
     if (!window.confirm(`${fmtDate(row.date)} ke tamam ${row.unverified_bills} pending Sale Book bills ko Super Admin Verified mark karein?`)) return
 
@@ -85,25 +102,39 @@ export default function WholesaleUnverifiedDatesModal({
         token,
         body: { date: row.date }
       })
-      const changed = res?.data?.bills_verified || 0
-      addToast?.(`${fmtDate(row.date)}: ${changed} Sale Book bills verified mark ho gaye`, 'success')
+      const d = res?.data || {}
+      addToast?.(`🛡️ ${fmtDate(row.date)} — ${d.bills_verified || 0} Sale Book bill(s) verified!`, 'success')
       await loadQueue()
-      if (typeof onVerifiedAny === 'function') await onVerifiedAny()
+      if (typeof onVerifiedAny === 'function') onVerifiedAny()
     } catch (err) {
-      addToast?.(err.message, 'error')
+      addToast?.(err.message || 'Verify fail ho gaya', 'error')
+    } finally {
+      setBusyKey('')
+    }
+  }
+
+  const handleVerifySingleBill = async (bill) => {
+    const key = `bill:${bill.id}`
+    setBusyKey(key)
+    try {
+      await wsFetch(`/bills/${bill.id}/verify`, { method: 'PUT', token })
+      addToast?.(`🛡️ Bill #${bill.bill_number} verified!`, 'success')
+      await loadQueue()
+      if (typeof onVerifiedAny === 'function') onVerifiedAny()
+    } catch (err) {
+      addToast?.(err.message || 'Bill verify fail ho gaya', 'error')
     } finally {
       setBusyKey('')
     }
   }
 
   const handleReopenRow = async (row) => {
-    if (!onReopenDay) return
-    setBusyKey(`${row.date}:reopen`)
+    if (typeof onReopenDay !== 'function') return
+    const key = `${row.date}:reopen`
+    setBusyKey(key)
     try {
       const ok = await onReopenDay(row.date)
-      if (ok !== false) {
-        await loadQueue()
-      }
+      if (ok) await loadQueue()
     } finally {
       setBusyKey('')
     }
@@ -131,10 +162,11 @@ export default function WholesaleUnverifiedDatesModal({
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 1340,
-        background: 'rgba(0,0,0,0.72)',
+        zIndex: 9995,
+        background: 'rgba(0,0,0,0.62)',
+        backdropFilter: 'blur(3px)',
         display: 'flex',
-        alignItems: isMobile ? 'stretch' : 'center',
+        alignItems: isMobile ? 'flex-end' : 'center',
         justifyContent: 'center',
         padding: isMobile ? 0 : 16
       }}
@@ -143,29 +175,25 @@ export default function WholesaleUnverifiedDatesModal({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: isMobile ? '100%' : 640,
-          height: isMobile ? '100dvh' : 'auto',
-          maxHeight: isMobile ? '100dvh' : '88vh',
+          maxWidth: isMobile ? '100%' : 700,
+          height: isMobile ? '92dvh' : 'auto',
+          maxHeight: isMobile ? '92dvh' : '88vh',
           background: baseBg,
-          color: inkPrimary,
-          border: isMobile ? 'none' : `1px solid ${borderCol}`,
-          borderRadius: isMobile ? 0 : 16,
+          border: `1px solid ${borderCol}`,
+          borderRadius: isMobile ? '16px 16px 0 0' : 14,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
-          fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
+          boxShadow: '0 24px 64px rgba(0,0,0,0.45)'
         }}
       >
-        {/* Top Bar */}
+        {/* Header */}
         <div
           style={{
             flexShrink: 0,
             background: cardBg,
             borderBottom: `1px solid ${borderCol}`,
-            paddingTop: isMobile ? 'max(12px, env(safe-area-inset-top))' : 14,
-            paddingBottom: 12,
-            paddingLeft: 16,
-            paddingRight: 16,
+            padding: '12px 16px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -304,6 +332,8 @@ export default function WholesaleUnverifiedDatesModal({
             filteredDates.map((row) => {
               const wk = formatWeekdayShort(row.date)
               const isRowBusy = busyKey.startsWith(`${row.date}:`)
+              const pendingList = Array.isArray(row.pending_bills) ? row.pending_bills : []
+              const isExpanded = expandedDates.has(row.date)
               return (
                 <div
                   key={row.date}
@@ -319,7 +349,10 @@ export default function WholesaleUnverifiedDatesModal({
                   }}
                 >
                   {/* Row Header */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                  <div
+                    onClick={() => toggleExpand(row.date)}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}
+                  >
                     <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span style={{ fontFamily: fontMono, fontSize: 14, fontWeight: 600, color: inkPrimary }}>
@@ -358,35 +391,163 @@ export default function WholesaleUnverifiedDatesModal({
                       </div>
                     </div>
 
-                    <span
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        toggleExpand(row.date)
+                      }}
                       style={{
                         flexShrink: 0,
                         fontFamily: fontMono,
                         fontSize: 12,
                         fontWeight: 600,
-                        padding: '3px 8px',
+                        padding: '4px 8px',
                         borderRadius: 6,
                         background: elevBg,
                         border: `1px solid ${borderCol}`,
-                        color: semAmber
+                        color: semAmber,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        cursor: 'pointer'
                       }}
                     >
-                      {row.unverified_bills} left
-                    </span>
+                      <span>{row.unverified_bills} left</span>
+                      <span style={{ fontSize: 10 }}>{isExpanded ? '▴' : '▾'}</span>
+                    </button>
                   </div>
+
+                  {/* Inline Pending Bills Only (Direct working inside modal!) */}
+                  {isExpanded && pendingList.length > 0 && (
+                    <div
+                      style={{
+                        background: baseBg,
+                        border: `1px solid ${borderCol}`,
+                        borderRadius: 10,
+                        padding: 8,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6
+                      }}
+                    >
+                      <div style={{ fontSize: 11, fontWeight: 600, color: inkMuted, display: 'flex', justifyContent: 'space-between', padding: '0 2px' }}>
+                        <span>Sirf Pending Bills ({pendingList.length})</span>
+                        <span>Direct Photo / Verify</span>
+                      </div>
+                      {pendingList.map((pb) => {
+                        const isReturn = pb.bill_category === 'sale_return'
+                        const isBillBusy = busyKey === `bill:${pb.id}`
+                        const hasPhoto = Boolean(pb.photo_url || (pb.all_photos && pb.all_photos.length > 0))
+                        return (
+                          <div
+                            key={pb.id}
+                            style={{
+                              background: cardBg,
+                              border: `1px solid ${borderCol}`,
+                              borderRadius: 8,
+                              padding: '8px 10px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              flexWrap: 'wrap'
+                            }}
+                          >
+                            <div style={{ minWidth: 0, flex: '1 1 170px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span style={{ fontFamily: fontMono, fontSize: 13, fontWeight: 700, color: isReturn ? semRed : inkPrimary }}>
+                                  #{pb.bill_number}
+                                </span>
+                                <span style={{ fontSize: 10, fontWeight: 600, padding: '1px 6px', borderRadius: 5, background: elevBg, color: isReturn ? semRed : pb.payment_terms === 'cash' ? semGreen : semAmber }}>
+                                  {isReturn ? 'Return' : pb.payment_terms === 'cash' ? 'Cash' : 'Credit'}
+                                </span>
+                                <span style={{ fontFamily: fontMono, fontSize: 12, fontWeight: 700, color: isReturn ? semRed : inkPrimary }}>
+                                  {isReturn ? '-' : ''}{fmtRs(pb.total_amount)}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: 12, fontWeight: 600, color: inkPrimary, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {pb.party_name}{pb.party_city ? ` (${pb.party_city})` : ''}
+                              </div>
+                              {pb.notes && (
+                                <div style={{ fontSize: 11, color: inkMuted, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {pb.notes}
+                                </div>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                              {onPreviewPhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() => onPreviewPhoto(
+                                    pb.photo_url || '',
+                                    `Bill #${pb.bill_number} — ${pb.party_name}`,
+                                    pb.all_photos || [],
+                                    { bill: pb, isDayClosed: row.is_day_closed }
+                                  )}
+                                  style={{
+                                    height: 28,
+                                    padding: '0 8px',
+                                    borderRadius: 7,
+                                    border: `1px solid ${borderCol}`,
+                                    background: elevBg,
+                                    color: hasPhoto ? inkPrimary : semAmber,
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  <UiIcon name="camera" size={12} />
+                                  <span>{hasPhoto ? 'Photo' : '+ Photo'}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isBillBusy}
+                                onClick={() => handleVerifySingleBill(pb)}
+                                style={{
+                                  height: 28,
+                                  padding: '0 9px',
+                                  borderRadius: 7,
+                                  border: 'none',
+                                  background: semGreen,
+                                  color: isDark ? '#0b1711' : '#ffffff',
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  cursor: 'pointer',
+                                  opacity: isBillBusy ? 0.6 : 1
+                                }}
+                              >
+                                <UiIcon name="checkCircle" size={12} />
+                                <span>{isBillBusy ? '...' : 'Verify'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
 
                   {/* 1-Tap Sale Book Quickies */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 8, borderTop: `1px solid ${borderCol}` }}>
                     <button
                       type="button"
                       onClick={() => {
-                        onJumpToDate?.(row.date, 'bills')
+                        onJumpToDate?.(row.date, 'bills', { verifyFilter: 'pending' })
                         onClose()
                       }}
-                      style={quickBtn}
+                      style={{ ...quickBtn, borderColor: 'rgba(245,158,11,0.45)', color: semAmber, fontWeight: 600 }}
+                      title="Sales Bills khol kar sirf Unverified / Pending bills dikhaye"
                     >
-                      <UiIcon name="receipt" size={14} style={{ color: inkSecondary }} />
-                      <span>Open Sale Bills</span>
+                      <UiIcon name="receipt" size={14} />
+                      <span>Open Unverified Only ({row.unverified_bills})</span>
                     </button>
                     {row.is_day_closed && onReopenDay && (
                       <button
@@ -414,7 +575,7 @@ export default function WholesaleUnverifiedDatesModal({
                       }}
                     >
                       <UiIcon name="checkCircle" size={14} />
-                      <span>{busyKey === `${row.date}:verify` ? 'Verifying...' : `Verify Bills (${row.unverified_bills})`}</span>
+                      <span>{busyKey === `${row.date}:verify` ? 'Verifying...' : `Verify All (${row.unverified_bills})`}</span>
                     </button>
                   </div>
                 </div>

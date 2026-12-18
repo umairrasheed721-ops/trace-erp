@@ -675,5 +675,38 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #24 (bill+daybook party-amount dedup) failed:', e.message);
     }
+  },
+
+  // 25. Wholesale Team Work Sessions (Sales & Day Book active/paused duration & start->end tracking)
+  (db) => {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wholesale_work_sessions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          work_date TEXT NOT NULL,
+          session_type TEXT NOT NULL CHECK(session_type IN ('sales', 'daybook')),
+          operator_username TEXT NOT NULL DEFAULT '',
+          operator_role TEXT NOT NULL DEFAULT 'staff',
+          status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'paused', 'completed')),
+          started_at TEXT NOT NULL DEFAULT (datetime('now', '+5 hours')),
+          ended_at TEXT DEFAULT '',
+          last_activity_at TEXT NOT NULL DEFAULT (datetime('now', '+5 hours')),
+          paused_at TEXT DEFAULT '',
+          active_seconds INTEGER NOT NULL DEFAULT 0,
+          paused_seconds INTEGER NOT NULL DEFAULT 0,
+          pause_count INTEGER NOT NULL DEFAULT 0,
+          items_recorded INTEGER NOT NULL DEFAULT 0,
+          start_mode TEXT NOT NULL DEFAULT 'manual',
+          end_mode TEXT NOT NULL DEFAULT '',
+          created_at TEXT DEFAULT (datetime('now', '+5 hours')),
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_work_sessions_date_type ON wholesale_work_sessions(work_date, session_type, status);
+        CREATE INDEX IF NOT EXISTS idx_ws_work_sessions_operator ON wholesale_work_sessions(operator_username, status, work_date);
+      `);
+      console.log('✅ [Wholesale Migration #25] Verified wholesale_work_sessions table & indexes.');
+    } catch (e) {
+      console.error('Wholesale Migration #25 (wholesale_work_sessions) failed:', e.message);
+    }
   }
 ];

@@ -4,6 +4,7 @@ import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 import { PartyLedgerModal } from './WholesalePartiesTab'
 import WholesaleDayCloseModal from './WholesaleDayCloseModal'
+import { fmtDurationShort, fmtClockTime } from './WholesaleSessionBar'
 
 export default function WholesaleBillBookTab({
   parties = [],
@@ -27,6 +28,7 @@ export default function WholesaleBillBookTab({
   const [viewLayout, setViewLayout] = useState('date') // 'date' | 'flat'
   const [dateSort, setDateSort] = useState('asc') // 'asc' = Oldest -> Newest (08/12 -> 09/12 -> 10/12), 'desc' = Newest -> Oldest
   const [statusFilter, setStatusFilter] = useState('all') // 'all' | 'hold' | 'missing' | 'void' | 'final' | 'duplicate'
+  const [expandedTimingDate, setExpandedTimingDate] = useState('')
   const [finalizingBill, setFinalizingBill] = useState(null) // bill object
   const [finForm, setFinForm] = useState({
     bill_date: '',
@@ -1276,6 +1278,10 @@ export default function WholesaleBillBookTab({
                 const isDayPartialVerified = vInfo.verifiedCount > 0 && vInfo.verifiedCount < vInfo.verifiableCount
                 const remainingUnverified = Math.max(0, vInfo.verifiableCount - vInfo.verifiedCount)
                 const verifierLabel = Array.from(vInfo.verifiers).join(', ')
+                const timing = (isAdmin || isSuperAdmin) && g.date !== 'unassigned'
+                  ? (data?.session_timings_by_date?.[g.date] || null)
+                  : null
+                const isTimingOpen = expandedTimingDate === g.date
                 return (
                   <div
                     key={g.date}
@@ -1315,6 +1321,39 @@ export default function WholesaleBillBookTab({
                         <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
                           {g.realBillCount} Bills
                         </span>
+
+                        {/* Team Session Timing Strip (Sales · Day Book · Total) — Visible to Super Admin & Manager */}
+                        {timing && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedTimingDate((cur) => (cur === g.date ? '' : g.date))}
+                            title={`Start: ${fmtClockTime(timing.first_start) || '—'} → End: ${fmtClockTime(timing.last_end) || '—'} · Paused: ${fmtDurationShort(timing.paused_seconds)} · Operators: ${(timing.operators || []).join(', ') || '—'} (Click for round breakdown)`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '2px 8px',
+                              borderRadius: 6,
+                              border: `1px solid ${timing.has_live ? 'rgba(34,197,94,0.45)' : 'var(--border)'}`,
+                              background: timing.has_live ? 'rgba(34,197,94,0.1)' : 'var(--bg-surface)',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {timing.has_live && (
+                              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', flexShrink: 0 }} />
+                            )}
+                            <span style={{ color: '#6366f1' }}>Sales {fmtDurationShort(timing.sales_seconds)}</span>
+                            <span style={{ opacity: 0.4 }}>·</span>
+                            <span style={{ color: '#0ea5e9' }}>Day Book {fmtDurationShort(timing.daybook_seconds)}</span>
+                            <span style={{ opacity: 0.4 }}>·</span>
+                            <span style={{ color: 'var(--text-primary)', fontWeight: 800 }}>Total {fmtDurationShort(timing.total_seconds)}</span>
+                            <span style={{ fontSize: '0.62rem', opacity: 0.6 }}>{isTimingOpen ? '▴' : '▾'}</span>
+                          </button>
+                        )}
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.72rem', fontWeight: 700 }}>
@@ -1444,6 +1483,63 @@ export default function WholesaleBillBookTab({
                         })()}
                       </div>
                     </div>
+
+                    {/* Expandable Session Round Breakdown (Start->End, Active vs Paused, Operator) */}
+                    {isTimingOpen && timing && (
+                      <div
+                        style={{
+                          padding: '8px 14px',
+                          background: 'var(--bg-surface)',
+                          borderBottom: '1px solid var(--border)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                          fontSize: '0.72rem'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}>
+                            <span>Wall-Clock: <strong>{fmtClockTime(timing.first_start) || '—'} → {fmtClockTime(timing.last_end) || '—'}</strong></span>
+                            <span>Active: <strong style={{ color: 'var(--green)' }}>{fmtDurationShort(timing.total_seconds)}</strong></span>
+                            <span>Paused: <strong style={{ color: '#f59e0b' }}>{fmtDurationShort(timing.paused_seconds)}</strong></span>
+                            {timing.operators?.length > 0 && (
+                              <span>Team: <strong>{timing.operators.join(', ')}</strong></span>
+                            )}
+                          </div>
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.68rem' }}>
+                            {timing.sales_rounds} Sales · {timing.daybook_rounds} Day Book round(s)
+                          </span>
+                        </div>
+                        {Array.isArray(timing.sessions) && timing.sessions.length > 0 && (
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {timing.sessions.map((sr, sIdx) => (
+                              <div
+                                key={sr.id || sIdx}
+                                style={{
+                                  padding: '4px 8px',
+                                  borderRadius: 6,
+                                  border: '1px solid var(--border)',
+                                  background: 'var(--bg-elevated)',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                                  fontSize: '0.68rem'
+                                }}
+                              >
+                                <span style={{ fontWeight: 800, color: sr.session_type === 'daybook' ? '#0ea5e9' : '#6366f1' }}>
+                                  {sr.session_type === 'daybook' ? 'Day Book' : 'Sales'}
+                                </span>
+                                <span>{fmtClockTime(sr.started_at)} → {sr.status === 'completed' ? fmtClockTime(sr.ended_at || sr.last_activity_at) : sr.status.toUpperCase()}</span>
+                                <strong>{fmtDurationShort(sr.active_seconds)}</strong>
+                                {sr.paused_seconds > 0 && <span style={{ color: '#f59e0b' }}>(+{fmtDurationShort(sr.paused_seconds)} pause)</span>}
+                                <span style={{ color: 'var(--text-muted)' }}>· {sr.operator_username}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* This Date's Bill Cards Grid */}
                     <div style={{ padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 8 }}>

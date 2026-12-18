@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { db, DB_DIR } = require('../db');
 const driveSvc = require('./wholesaleDriveService');
+const workSessionSvc = require('./wholesaleWorkSessionService');
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -3170,6 +3171,50 @@ function listUnverifiedDates({ days = 0 } = {}) {
     if (c.close_date) closedMap.set(c.close_date, c.closed_by || '');
   }
 
+  // Single lightweight query to fetch exact pending unverified Sale Book bills per date (for inline working inside Unverified Dates modal)
+  const pendingBillsByDate = new Map();
+  if (billRows.length > 0) {
+    const pendingRows = db.prepare(`
+      SELECT
+        b.id, b.bill_number, b.bill_date, b.bill_category, b.payment_terms, b.total_amount,
+        b.party_id, COALESCE(p.name, b.party_snapshot_name, 'Walk-in Cash') AS party_name,
+        COALESCE(p.city, '') AS party_city, COALESCE(p.phone, b.customer_phone, '') AS party_phone,
+        b.photo_url, b.extra_photos, b.notes, b.created_by, b.is_verified
+      FROM wholesale_bills b
+      LEFT JOIN wholesale_parties p ON p.id = b.party_id
+      ${billWhere.replace(/bill_/g, 'b.bill_').replace(/is_void/g, 'b.is_void').replace(/is_hold/g, 'b.is_hold')}
+        AND COALESCE(b.is_verified, 0) = 0
+      ORDER BY b.bill_date DESC, CAST(b.bill_number AS INTEGER) ASC, b.id ASC
+    `).all(...(cutoffDate ? [cutoffDate] : []));
+
+    for (const pb of pendingRows) {
+      let extra = [];
+      try {
+        const parsed = JSON.parse(pb.extra_photos || '[]');
+        if (Array.isArray(parsed)) extra = parsed.filter(Boolean);
+      } catch (_) {}
+      const allPhotos = [pb.photo_url, ...extra].filter(Boolean);
+      const item = {
+        id: pb.id,
+        bill_number: pb.bill_number,
+        bill_date: pb.bill_date,
+        bill_category: pb.bill_category,
+        payment_terms: pb.payment_terms,
+        total_amount: Math.round((Number(pb.total_amount) || 0) * 100) / 100,
+        party_id: pb.party_id,
+        party_name: pb.party_name,
+        party_city: pb.party_city,
+        party_phone: pb.party_phone,
+        photo_url: pb.photo_url || '',
+        all_photos: allPhotos,
+        notes: pb.notes || '',
+        created_by: pb.created_by || ''
+      };
+      if (!pendingBillsByDate.has(pb.bill_date)) pendingBillsByDate.set(pb.bill_date, []);
+      pendingBillsByDate.get(pb.bill_date).push(item);
+    }
+  }
+
   let totalUnverifiedBills = 0;
   const dates = billRows
     .filter((r) => Boolean(r.dt))
@@ -3187,7 +3232,8 @@ function listUnverifiedDates({ days = 0 } = {}) {
         unverified_daybook: 0,
         total_unverified: unv,
         is_day_closed: closedMap.has(r.dt),
-        closed_by: closedMap.get(r.dt) || ''
+        closed_by: closedMap.get(r.dt) || '',
+        pending_bills: pendingBillsByDate.get(r.dt) || []
       };
     });
 
@@ -3438,6 +3484,9 @@ function closeDay(payload, actor = '', { isAdmin = true } = {}) {
     notes,
     actor
   );
+
+  // Auto-finalize any active/paused team work sessions for this closed business date
+  workSessionSvc.autoFinalizeDateSessions(d, 'auto_day_close');
 
   return getDayCloseInfo(d, { actor, includeZero, isAdmin });
 }
@@ -4664,7 +4713,7 @@ function finalizeBill(id, payload = {}, actor = '') {
   return attachLineItemsToBills([finalized])[0];
 }
 
-function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toDate = '', allDates = false } = {}) {
+function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toDate = '', allDates = false, includeSessionTimings = false } = {}) {
   const today = todayPkt();
   const rawRows = db.prepare(`
     SELECT b.*,
@@ -4849,8 +4898,19 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
   const closedRows = db.prepare(`SELECT close_date FROM wholesale_day_closings WHERE status = 'closed'`).all();
   const closedDates = closedRows.map((r) => r.close_date).filter(Boolean);
 
+  let sessionTimingsByDate = {};
+  if (includeSessionTimings) {
+    const slotDates = Array.from(new Set(slots.map((s) => s.group_date).filter((d) => d && /^\d{4}-\d{2}-\d{2}$/.test(d))));
+    sessionTimingsByDate = workSessionSvc.getDateTimingMap({
+      dates: slotDates,
+      fromDate: activeFromDate,
+      toDate: activeToDate
+    });
+  }
+
   return {
     closed_dates: closedDates,
+    session_timings_by_date: sessionTimingsByDate,
     date_range: {
       from_date: activeFromDate,
       to_date: activeToDate,
