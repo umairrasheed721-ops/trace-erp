@@ -232,6 +232,20 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
   }
 
   const today = todayPkt();
+  // Lightweight single-query map of learned AI bill/nickname aliases per party (zero N+1 queries)
+  const aliasMap = new Map();
+  try {
+    const aliasRows = db.prepare('SELECT party_id, raw_text FROM wholesale_ai_aliases ORDER BY hit_count DESC, id DESC').all();
+    for (const ar of aliasRows) {
+      const pid = Number(ar.party_id);
+      const txt = String(ar.raw_text || '').trim();
+      if (!pid || !txt) continue;
+      if (!aliasMap.has(pid)) aliasMap.set(pid, []);
+      const list = aliasMap.get(pid);
+      if (list.length < 12 && !list.includes(txt)) list.push(txt);
+    }
+  } catch (_) {}
+
   let rows = db.prepare(sql).all(...params).map((r) => {
     const netBalance = Math.round(((Number(r.signed_opening) || 0) + (Number(r.bill_impact) || 0) + (Number(r.daybook_impact) || 0)) * 100) / 100;
     const lastActivity = [r.last_bill_date, r.last_payment_date].filter(Boolean).sort().pop() || '';
@@ -240,6 +254,7 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
 
     return {
       ...r,
+      aliases: aliasMap.get(Number(r.id)) || [],
       net_balance: netBalance,
       balance_status: netBalance > 0.01 ? 'receivable' : netBalance < -0.01 ? 'payable' : 'settled',
       abs_balance: Math.abs(netBalance),
@@ -271,14 +286,53 @@ function listParties({ type = 'all', search = '', includeInactive = false, upToD
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase()
         .replace(/['’`]/g, '')
-        .replace(/[-_—–./(),]+/g, ' ')
+        .replace(/&/g, ' ')
+        .replace(/[-_—–./(),+:;|\\[\]{}]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-    const tokens = normSearch(search).split(' ').filter(Boolean);
+    const phonKey = (w) => {
+      if (!w || /[^\x00-\x7F]/.test(w)) return w;
+      let s = w
+        .replace(/ph/g, 'f').replace(/kh/g, 'k').replace(/gh/g, 'g')
+        .replace(/q/g, 'k').replace(/c(?!h)/g, 'k').replace(/v/g, 'w')
+        .replace(/ee|ei|iy/g, 'i').replace(/oo|ou|uu/g, 'u').replace(/aa/g, 'a')
+        .replace(/y/g, 'i').replace(/(.)\1+/g, '$1');
+      if (s.length >= 5 && s.endsWith('e')) s = s.slice(0, -1);
+      return s;
+    };
+    const cityExp = {
+      lhr: ['lahore'], lahore: ['lhr'],
+      isb: ['islamabad'], isl: ['islamabad'], islamabad: ['isb', 'isl'],
+      rwp: ['rawalpindi', 'pindi'], pindi: ['rawalpindi', 'rwp'], rawalpindi: ['rwp', 'pindi'],
+      fsd: ['faisalabad'], faisalabad: ['fsd'],
+      grw: ['gujranwala'], gujranwala: ['grw'],
+      sgi: ['sargodha'], sgd: ['sargodha'], sargodha: ['sgi', 'sgd'],
+      khi: ['karachi'], karachi: ['khi'],
+      mlt: ['multan'], multan: ['mlt'],
+      psh: ['peshawar'], peshawar: ['psh'],
+      skt: ['sialkot', 'shahkot'], sialkot: ['skt'], shahkot: ['skt'],
+      bwp: ['bahawalpur'], bahawalpur: ['bwp'],
+      hyd: ['hyderabad'], hyderabad: ['hyd'],
+      ajk: ['kashmir'], kashmir: ['ajk'],
+      okr: ['okara'], gjr: ['gojra'], jwl: ['jaranwala'], lqp: ['liaqatpur'],
+      atd: ['abbottabad'], swl: ['sahiwal'], ksr: ['kasur'], gjt: ['gujrat']
+    };
+    const normQ = normSearch(search);
+    const tokens = normQ.split(' ').filter(Boolean);
     const qDigits = String(search).replace(/[^\d]/g, '');
     rows = rows.filter((r) => {
-      const hay = normSearch([r.name, r.city, r.phone, r.assigned_manager_name, r.secondary_manager_name].filter(Boolean).join(' '));
-      if (tokens.length > 0 && tokens.every((t) => hay.includes(t))) return true;
+      const aliasStr = Array.isArray(r.aliases) ? r.aliases.join(' ') : '';
+      const hay = normSearch([r.name, r.city, r.phone, r.assigned_manager_name, r.secondary_manager_name, aliasStr].filter(Boolean).join(' '));
+      const hayCompact = hay.replace(/\s+/g, '');
+      const hayPhons = hay.split(' ').filter(Boolean).map(phonKey);
+      if (tokens.length > 0 && tokens.every((t) => {
+        if (hay.includes(t) || (t.length >= 3 && hayCompact.includes(t))) return true;
+        const exp = cityExp[t];
+        if (exp && exp.some((c) => hay.includes(c))) return true;
+        const pk = phonKey(t);
+        if (pk.length >= 3 && hayPhons.some((hp) => hp.startsWith(pk))) return true;
+        return false;
+      })) return true;
       if (qDigits.length >= 4) {
         const pDigits = String(r.phone || '').replace(/[^\d]/g, '');
         if (pDigits.includes(qDigits) || (qDigits.startsWith('03') && pDigits.includes(`92${qDigits.slice(1)}`))) return true;

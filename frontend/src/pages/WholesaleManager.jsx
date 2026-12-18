@@ -12,7 +12,8 @@ import {
 import WholesaleBillsSection from '../components/wholesale/WholesaleBillsSection'
 import WholesaleDayBookTab from '../components/wholesale/WholesaleDayBookTab'
 import WholesaleBillBookTab from '../components/wholesale/WholesaleBillBookTab'
-import WholesalePartiesTab, { PartyFormModal } from '../components/wholesale/WholesalePartiesTab'
+import WholesalePartiesTab, { PartyFormModal, PartyLedgerModal } from '../components/wholesale/WholesalePartiesTab'
+import WholesaleQuickPartyFinderModal from '../components/wholesale/WholesaleQuickPartyFinderModal'
 import WholesaleDayCloseModal from '../components/wholesale/WholesaleDayCloseModal'
 import {
   WholesaleVasooliTab,
@@ -70,8 +71,22 @@ export default function WholesaleManager() {
   const [waMode, setWaModeState] = useState(() => getWaMode())
   const [lightbox, setLightbox] = useState(null) // { photos: string[], index: number, title }
   const [showUnverifiedModal, setShowUnverifiedModal] = useState(false)
+  const [showQuickFinder, setShowQuickFinder] = useState(false)
+  const [quickLedgerPartyId, setQuickLedgerPartyId] = useState(null)
   const [unverifiedQueueMeta, setUnverifiedQueueMeta] = useState(null)
   const [mobileTabJump, setMobileTabJump] = useState(null)
+
+  // Global Ctrl+K / Cmd+K shortcut for instant Quick Party Finder
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+        e.preventDefault()
+        setShowQuickFinder((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // Responsive TRACE Wholesale Mobile App mode (auto on mobile <= 820px, installed PWA standalone, or ?mobile=1)
   const [isMobileViewport, setIsMobileViewport] = useState(() => {
@@ -238,6 +253,7 @@ export default function WholesaleManager() {
           onSwitchToDesktop={() => switchViewMode('desktop')}
           unverifiedQueueMeta={unverifiedQueueMeta}
           onOpenUnverifiedDates={() => setShowUnverifiedModal(true)}
+          onOpenQuickFinder={() => setShowQuickFinder(true)}
           externalTabJump={mobileTabJump}
         />
       ) : (
@@ -373,6 +389,20 @@ export default function WholesaleManager() {
               📱 WA App
             </button>
           </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowQuickFinder(true)}
+            title="Instant Party Search — Naam, City Code (LHR/ISB/SGI), Initials, Phone, ya Alias (Ctrl+K)"
+            style={{
+              borderColor: 'rgba(99,102,241,0.45)',
+              color: '#6366f1',
+              fontWeight: 700
+            }}
+          >
+            🔍 Find Party <span style={{ fontSize: '0.65rem', opacity: 0.72, marginLeft: 3 }}>Ctrl+K</span>
+          </button>
 
           {user?.role === 'admin' && (
             <>
@@ -873,6 +903,32 @@ export default function WholesaleManager() {
           }}
           onReopenDay={handleReopenDay}
           onVerifiedAny={refreshAll}
+        />
+      )}
+
+      {/* Quick Party Finder (Ctrl+K / Top Bar Icon — Desktop + Mobile Parity) */}
+      {showQuickFinder && (
+        <WholesaleQuickPartyFinderModal
+          parties={parties}
+          tallyTemplate={tallyTemplate}
+          addToast={addToast}
+          onClose={() => setShowQuickFinder(false)}
+          onOpenLedger={(pid) => setQuickLedgerPartyId(pid)}
+          onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
+          onAddNewParty={(type, prefill) => setPartyModal({ party: prefill || null, defaultType: type })}
+        />
+      )}
+
+      {/* Global Party Ledger Modal opened from Quick Party Finder */}
+      {quickLedgerPartyId && (
+        <PartyLedgerModal
+          partyId={quickLedgerPartyId}
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          onClose={() => setQuickLedgerPartyId(null)}
+          onPreviewPhoto={openLightbox}
+          onChanged={refreshAll}
         />
       )}
 

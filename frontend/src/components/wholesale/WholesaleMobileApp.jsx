@@ -14,7 +14,10 @@ import {
   shareBillOnWhatsApp,
   wsFetch,
   uploadCompressedPhoto,
-  matchesSmartSearch
+  matchesSmartSearch,
+  rankPartiesBySearch,
+  highlightMatchSegments,
+  recordRecentPartyId
 } from './wholesaleHelpers'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { PartyLedgerModal } from './WholesalePartiesTab'
@@ -70,6 +73,7 @@ export default function WholesaleMobileApp({
   onSwitchToDesktop,
   unverifiedQueueMeta = null,
   onOpenUnverifiedDates = null,
+  onOpenQuickFinder = null,
   externalTabJump = null
 }) {
   const navigate = useNavigate()
@@ -184,6 +188,7 @@ export default function WholesaleMobileApp({
   const [billMode, setBillMode] = useState('sale') // 'sale' | 'purchase'
   const [billSearch, setBillSearch] = useState('')
   const [dbDirFilter, setDbDirFilter] = useState('all') // 'all' | 'in' | 'out' | 'cash' | 'online'
+  const [dbSearch, setDbSearch] = useState('')
   const [partySearch, setPartySearch] = useState('')
   const [partyFilter, setPartyFilter] = useState('all') // 'all' | 'receivable' | 'payable'
   const [partyDayFilter, setPartyDayFilter] = useState('all')
@@ -295,44 +300,38 @@ export default function WholesaleMobileApp({
       if (dbDirFilter === 'out' && e.direction !== 'out') return false
       if (dbDirFilter === 'cash' && e.payment_mode !== 'cash') return false
       if (dbDirFilter === 'online' && e.payment_mode !== 'online' && e.payment_mode !== 'cross') return false
+      if (dbSearch.trim()) {
+        return matchesSmartSearch([e.party_name, e.party_city, e.description, e.reference_no], dbSearch)
+      }
       return true
     })
-  }, [daybookData, dbDirFilter])
+  }, [daybookData, dbDirFilter, dbSearch])
 
   const filteredParties = useMemo(() => {
-    return parties.filter((p) => {
+    const base = parties.filter((p) => {
       const bal = Number(p.net_balance) || 0
       if (partyFilter === 'receivable' && bal <= 0.01) return false
       if (partyFilter === 'payable' && bal >= -0.01) return false
       const vd = String(p.vasooli_day || '').trim()
       if (partyDayFilter === 'flexible' && vd) return false
       if (partyDayFilter !== 'all' && partyDayFilter !== 'flexible' && vd.toLowerCase() !== partyDayFilter.toLowerCase()) return false
-      if (partySearch.trim()) {
-        return matchesSmartSearch(
-          [p.name, p.city, p.phone, p.assigned_manager_name, p.secondary_manager_name, p.vasooli_day],
-          partySearch
-        )
-      }
       return true
     })
+    return rankPartiesBySearch(base, partySearch).map((r) => ({ ...r.party, __searchMeta: r }))
   }, [parties, partyFilter, partyDayFilter, partySearch])
 
   const vasooliParties = vasooliData?.parties || []
   const filteredVasooli = useMemo(() => {
-    return vasooliParties.filter((p) => {
+    const base = vasooliParties.filter((p) => {
       if (vasooliDay === 'all' && vasooliFilter === 'due_today' && !p.is_due_today) return false
       if (vasooliFilter === 'stuck_15' && (Number(p.days_since_payment) || 0) < 15) return false
       const vd = String(p.vasooli_day || '').trim()
       if (vasooliDay === 'flexible' && vd) return false
       if (vasooliDay !== 'all' && vasooliDay !== 'flexible' && vd.toLowerCase() !== vasooliDay.toLowerCase()) return false
-      if (vasooliSearch.trim()) {
-        return matchesSmartSearch(
-          [p.name, p.city, p.phone, p.assigned_manager_name, p.secondary_manager_name, p.vasooli_day],
-          vasooliSearch
-        )
-      }
       return true
     })
+    if (!vasooliSearch.trim()) return base
+    return rankPartiesBySearch(base, vasooliSearch).map((r) => r.party)
   }, [vasooliParties, vasooliFilter, vasooliDay, vasooliSearch])
 
   const vasooliTotalDue = useMemo(
@@ -554,6 +553,17 @@ export default function WholesaleMobileApp({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            {typeof onOpenQuickFinder === 'function' && (
+              <button
+                type="button"
+                onClick={onOpenQuickFinder}
+                aria-label="Quick Party Finder"
+                title="Quick Party Search"
+                style={{ ...topIconBtnStyle, color: inkPrimary }}
+              >
+                <UiIcon name="search" size={16} />
+              </button>
+            )}
             {isSuperAdmin && typeof onOpenUnverifiedDates === 'function' && (unverifiedQueueMeta?.total_dates || 0) > 0 && (
               <button
                 type="button"
@@ -1742,6 +1752,28 @@ export default function WholesaleMobileApp({
               </button>
             </div>
 
+            {/* Day Book Search Bar */}
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input
+                type="search"
+                placeholder="Search party, city (LHR/ISB), detail, ref..."
+                value={dbSearch}
+                onChange={(e) => setDbSearch(e.target.value)}
+                className="form-input"
+                style={{ width: '100%', height: 36, borderRadius: 10, fontSize: '0.82rem', paddingRight: dbSearch ? 30 : 10 }}
+              />
+              {dbSearch && (
+                <button
+                  type="button"
+                  aria-label="Clear daybook search"
+                  onClick={() => setDbSearch('')}
+                  style={{ position: 'absolute', right: 8, border: 'none', background: elevBg, color: inkMuted, borderRadius: 99, width: 20, height: 20, fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
             {/* Filter Chips */}
             <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
               {[
@@ -1889,14 +1921,33 @@ export default function WholesaleMobileApp({
             )}
 
             <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                type="search"
-                placeholder="🔍 Search party name, city, phone..."
-                value={partySearch}
-                onChange={(e) => setPartySearch(e.target.value)}
-                className="form-input"
-                style={{ flex: 1, height: 38, borderRadius: 10, fontSize: '0.84rem' }}
-              />
+              <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  placeholder="Party naam, city (LHR/ISB/SGI), phone, alias..."
+                  value={partySearch}
+                  onChange={(e) => setPartySearch(e.target.value)}
+                  className="form-input"
+                  style={{ width: '100%', height: 38, borderRadius: 10, fontSize: '0.84rem', paddingRight: partySearch ? 62 : 10 }}
+                />
+                {partySearch && (
+                  <div style={{ position: 'absolute', right: 7, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: inkMuted, padding: '1px 5px', borderRadius: 6, background: elevBg }}>
+                      {filteredParties.length}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Clear party search"
+                      onClick={() => setPartySearch('')}
+                      style={{ border: 'none', background: elevBg, color: inkMuted, borderRadius: 99, width: 20, height: 20, fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => onOpenNewParty('customer')}
@@ -1974,7 +2025,29 @@ export default function WholesaleMobileApp({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 900, fontSize: '0.92rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span>{p.name}</span>
+                        <span>
+                          {partySearch.trim()
+                            ? highlightMatchSegments(p.name, partySearch).map((s, si) =>
+                                s.hit ? (
+                                  <mark key={si} style={{ background: 'rgba(99, 102, 241, 0.24)', color: 'inherit', borderRadius: 3, padding: '0 1px' }}>
+                                    {s.text}
+                                  </mark>
+                                ) : (
+                                  <React.Fragment key={si}>{s.text}</React.Fragment>
+                                )
+                              )
+                            : p.name}
+                        </span>
+                        {partySearch.trim() && p.__searchMeta?.fuzzy && (
+                          <span style={{ fontSize: '0.62rem', padding: '1px 5px', borderRadius: 5, background: 'rgba(245,158,11,0.16)', color: '#f59e0b', fontWeight: 700 }}>
+                            Close Match
+                          </span>
+                        )}
+                        {partySearch.trim() && !p.__searchMeta?.fuzzy && p.__searchMeta?.matchedOn === 'alias' && p.__searchMeta?.matchedAlias && (
+                          <span style={{ fontSize: '0.62rem', padding: '1px 5px', borderRadius: 5, background: 'rgba(139,92,246,0.14)', color: '#8b5cf6', fontWeight: 700 }}>
+                            Alias: {p.__searchMeta.matchedAlias}
+                          </span>
+                        )}
                         {onEditParty && (
                           <button
                             type="button"
@@ -1995,7 +2068,19 @@ export default function WholesaleMobileApp({
                         )}
                       </div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                        {p.city || 'No City'} · {p.phone || 'No Phone'}
+                        {p.city
+                          ? (partySearch.trim()
+                              ? highlightMatchSegments(p.city, partySearch).map((s, si) =>
+                                  s.hit ? (
+                                    <mark key={si} style={{ background: 'rgba(99, 102, 241, 0.22)', color: 'inherit', borderRadius: 3, padding: '0 1px' }}>
+                                      {s.text}
+                                    </mark>
+                                  ) : (
+                                    <React.Fragment key={si}>{s.text}</React.Fragment>
+                                  )
+                                )
+                              : p.city)
+                          : 'No City'} · {p.phone || 'No Phone'}
                         {p.vasooli_day ? ` · 📅 ${p.vasooli_day}` : ''}
                         {p.assigned_manager_name ? <span style={{ color: '#a855f7', fontWeight: 700 }}> · 👤 {p.assigned_manager_name}</span> : ''}
                         {p.secondary_manager_name ? <span style={{ color: '#0284c7', fontWeight: 700 }}> · 🤝 {p.secondary_manager_name}</span> : ''}
@@ -2076,7 +2161,10 @@ export default function WholesaleMobileApp({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setLedgerPartyId(p.id)}
+                      onClick={() => {
+                        recordRecentPartyId(p.id)
+                        setLedgerPartyId(p.id)
+                      }}
                       style={{
                         padding: '7px 4px',
                         borderRadius: 8,
@@ -2224,14 +2312,27 @@ export default function WholesaleMobileApp({
               ))}
             </div>
 
-            <input
-              type="search"
-              placeholder="🔍 Search vasooli party..."
-              value={vasooliSearch}
-              onChange={(e) => setVasooliSearch(e.target.value)}
-              className="form-input"
-              style={{ width: '100%', height: 38, borderRadius: 10, fontSize: '0.84rem' }}
-            />
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input
+                type="text"
+                autoComplete="off"
+                placeholder="Search vasooli party, city (LHR/ISB), phone..."
+                value={vasooliSearch}
+                onChange={(e) => setVasooliSearch(e.target.value)}
+                className="form-input"
+                style={{ width: '100%', height: 38, borderRadius: 10, fontSize: '0.84rem', paddingRight: vasooliSearch ? 34 : 10 }}
+              />
+              {vasooliSearch && (
+                <button
+                  type="button"
+                  aria-label="Clear vasooli search"
+                  onClick={() => setVasooliSearch('')}
+                  style={{ position: 'absolute', right: 8, border: 'none', background: elevBg, color: inkMuted, borderRadius: 99, width: 20, height: 20, fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
 
             {vasooliLoading ? (
               <div style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)', fontSize: '0.84rem' }}>⏳ Loading Vasooli schedule...</div>

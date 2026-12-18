@@ -11,8 +11,25 @@ import {
   buildBalanceTallyText,
   DEFAULT_TALLY_TEMPLATE,
   printHtmlDocument,
-  matchesSmartSearch
+  matchesSmartSearch,
+  rankPartiesBySearch,
+  highlightMatchSegments,
+  recordRecentPartyId
 } from './wholesaleHelpers'
+
+function HighlightMatch({ text, query }) {
+  if (!query || !query.trim()) return text
+  const segs = highlightMatchSegments(text, query)
+  return segs.map((s, idx) =>
+    s.hit ? (
+      <mark key={idx} style={{ background: 'rgba(99, 102, 241, 0.24)', color: 'inherit', borderRadius: 3, padding: '0 1px', fontWeight: 800 }}>
+        {s.text}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{s.text}</React.Fragment>
+    )
+  )
+}
 
 export function PartyFormModal({ initialParty, defaultType = 'customer', parties = [], token, addToast, onClose, onSaved }) {
   const isEdit = Boolean(initialParty?.id)
@@ -1668,12 +1685,9 @@ export default function WholesalePartiesTab({
       if (dayFilter !== 'all' && dayFilter !== '__flexible__' && vDay.toLowerCase() !== dayFilter.toLowerCase()) return false
       if (phoneFilter === 'has' && !(p.phone && String(p.phone).trim())) return false
       if (phoneFilter === 'missing' && p.phone && String(p.phone).trim()) return false
-      if (search.trim()) {
-        return matchesSmartSearch([p.name, p.city, p.phone, mName, sName, vDay], search)
-      }
       return true
     })
-    return [...list].sort((a, b) => {
+    const fallbackSort = (a, b) => {
       if (sortBy === 'highest_lene') return (Number(b.net_balance) || 0) - (Number(a.net_balance) || 0)
       if (sortBy === 'highest_cash') return (Number(b.cash_sales_total) || 0) - (Number(a.cash_sales_total) || 0)
       if (sortBy === 'oldest_activity') {
@@ -1682,8 +1696,10 @@ export default function WholesalePartiesTab({
         return da.localeCompare(db)
       }
       return (a.name || '').localeCompare(b.name || '')
-    })
-  }, [parties, filter, cityFilter, managerFilter, phoneFilter, sortBy, search])
+    }
+    const ranked = rankPartiesBySearch(list, search, { fallbackSort })
+    return ranked.map((r) => ({ ...r.party, __searchMeta: r }))
+  }, [parties, filter, cityFilter, managerFilter, dayFilter, phoneFilter, sortBy, search])
 
   const handleDeleteParty = async (party) => {
     if (!window.confirm(`Kya aap "${party.name}" ko delete/archive karna chahte hain?`)) return
@@ -1764,13 +1780,37 @@ export default function WholesalePartiesTab({
             <option value="highest_cash">💵 Highest Cash Worth</option>
             <option value="oldest_activity">🕒 Oldest Activity</option>
           </select>
-          <input
-            className="form-input"
-            placeholder="🔍 Search Party Name, City, Phone..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ minWidth: 210 }}
-          />
+          <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 235 }}>
+            <input
+              className="form-input"
+              placeholder="🔍 Party, city (LHR/ISB/SGI), phone, alias..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && search.trim() && filtered.length === 1) {
+                  e.preventDefault()
+                  recordRecentPartyId(filtered[0].id)
+                  setLedgerPartyId(filtered[0].id)
+                }
+              }}
+              style={{ width: '100%', paddingRight: search ? 62 : 10 }}
+            />
+            {search && (
+              <div style={{ position: 'absolute', right: 6, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', padding: '1px 5px', borderRadius: 6, background: 'var(--bg-elevated)' }}>
+                  {filtered.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearch('')}
+                  style={{ border: 'none', background: 'var(--bg-elevated)', color: 'var(--text-muted)', borderRadius: 99, width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.66rem', cursor: 'pointer', padding: 0 }}
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -1980,7 +2020,10 @@ export default function WholesalePartiesTab({
                       <td style={{ padding: '10px 10px', fontWeight: 700, maxWidth: 210 }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <span
-                            onClick={() => setLedgerPartyId(p.id)}
+                            onClick={() => {
+                              recordRecentPartyId(p.id)
+                              setLedgerPartyId(p.id)
+                            }}
                             title={p.name}
                             style={{
                               display: 'block',
@@ -1993,9 +2036,19 @@ export default function WholesalePartiesTab({
                               textDecorationColor: 'var(--border-bright)'
                             }}
                           >
-                            {p.name}
+                            <HighlightMatch text={p.name} query={search} />
                           </span>
                           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 2 }}>
+                            {search.trim() && p.__searchMeta?.fuzzy && (
+                              <span style={{ fontSize: '0.62rem', background: 'rgba(245,158,11,0.16)', color: '#f59e0b', padding: '1px 5px', borderRadius: 5, fontWeight: 700 }}>
+                                ≈ Close Match
+                              </span>
+                            )}
+                            {search.trim() && !p.__searchMeta?.fuzzy && p.__searchMeta?.matchedOn === 'alias' && p.__searchMeta?.matchedAlias && (
+                              <span style={{ fontSize: '0.62rem', background: 'rgba(139,92,246,0.14)', color: '#8b5cf6', padding: '1px 5px', borderRadius: 5, fontWeight: 700 }}>
+                                Alias: {p.__searchMeta.matchedAlias}
+                              </span>
+                            )}
                             {p.last_activity_date && (
                               <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 400 }}>
                                 Last: {fmtDate(p.last_activity_date)}
@@ -2040,7 +2093,7 @@ export default function WholesalePartiesTab({
                       </td>
                       <td style={{ padding: '10px 8px', color: 'var(--text-secondary)', fontSize: '0.75rem', maxWidth: 150 }}>
                         <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${p.city || ''} ${p.phone || ''}`}>
-                          {p.city || '—'} {p.phone ? `• ${p.phone}` : ''}
+                          {p.city ? <HighlightMatch text={p.city} query={search} /> : '—'} {p.phone ? `• ${p.phone}` : ''}
                         </div>
                       </td>
                       <td style={{ padding: '10px 8px', textAlign: 'right', fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 600, whiteSpace: 'nowrap' }}>

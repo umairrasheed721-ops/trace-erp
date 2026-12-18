@@ -953,12 +953,17 @@ export default function WholesaleBillsSection({
             </button>
           ))}
 
-          <select className="form-input" value={partyFilter} onChange={(e) => setPartyFilter(e.target.value)} style={{ width: 'auto', minWidth: 140, padding: '4px 8px', fontSize: 12 }}>
-            <option value="all">👤 All Parties</option>
-            {parties.map((p) => (
-              <option key={p.id} value={String(p.id)}>{p.name}</option>
-            ))}
-          </select>
+          <WholesalePartySearchSelect
+            parties={parties}
+            value={partyFilter === 'all' ? '' : partyFilter}
+            onChange={(val) => setPartyFilter(val || 'all')}
+            emptyLabel="👤 All Parties"
+            placeholder="Filter party (name/city)..."
+            allowEmpty
+            compact
+            showBalance={false}
+            style={{ flex: '0 1 200px', minWidth: 165, maxWidth: 230 }}
+          />
 
           {isSale && (
             <select className="form-input" value={verifyFilter} onChange={(e) => setVerifyFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
