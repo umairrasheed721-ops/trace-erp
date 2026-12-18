@@ -28,7 +28,7 @@ export default function WholesaleUnverifiedDatesModal({
 
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState(null)
-  const [filter, setFilter] = useState('all') // 'all' | 'bills' | 'daybook' | 'open' | 'closed'
+  const [filter, setFilter] = useState('all') // 'all' | 'open' | 'closed'
   const [busyKey, setBusyKey] = useState('')
 
   const baseBg = isDark ? '#141415' : '#fafafa'
@@ -40,16 +40,15 @@ export default function WholesaleUnverifiedDatesModal({
   const inkMuted = isDark ? '#85858b' : '#737373'
   const semGreen = isDark ? '#4cc38a' : '#16a34a'
   const semAmber = isDark ? '#f59e0b' : '#b45309'
-  const semBlue = isDark ? '#60a5fa' : '#2563eb'
   const fontMono = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
 
   const loadQueue = useCallback(async () => {
     setLoading(true)
     try {
       const res = await wsFetch('/unverified-dates', { token })
-      setData(res?.data || { total_dates: 0, total_unverified_bills: 0, total_unverified_daybook: 0, total_unverified_entries: 0, dates: [] })
+      setData(res?.data || { total_dates: 0, total_unverified_bills: 0, total_unverified_entries: 0, dates: [] })
     } catch (err) {
-      addToast?.(err.message || 'Unverified dates load nahi ho sakin', 'error')
+      addToast?.(err.message || 'Unverified sale dates load nahi ho sakin', 'error')
     } finally {
       setLoading(false)
     }
@@ -63,40 +62,31 @@ export default function WholesaleUnverifiedDatesModal({
 
   const counts = useMemo(() => ({
     all: dates.length,
-    bills: dates.filter((d) => d.unverified_bills > 0).length,
-    daybook: dates.filter((d) => d.unverified_daybook > 0).length,
     open: dates.filter((d) => !d.is_day_closed).length,
     closed: dates.filter((d) => d.is_day_closed).length
   }), [dates])
 
   const filteredDates = useMemo(() => {
     return dates.filter((d) => {
-      if (filter === 'bills') return d.unverified_bills > 0
-      if (filter === 'daybook') return d.unverified_daybook > 0
       if (filter === 'open') return !d.is_day_closed
       if (filter === 'closed') return d.is_day_closed
       return true
     })
   }, [dates, filter])
 
-  const handleVerifyScope = async (row, scope = 'all') => {
-    const scopeLabel = scope === 'bills'
-      ? `${row.unverified_bills} Bills`
-      : scope === 'daybook'
-        ? `${row.unverified_daybook} Day Book entries`
-        : `tamam ${row.total_unverified} entries (Bills + Day Book)`
-    if (!window.confirm(`${fmtDate(row.date)} ki ${scopeLabel} ko Super Admin Verified mark karein?`)) return
+  const handleVerifySaleBills = async (row) => {
+    if (!window.confirm(`${fmtDate(row.date)} ke tamam ${row.unverified_bills} pending Sale Book bills ko Super Admin Verified mark karein?`)) return
 
-    const key = `${row.date}:${scope}`
+    const key = `${row.date}:verify`
     setBusyKey(key)
     try {
       const res = await wsFetch('/verify-date', {
         method: 'POST',
         token,
-        body: { date: row.date, scope }
+        body: { date: row.date }
       })
-      const changed = (res?.data?.bills_verified || 0) + (res?.data?.daybook_verified || 0)
-      addToast?.(`${fmtDate(row.date)}: ${changed} entries verified mark ho gayin`, 'success')
+      const changed = res?.data?.bills_verified || 0
+      addToast?.(`${fmtDate(row.date)}: ${changed} Sale Book bills verified mark ho gaye`, 'success')
       await loadQueue()
       if (typeof onVerifiedAny === 'function') await onVerifiedAny()
     } catch (err) {
@@ -153,7 +143,7 @@ export default function WholesaleUnverifiedDatesModal({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: isMobile ? '100%' : 680,
+          maxWidth: isMobile ? '100%' : 640,
           height: isMobile ? '100dvh' : 'auto',
           maxHeight: isMobile ? '100dvh' : '88vh',
           background: baseBg,
@@ -184,7 +174,7 @@ export default function WholesaleUnverifiedDatesModal({
         >
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 16, fontWeight: 600, color: inkPrimary }}>Unverified dates</span>
+              <span style={{ fontSize: 16, fontWeight: 600, color: inkPrimary }}>Unverified sale dates</span>
               {!loading && (
                 <span
                   style={{
@@ -203,7 +193,7 @@ export default function WholesaleUnverifiedDatesModal({
               )}
             </div>
             <div style={{ fontSize: 12, color: inkMuted, marginTop: 2 }}>
-              {data?.total_unverified_entries || 0} pending ({data?.total_unverified_bills || 0} bills · {data?.total_unverified_daybook || 0} day book)
+              Sale Book only · {data?.total_unverified_bills || 0} sale bills pending verification
             </div>
           </div>
 
@@ -228,7 +218,7 @@ export default function WholesaleUnverifiedDatesModal({
           </div>
         </div>
 
-        {/* Filter Chips (1-Row Swipeable) */}
+        {/* Filter Chips */}
         {!loading && dates.length > 0 && (
           <div
             style={{
@@ -246,8 +236,6 @@ export default function WholesaleUnverifiedDatesModal({
           >
             {[
               { id: 'all', label: 'All', count: counts.all },
-              { id: 'bills', label: 'Bills', count: counts.bills },
-              { id: 'daybook', label: 'Day Book', count: counts.daybook },
               { id: 'open', label: 'Open', count: counts.open },
               { id: 'closed', label: 'Closed', count: counts.closed }
             ].map((chip) => {
@@ -296,7 +284,7 @@ export default function WholesaleUnverifiedDatesModal({
         >
           {loading ? (
             <div style={{ padding: 40, textAlign: 'center', color: inkMuted, fontSize: 13 }}>
-              Loading unverified dates...
+              Loading unverified sale dates...
             </div>
           ) : filteredDates.length === 0 ? (
             <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 12, padding: '36px 20px', textAlign: 'center' }}>
@@ -304,11 +292,11 @@ export default function WholesaleUnverifiedDatesModal({
                 <UiIcon name="checkCircle" size={20} />
               </div>
               <div style={{ fontSize: 15, fontWeight: 600, color: inkPrimary }}>
-                {dates.length === 0 ? 'All dates verified' : 'Is filter mein koi unverified date nahi'}
+                {dates.length === 0 ? 'All sale dates verified' : 'Is filter mein koi unverified date nahi'}
               </div>
               <div style={{ fontSize: 12, color: inkMuted, marginTop: 4 }}>
                 {dates.length === 0
-                  ? 'Har date ki bills aur day book entries verified hain'
+                  ? 'Har date ke Sale Book bills Super Admin verified hain'
                   : 'All tab select kar ke baqi dates dekhein'}
               </div>
             </div>
@@ -322,7 +310,7 @@ export default function WholesaleUnverifiedDatesModal({
                   style={{
                     background: cardBg,
                     border: `1px solid ${borderCol}`,
-                    borderLeft: `3px solid ${row.unverified_bills > 0 ? semAmber : semBlue}`,
+                    borderLeft: `3px solid ${semAmber}`,
                     borderRadius: 12,
                     padding: 12,
                     display: 'flex',
@@ -358,18 +346,10 @@ export default function WholesaleUnverifiedDatesModal({
                         </span>
                       </div>
 
-                      {/* Pending Counts Breakdown */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}>
-                        {row.unverified_bills > 0 && (
-                          <span style={{ color: semAmber, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
-                            {row.unverified_bills}/{row.total_bills} Bills unverified
-                          </span>
-                        )}
-                        {row.unverified_daybook > 0 && (
-                          <span style={{ color: semBlue, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
-                            {row.unverified_daybook}/{row.total_daybook} Day Book unverified
-                          </span>
-                        )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}>
+                        <span style={{ color: semAmber, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+                          {row.unverified_bills}/{row.total_bills} Sale bills unverified
+                        </span>
                         {row.sales_total > 0 && (
                           <span style={{ color: inkMuted, fontFamily: fontMono, fontSize: 11 }}>
                             Sales {fmtRs(row.sales_total)}
@@ -391,60 +371,23 @@ export default function WholesaleUnverifiedDatesModal({
                         color: semAmber
                       }}
                     >
-                      {row.total_unverified} left
+                      {row.unverified_bills} left
                     </span>
                   </div>
 
-                  {/* 1-Tap Quickies Bar */}
+                  {/* 1-Tap Sale Book Quickies */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 8, borderTop: `1px solid ${borderCol}` }}>
-                    {row.unverified_bills > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onJumpToDate?.(row.date, 'bills')
-                          onClose()
-                        }}
-                        style={quickBtn}
-                      >
-                        <UiIcon name="receipt" size={14} style={{ color: inkSecondary }} />
-                        <span>Bills</span>
-                      </button>
-                    )}
-                    {row.unverified_daybook > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onJumpToDate?.(row.date, 'daybook')
-                          onClose()
-                        }}
-                        style={quickBtn}
-                      >
-                        <UiIcon name="book" size={14} style={{ color: inkSecondary }} />
-                        <span>Day Book</span>
-                      </button>
-                    )}
-                    {row.unverified_bills > 0 && row.unverified_daybook > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isRowBusy}
-                          onClick={() => handleVerifyScope(row, 'bills')}
-                          style={{ ...quickBtn, color: semAmber }}
-                        >
-                          <UiIcon name="check" size={14} />
-                          <span>Bills ({row.unverified_bills})</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isRowBusy}
-                          onClick={() => handleVerifyScope(row, 'daybook')}
-                          style={{ ...quickBtn, color: semBlue }}
-                        >
-                          <UiIcon name="check" size={14} />
-                          <span>Day Book ({row.unverified_daybook})</span>
-                        </button>
-                      </>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onJumpToDate?.(row.date, 'bills')
+                        onClose()
+                      }}
+                      style={quickBtn}
+                    >
+                      <UiIcon name="receipt" size={14} style={{ color: inkSecondary }} />
+                      <span>Open Sale Bills</span>
+                    </button>
                     {row.is_day_closed && onReopenDay && (
                       <button
                         type="button"
@@ -459,7 +402,7 @@ export default function WholesaleUnverifiedDatesModal({
                     <button
                       type="button"
                       disabled={isRowBusy}
-                      onClick={() => handleVerifyScope(row, 'all')}
+                      onClick={() => handleVerifySaleBills(row)}
                       style={{
                         ...quickBtn,
                         marginLeft: 'auto',
@@ -471,7 +414,7 @@ export default function WholesaleUnverifiedDatesModal({
                       }}
                     >
                       <UiIcon name="checkCircle" size={14} />
-                      <span>{busyKey === `${row.date}:all` ? 'Verifying...' : `Verify All (${row.total_unverified})`}</span>
+                      <span>{busyKey === `${row.date}:verify` ? 'Verifying...' : `Verify Bills (${row.unverified_bills})`}</span>
                     </button>
                   </div>
                 </div>

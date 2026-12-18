@@ -1467,6 +1467,9 @@ function toggleBillVerify(id, actor = '') {
   const billId = Number(id);
   const existing = db.prepare('SELECT id, bill_number, bill_category, is_verified FROM wholesale_bills WHERE id = ?').get(billId);
   if (!existing) throw new Error('Bill nahi mila');
+  if (!['sale', 'sale_return'].includes(existing.bill_category)) {
+    throw new Error('Verification sirf Sale Book bills ke liye hai');
+  }
   const nextVal = existing.is_verified ? 0 : 1;
   const verifier = nextVal ? actor : '';
   db.prepare(`
@@ -2982,6 +2985,8 @@ function getDailySummary(dateStr) {
       COALESCE(SUM(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category = 'purchase' AND payment_terms = 'cash' THEN total_amount ELSE 0 END), 0) AS cash_purchases_total,
       COUNT(CASE WHEN COALESCE(is_void, 0) = 1 THEN 1 END) AS void_bills_count,
       COUNT(CASE WHEN COALESCE(is_hold, 0) = 1 THEN 1 END) AS hold_bills_count,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category IN ('sale', 'sale_return') THEN 1 END) AS total_sale_bills_verifiable,
+      COUNT(CASE WHEN COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_category IN ('sale', 'sale_return') AND COALESCE(is_verified, 0) = 1 THEN 1 END) AS verified_sale_bills_count,
       COUNT(*) AS total_bills_count,
       COUNT(CASE WHEN is_verified = 1 THEN 1 END) AS verified_bills_count
     FROM wholesale_bills
@@ -3036,8 +3041,9 @@ function getDailySummary(dateStr) {
     (Number(daybookStats.cash_in) || 0) -
     (Number(daybookStats.cash_out) || 0);
 
-  const totalItems = (Number(billStats.total_bills_count) || 0) + (Number(daybookStats.total_entries_count) || 0);
-  const verifiedItems = (Number(billStats.verified_bills_count) || 0) + (Number(daybookStats.verified_entries_count) || 0);
+  // Verification is strictly Sale Book Only (Super Admin) — excludes Day Book, Vendor Bills, Void & Hold bills
+  const totalItems = Number(billStats.total_sale_bills_verifiable) || 0;
+  const verifiedItems = Number(billStats.verified_sale_bills_count) || 0;
 
   return {
     date: d,
@@ -3064,41 +3070,31 @@ function getDailySummary(dateStr) {
   };
 }
 
-function verifyAllForDate(dateStr, actor = '', scope = 'all') {
+function verifyAllForDate(dateStr, actor = '') {
   const d = sanitizeDate(dateStr);
-  const s = ['all', 'bills', 'daybook'].includes(scope) ? scope : 'all';
-  let billsVerified = 0;
-  let daybookVerified = 0;
-  if (s === 'all' || s === 'bills') {
-    const r1 = db.prepare(`
-      UPDATE wholesale_bills
-      SET is_verified = 1, verified_by = ?, updated_at = datetime('now', '+5 hours')
-      WHERE bill_date = ? AND COALESCE(is_verified, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND COALESCE(is_void, 0) = 0
-    `).run(actor, d);
-    billsVerified = r1.changes;
-  }
-  if (s === 'all' || s === 'daybook') {
-    const r2 = db.prepare(`
-      UPDATE wholesale_daybook
-      SET is_verified = 1, verified_by = ?, updated_at = datetime('now', '+5 hours')
-      WHERE entry_date = ? AND COALESCE(is_verified, 0) = 0
-    `).run(actor, d);
-    daybookVerified = r2.changes;
-  }
+  // Strictly Sale Book verification only (Super Admin) — Day Book has no verification workflow
+  const r1 = db.prepare(`
+    UPDATE wholesale_bills
+    SET is_verified = 1, verified_by = ?, updated_at = datetime('now', '+5 hours')
+    WHERE bill_date = ?
+      AND bill_category IN ('sale', 'sale_return')
+      AND COALESCE(is_verified, 0) = 0
+      AND COALESCE(is_hold, 0) = 0
+      AND COALESCE(is_void, 0) = 0
+  `).run(actor, d);
   return {
     date: d,
-    scope: s,
-    bills_verified: billsVerified,
-    daybook_verified: daybookVerified
+    scope: 'sale_bills',
+    bills_verified: r1.changes,
+    daybook_verified: 0
   };
 }
 
 function listUnverifiedDates({ days = 0 } = {}) {
   const cutoffDate = Number(days) > 0 ? shiftDateIso(todayPkt(), -(Math.floor(Number(days)) - 1)) : '';
   const billWhere = cutoffDate
-    ? 'WHERE COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_date >= ?'
-    : 'WHERE COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0';
-  const dbWhere = cutoffDate ? 'WHERE entry_date >= ?' : '';
+    ? "WHERE bill_category IN ('sale', 'sale_return') AND COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0 AND bill_date >= ?"
+    : "WHERE bill_category IN ('sale', 'sale_return') AND COALESCE(is_void, 0) = 0 AND COALESCE(is_hold, 0) = 0";
 
   const billRows = db.prepare(`
     SELECT
@@ -3106,25 +3102,12 @@ function listUnverifiedDates({ days = 0 } = {}) {
       COUNT(*) AS total_bills,
       COUNT(CASE WHEN COALESCE(is_verified, 0) = 1 THEN 1 END) AS verified_bills,
       COUNT(CASE WHEN COALESCE(is_verified, 0) = 0 THEN 1 END) AS unverified_bills,
-      COUNT(CASE WHEN COALESCE(is_verified, 0) = 0 AND bill_category IN ('sale', 'sale_return') THEN 1 END) AS unverified_sale_bills,
-      COUNT(CASE WHEN COALESCE(is_verified, 0) = 0 AND bill_category IN ('purchase', 'purchase_return') THEN 1 END) AS unverified_vendor_bills,
       COALESCE(SUM(CASE WHEN bill_category = 'sale' THEN total_amount ELSE 0 END), 0) AS sales_total
     FROM wholesale_bills
     ${billWhere}
     GROUP BY bill_date
-  `).all(...(cutoffDate ? [cutoffDate] : []));
-
-  const dbRows = db.prepare(`
-    SELECT
-      entry_date AS dt,
-      COUNT(*) AS total_daybook,
-      COUNT(CASE WHEN COALESCE(is_verified, 0) = 1 THEN 1 END) AS verified_daybook,
-      COUNT(CASE WHEN COALESCE(is_verified, 0) = 0 THEN 1 END) AS unverified_daybook,
-      COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) AS in_total,
-      COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) AS out_total
-    FROM wholesale_daybook
-    ${dbWhere}
-    GROUP BY entry_date
+    HAVING unverified_bills > 0
+    ORDER BY bill_date DESC
   `).all(...(cutoffDate ? [cutoffDate] : []));
 
   const closedMap = new Map();
@@ -3133,69 +3116,32 @@ function listUnverifiedDates({ days = 0 } = {}) {
     if (c.close_date) closedMap.set(c.close_date, c.closed_by || '');
   }
 
-  const byDate = new Map();
-  const ensure = (dt) => {
-    if (!byDate.has(dt)) {
-      byDate.set(dt, {
-        date: dt,
-        total_bills: 0,
-        verified_bills: 0,
-        unverified_bills: 0,
-        unverified_sale_bills: 0,
-        unverified_vendor_bills: 0,
-        sales_total: 0,
+  let totalUnverifiedBills = 0;
+  const dates = billRows
+    .filter((r) => Boolean(r.dt))
+    .map((r) => {
+      const unv = Number(r.unverified_bills) || 0;
+      totalUnverifiedBills += unv;
+      return {
+        date: r.dt,
+        total_bills: Number(r.total_bills) || 0,
+        verified_bills: Number(r.verified_bills) || 0,
+        unverified_bills: unv,
+        sales_total: Math.round((Number(r.sales_total) || 0) * 100) / 100,
         total_daybook: 0,
         verified_daybook: 0,
         unverified_daybook: 0,
-        in_total: 0,
-        out_total: 0,
-        total_unverified: 0,
-        is_day_closed: closedMap.has(dt),
-        closed_by: closedMap.get(dt) || ''
-      });
-    }
-    return byDate.get(dt);
-  };
-
-  for (const r of billRows) {
-    if (!r.dt) continue;
-    const g = ensure(r.dt);
-    g.total_bills = Number(r.total_bills) || 0;
-    g.verified_bills = Number(r.verified_bills) || 0;
-    g.unverified_bills = Number(r.unverified_bills) || 0;
-    g.unverified_sale_bills = Number(r.unverified_sale_bills) || 0;
-    g.unverified_vendor_bills = Number(r.unverified_vendor_bills) || 0;
-    g.sales_total = Math.round((Number(r.sales_total) || 0) * 100) / 100;
-  }
-
-  for (const r of dbRows) {
-    if (!r.dt) continue;
-    const g = ensure(r.dt);
-    g.total_daybook = Number(r.total_daybook) || 0;
-    g.verified_daybook = Number(r.verified_daybook) || 0;
-    g.unverified_daybook = Number(r.unverified_daybook) || 0;
-    g.in_total = Math.round((Number(r.in_total) || 0) * 100) / 100;
-    g.out_total = Math.round((Number(r.out_total) || 0) * 100) / 100;
-  }
-
-  const dates = [];
-  let totalUnverifiedBills = 0;
-  let totalUnverifiedDaybook = 0;
-  for (const g of byDate.values()) {
-    g.total_unverified = g.unverified_bills + g.unverified_daybook;
-    if (g.total_unverified > 0) {
-      dates.push(g);
-      totalUnverifiedBills += g.unverified_bills;
-      totalUnverifiedDaybook += g.unverified_daybook;
-    }
-  }
-  dates.sort((a, b) => b.date.localeCompare(a.date));
+        total_unverified: unv,
+        is_day_closed: closedMap.has(r.dt),
+        closed_by: closedMap.get(r.dt) || ''
+      };
+    });
 
   return {
     total_dates: dates.length,
     total_unverified_bills: totalUnverifiedBills,
-    total_unverified_daybook: totalUnverifiedDaybook,
-    total_unverified_entries: totalUnverifiedBills + totalUnverifiedDaybook,
+    total_unverified_daybook: 0,
+    total_unverified_entries: totalUnverifiedBills,
     dates
   };
 }

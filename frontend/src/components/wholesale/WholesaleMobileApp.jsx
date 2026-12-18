@@ -386,16 +386,6 @@ export default function WholesaleMobileApp({
     }
   }
 
-  const handleToggleDbVerify = async (entry) => {
-    if (!isSuperAdmin) return
-    try {
-      await wsFetch(`/daybook/${entry.id}/verify`, { method: 'PUT', token })
-      await onRefresh()
-    } catch (err) {
-      addToast(err.message, 'error')
-    }
-  }
-
   const handleDeleteDbEntry = async (entry) => {
     if (!isSuperAdmin || isDayClosed) return
     if (!window.confirm(`Day Book entry (${fmtRs(entry.amount)}) delete karein?`)) return
@@ -1055,9 +1045,8 @@ export default function WholesaleMobileApp({
                 <span style={{ fontSize: 14, fontWeight: 600, color: inkPrimary }}>
                   Day Book breakdown
                 </span>
-                <span style={{ fontSize: 12, color: inkMuted, fontFamily: fontMono, fontVariantNumeric: 'tabular-nums', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <UiIcon name="checkCircle" size={14} style={{ color: semGreen }} />
-                  <span>{summary?.verification?.verified || 0}/{summary?.verification?.total || 0}</span>
+                <span style={{ fontSize: 12, color: inkMuted, fontFamily: fontMono, fontVariantNumeric: 'tabular-nums' }}>
+                  {(daybookData?.entries || []).length} entries
                 </span>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -1112,7 +1101,7 @@ export default function WholesaleMobileApp({
                   }}
                 >
                   <UiIcon name="check" size={16} />
-                  <span>Verify pending entries ({summary.verification.unverified})</span>
+                  <span>Verify today sale bills ({summary.verification.unverified})</span>
                 </button>
               )}
             </div>
@@ -1192,12 +1181,12 @@ export default function WholesaleMobileApp({
                     </div>
                     <div>
                       <div style={{ fontSize: 14, fontWeight: 500, color: inkPrimary }}>
-                        Unverified dates list
+                        Unverified sale dates
                       </div>
                       <div style={{ fontSize: 12, color: (unverifiedQueueMeta?.total_dates || 0) > 0 ? semAmber : inkMuted, marginTop: 2 }}>
                         {(unverifiedQueueMeta?.total_dates || 0) > 0
-                          ? `${unverifiedQueueMeta.total_dates} dates · ${unverifiedQueueMeta.total_unverified_entries} pending (Bills + Day Book)`
-                          : 'All dates verified'}
+                          ? `${unverifiedQueueMeta.total_dates} dates · ${unverifiedQueueMeta.total_unverified_bills || unverifiedQueueMeta.total_unverified_entries} sale bills pending`
+                          : 'All sale dates verified'}
                       </div>
                     </div>
                   </div>
@@ -1564,10 +1553,12 @@ export default function WholesaleMobileApp({
                             −{fmtRs(linkedWapsi)} · Net {fmtRs(netAfterWapsi)}
                           </div>
                         )}
-                        <div style={{ fontSize: 11, color: isVerified ? semGreen : inkMuted, fontWeight: 500, marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <UiIcon name={isVerified ? 'checkCircle' : 'clock'} size={12} />
-                          <span>{isVerified ? 'Verified' : 'Pending'}</span>
-                        </div>
+                        {billMode === 'sale' && (
+                          <div style={{ fontSize: 11, color: isVerified ? semGreen : inkMuted, fontWeight: 500, marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <UiIcon name={isVerified ? 'checkCircle' : 'clock'} size={12} />
+                            <span>{isVerified ? 'Verified' : 'Pending'}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1644,7 +1635,7 @@ export default function WholesaleMobileApp({
                           <span>Ledger</span>
                         </button>
                       )}
-                      {isSuperAdmin && (
+                      {isSuperAdmin && billMode === 'sale' && (
                         <button
                           type="button"
                           onClick={() => handleToggleBillVerify(b)}
@@ -1654,7 +1645,7 @@ export default function WholesaleMobileApp({
                             borderRadius: 6,
                             border: `1px solid ${borderCol}`,
                             background: elevBg,
-                            color: b.verified_by ? semGreen : inkSecondary,
+                            color: isVerified ? semGreen : inkSecondary,
                             fontSize: 12,
                             fontWeight: 500,
                             display: 'inline-flex',
@@ -1664,7 +1655,7 @@ export default function WholesaleMobileApp({
                           }}
                         >
                           <UiIcon name="checkCircle" size={14} />
-                          <span>{b.verified_by ? 'Unverify' : 'Verify'}</span>
+                          <span>{isVerified ? 'Unverify' : 'Verify'}</span>
                         </button>
                       )}
                       {isSuperAdmin && !isDayClosed && (
@@ -1835,13 +1826,10 @@ export default function WholesaleMobileApp({
                         <div className="tabular-nums" style={{ fontSize: '1.05rem', fontWeight: 900, color: isOut ? 'var(--red)' : 'var(--green)' }}>
                           {isOut ? '-' : '+'}{fmtRs(e.amount)}
                         </div>
-                        <div style={{ fontSize: '0.66rem', fontWeight: 700, color: e.verified_by ? 'var(--green)' : 'var(--text-muted)', marginTop: 2 }}>
-                          {e.verified_by ? '✅ Verified' : '⏳ Pending'}
-                        </div>
                       </div>
                     </div>
 
-                    {(e.photo_url || e.party_id || isSuperAdmin) && (
+                    {(e.photo_url || e.party_id || (isSuperAdmin && !isDayClosed)) && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 5, borderTop: `1px solid ${borderCol}` }}>
                         {e.photo_url && (
                           <button
@@ -1859,24 +1847,6 @@ export default function WholesaleMobileApp({
                             style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: 'var(--text-primary)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
                           >
                             📄 Ledger
-                          </button>
-                        )}
-                        {isSuperAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleDbVerify(e)}
-                            style={{
-                              padding: '5px 9px',
-                              borderRadius: 8,
-                              border: `1px solid ${e.verified_by ? 'rgba(34,197,94,0.4)' : borderCol}`,
-                              background: e.verified_by ? 'rgba(34,197,94,0.14)' : elevBg,
-                              color: e.verified_by ? 'var(--green)' : 'var(--text-secondary)',
-                              fontSize: '0.72rem',
-                              fontWeight: 800,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {e.verified_by ? '✅ Unverify' : '☑️ Verify'}
                           </button>
                         )}
                         {isSuperAdmin && !isDayClosed && (

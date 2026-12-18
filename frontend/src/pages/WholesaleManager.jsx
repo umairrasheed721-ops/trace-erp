@@ -176,7 +176,7 @@ export default function WholesaleManager() {
         token,
         body: { date: selectedDate }
       })
-      addToast(`✅ ${res.data.bills_verified + res.data.daybook_verified} entries verified mark ho gayin!`, 'success')
+      addToast(`✅ ${res.data.bills_verified} Sale Book bills verified mark ho gaye!`, 'success')
       refreshAll()
     } catch (err) {
       addToast(err.message, 'error')
@@ -388,8 +388,8 @@ export default function WholesaleManager() {
                 }}
               >
                 {(unverifiedQueueMeta?.total_dates || 0) > 0
-                  ? `🔍 Unverified Dates (${unverifiedQueueMeta.total_dates})`
-                  : '🛡️ All Dates Verified'}
+                  ? `🔍 Unverified Sale Dates (${unverifiedQueueMeta.total_dates})`
+                  : '🛡️ All Sale Dates Verified'}
               </button>
               <button
                 type="button"
@@ -631,11 +631,11 @@ export default function WholesaleManager() {
               {/* Admin Cross-Check Status */}
               <div style={{ background: 'var(--bg-elevated)', padding: '10px 14px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontSize: '0.78rem' }}>
-                  ✅ Cross-Checked: <strong>{summary?.verification?.verified || 0}</strong> / {summary?.verification?.total || 0} entries
+                  ✅ Sale Book Verified: <strong>{summary?.verification?.verified || 0}</strong> / {summary?.verification?.total || 0} bills
                 </span>
                 {isSuperAdmin && (summary?.verification?.unverified || 0) > 0 && (
                   <button type="button" className="btn btn-primary btn-sm" onClick={handleVerifyAllDate}>
-                    ✅ Verify All ({summary.verification.unverified})
+                    ✅ Verify Sale Bills ({summary.verification.unverified})
                   </button>
                 )}
               </div>

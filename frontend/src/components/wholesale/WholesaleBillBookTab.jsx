@@ -240,8 +240,8 @@ export default function WholesaleBillBookTab({
   const handleVerifyDateBills = async (dateStr, remainingCount = 0) => {
     if (!dateStr || dateStr === 'unassigned' || !isSuperAdmin) return
     const msg = remainingCount > 0
-      ? `Kya aap ${fmtDate(dateStr)} ke baaqi ${remainingCount} unverified bills (aur us din ki Day Book) ko 🛡️ Admin Verified mark karna chahte hain?`
-      : `Kya aap ${fmtDate(dateStr)} ke tamam bills (aur Day Book) ko 🛡️ Admin Verified mark karna chahte hain?`
+      ? `Kya aap ${fmtDate(dateStr)} ke baaqi ${remainingCount} unverified Sale Book bills ko 🛡️ Admin Verified mark karna chahte hain?`
+      : `Kya aap ${fmtDate(dateStr)} ke tamam Sale Book bills ko 🛡️ Admin Verified mark karna chahte hain?`
     if (!window.confirm(msg)) return
     setVerifyingDate(dateStr)
     try {
@@ -251,8 +251,7 @@ export default function WholesaleBillBookTab({
         body: { date: dateStr }
       })
       const bv = res?.data?.bills_verified || 0
-      const dv = res?.data?.daybook_verified || 0
-      addToast(`🛡️ ${fmtDate(dateStr)} verified! (${bv} bills, ${dv} Day Book entries)`, 'success')
+      addToast(`🛡️ ${fmtDate(dateStr)} verified! (${bv} Sale Book bills)`, 'success')
       await Promise.all([loadTracker(), onRefreshAll?.()])
     } catch (err) {
       addToast(err.message, 'error')
@@ -1361,7 +1360,7 @@ export default function WholesaleBillBookTab({
                               type="button"
                               disabled={verifyingDate === g.date}
                               onClick={() => handleVerifyDateBills(g.date, remainingUnverified)}
-                              title={`${fmtDate(g.date)} ke baaqi ${remainingUnverified} bills (+ Day Book) ko 1 click me Super Admin Verified mark karein`}
+                              title={`${fmtDate(g.date)} ke baaqi ${remainingUnverified} Sale Book bills ko 1 click me Super Admin Verified mark karein`}
                               style={{
                                 padding: '3px 10px',
                                 borderRadius: 6,

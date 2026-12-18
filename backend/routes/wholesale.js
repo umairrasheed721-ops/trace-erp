@@ -441,8 +441,8 @@ router.post('/verify-date', (req, res) => {
     if (!isAdminUser(req)) {
       return res.status(403).json({ success: false, message: 'Verification authority sirf Super Admin ke paas hai' });
     }
-    const data = svc.verifyAllForDate(req.body?.date, resolveActor(req), req.body?.scope || 'all');
-    res.json({ success: true, data, message: 'Tamam entries verified mark ho gayin' });
+    const data = svc.verifyAllForDate(req.body?.date, resolveActor(req));
+    res.json({ success: true, data, message: 'Sale Book bills verified mark ho gaye' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }
@@ -656,15 +656,10 @@ router.put('/daybook/:id', (req, res) => {
 });
 
 router.put('/daybook/:id/verify', (req, res) => {
-  try {
-    if (!isAdminUser(req)) {
-      return res.status(403).json({ success: false, message: 'Verification authority sirf Super Admin ke paas hai' });
-    }
-    const data = svc.toggleDayBookVerify(req.params.id, resolveActor(req));
-    res.json({ success: true, data });
-  } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
-  }
+  return res.status(410).json({
+    success: false,
+    message: 'Day Book verification band kar di gayi hai — sirf Sale Book verification active hai.'
+  });
 });
 
 router.delete('/daybook/:id', (req, res) => {

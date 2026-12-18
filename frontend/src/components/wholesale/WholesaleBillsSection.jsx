@@ -125,8 +125,11 @@ export default function WholesaleBillsSection({
       if (termsFilter === 'cash' && (isVoid || isHold || b.payment_terms !== 'cash')) return false
       if (termsFilter === 'credit' && (isVoid || isHold || b.payment_terms !== 'credit')) return false
       if (partyFilter !== 'all' && String(b.party_id || '') !== partyFilter) return false
-      if (verifyFilter === 'verified' && !b.verified_by) return false
-      if (verifyFilter === 'pending' && b.verified_by) return false
+      if (isSale) {
+        const isVer = Boolean(b.is_verified || b.verified_by)
+        if (verifyFilter === 'verified' && !isVer) return false
+        if (verifyFilter === 'pending' && isVer) return false
+      }
       if (photoFilter === 'with' && !b.photo_url) return false
       if (photoFilter === 'without' && b.photo_url) return false
       if (search.trim()) {
@@ -957,11 +960,13 @@ export default function WholesaleBillsSection({
             ))}
           </select>
 
-          <select className="form-input" value={verifyFilter} onChange={(e) => setVerifyFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
-            <option value="all">📋 All Status</option>
-            <option value="verified">✅ Verified</option>
-            <option value="pending">⏳ Pending</option>
-          </select>
+          {isSale && (
+            <select className="form-input" value={verifyFilter} onChange={(e) => setVerifyFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
+              <option value="all">📋 All Status</option>
+              <option value="verified">✅ Verified</option>
+              <option value="pending">⏳ Pending</option>
+            </select>
+          )}
 
           <select className="form-input" value={photoFilter} onChange={(e) => setPhotoFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
             <option value="all">🖼️ All Photos</option>
@@ -992,14 +997,14 @@ export default function WholesaleBillsSection({
                 <th style={{ padding: '10px 14px' }}>Note</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Bill Amount</th>
                 <th style={{ padding: '10px 14px', textAlign: 'center' }}>Photo</th>
-                <th style={{ padding: '10px 14px', textAlign: 'center' }}>Cross-Check</th>
+                {isSale && <th style={{ padding: '10px 14px', textAlign: 'center' }}>Cross-Check</th>}
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filteredBills.length === 0 ? (
                 <tr>
-                  <td colSpan={9} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={isSale ? 9 : 8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
                     Is date par koi {isSale ? 'Sales Bill' : 'Vendor Bill'} enter nahi hua.
                   </td>
                 </tr>
@@ -1146,26 +1151,28 @@ export default function WholesaleBillsSection({
                           <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>—</span>
                         )}
                       </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          onClick={() => isSuperAdmin && handleToggleVerify(b)}
-                          disabled={!isSuperAdmin}
-                          title={isSuperAdmin ? 'Click to toggle Verified' : 'Super Admin Verification Only'}
-                          style={{
-                            border: 'none',
-                            borderRadius: 12,
-                            padding: '3px 9px',
-                            fontSize: '0.7rem',
-                            fontWeight: 700,
-                            cursor: isSuperAdmin ? 'pointer' : 'default',
-                            background: b.is_verified ? 'rgba(34,197,94,0.15)' : 'var(--bg-elevated)',
-                            color: b.is_verified ? 'var(--green)' : 'var(--text-muted)'
-                          }}
-                        >
-                          {b.is_verified ? '✅ Verified' : '⏳ Pending'}
-                        </button>
-                      </td>
+                      {isSale && (
+                        <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => isSuperAdmin && handleToggleVerify(b)}
+                            disabled={!isSuperAdmin}
+                            title={isSuperAdmin ? 'Click to toggle Verified' : 'Super Admin Verification Only'}
+                            style={{
+                              border: 'none',
+                              borderRadius: 12,
+                              padding: '3px 9px',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: isSuperAdmin ? 'pointer' : 'default',
+                              background: b.is_verified ? 'rgba(34,197,94,0.15)' : 'var(--bg-elevated)',
+                              color: b.is_verified ? 'var(--green)' : 'var(--text-muted)'
+                            }}
+                          >
+                            {b.is_verified ? '✅ Verified' : '⏳ Pending'}
+                          </button>
+                        </td>
+                      )}
                       <td style={{ padding: '10px 14px', textAlign: 'right' }}>
                         <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
                           {!isVoid && (

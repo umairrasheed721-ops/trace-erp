@@ -57,7 +57,6 @@ export default function WholesaleDayBookTab({
   const [dirFilter, setDirFilter] = useState('all')
   const [modeFilter, setModeFilter] = useState('all')
   const [partyTypeFilter, setPartyTypeFilter] = useState('all')
-  const [verifyFilter, setVerifyFilter] = useState('all')
   const [sortOrder, setSortOrder] = useState('asc') // 'asc' = Register Top -> Bottom, 'desc' = Bottom -> Top
   const [search, setSearch] = useState('')
 
@@ -110,9 +109,7 @@ export default function WholesaleDayBookTab({
       discountTotal: 0,
       crossTotal: 0,
       partyTotal: 0,
-      generalTotal: 0,
-      verifiedTotal: 0,
-      pendingTotal: 0
+      generalTotal: 0
     }
     const rankMap = new Map()
     let inLine = 0
@@ -139,9 +136,6 @@ export default function WholesaleDayBookTab({
 
       if (e.party_id) counts.partyTotal += 1
       else counts.generalTotal += 1
-
-      if (e.verified_by) counts.verifiedTotal += 1
-      else counts.pendingTotal += 1
     }
     return { entryCounts: counts, lineRankById: rankMap }
   }, [entries])
@@ -152,15 +146,13 @@ export default function WholesaleDayBookTab({
       if (modeFilter !== 'all' && e.payment_mode !== modeFilter) return false
       if (partyTypeFilter === 'party' && !e.party_id) return false
       if (partyTypeFilter === 'general' && e.party_id) return false
-      if (verifyFilter === 'verified' && !e.verified_by) return false
-      if (verifyFilter === 'pending' && e.verified_by) return false
       if (search.trim()) {
         return matchesSmartSearch([e.party_name, e.party_city, e.description, e.reference_no], search)
       }
       return true
     })
     return sortOrder === 'desc' ? [...list].reverse() : list
-  }, [entries, dirFilter, modeFilter, partyTypeFilter, verifyFilter, sortOrder, search])
+  }, [entries, dirFilter, modeFilter, partyTypeFilter, sortOrder, search])
 
   const filteredStats = useMemo(() => {
     let inCount = 0
@@ -327,15 +319,6 @@ export default function WholesaleDayBookTab({
     try {
       await wsFetch(`/daybook/${entry.id}`, { method: 'DELETE', token })
       addToast('🗑️ Entry delete ho gayi', 'success')
-      onRefresh()
-    } catch (err) {
-      addToast(err.message, 'error')
-    }
-  }
-
-  const handleToggleVerify = async (entry) => {
-    try {
-      await wsFetch(`/daybook/${entry.id}/verify`, { method: 'PUT', token })
       onRefresh()
     } catch (err) {
       addToast(err.message, 'error')
@@ -845,11 +828,6 @@ export default function WholesaleDayBookTab({
                 <option value="party">📒 Party Ledger ({entryCounts.partyTotal})</option>
                 <option value="general">🏪 Shop Kharch / General ({entryCounts.generalTotal})</option>
               </select>
-              <select className="form-input" value={verifyFilter} onChange={(e) => setVerifyFilter(e.target.value)} style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}>
-                <option value="all">🛡️ All Status ({entries.length})</option>
-                <option value="verified">✅ Verified ({entryCounts.verifiedTotal})</option>
-                <option value="pending">⏳ Pending ({entryCounts.pendingTotal})</option>
-              </select>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -884,9 +862,11 @@ export default function WholesaleDayBookTab({
                   🔴 OUT: {filteredStats.outCount} ({fmtRs(filteredStats.outSum)})
                 </span>
               </div>
-              <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                {!isDayClosed && filteredEntries.length > 1 ? '⠿ Row drag kar ke tarteeb badlein • ' : ''}✅ Verified: {entryCounts.verifiedTotal} • ⏳ Pending: {entryCounts.pendingTotal}
-              </span>
+              {!isDayClosed && filteredEntries.length > 1 && (
+                <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                  ⠿ Row drag kar ke tarteeb badlein
+                </span>
+              )}
             </div>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -900,14 +880,13 @@ export default function WholesaleDayBookTab({
                     <th style={{ padding: '10px 12px' }}>Description / Ref</th>
                     <th style={{ padding: '10px 12px', textAlign: 'right' }}>Amount</th>
                     <th style={{ padding: '10px 12px', textAlign: 'center' }}>Slip</th>
-                    <th style={{ padding: '10px 12px', textAlign: 'center' }}>Verify</th>
                     <th style={{ padding: '10px 12px', textAlign: 'right' }}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredEntries.length === 0 ? (
                     <tr>
-                      <td colSpan={10} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
+                      <td colSpan={9} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
                         Is date par koi Day Book IN / OUT entry nahi hai.
                       </td>
                     </tr>
@@ -1096,26 +1075,6 @@ export default function WholesaleDayBookTab({
                                 🖼️
                               </button>
                             ) : '—'}
-                          </td>
-                          <td style={{ padding: '10px 12px', textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              onClick={() => isSuperAdmin && handleToggleVerify(e)}
-                              disabled={!isSuperAdmin}
-                              title={isSuperAdmin ? 'Click to toggle Verified' : 'Super Admin Verification Only'}
-                              style={{
-                                border: 'none',
-                                borderRadius: 12,
-                                padding: '3px 8px',
-                                fontSize: '0.68rem',
-                                fontWeight: 700,
-                                cursor: isSuperAdmin ? 'pointer' : 'default',
-                                background: e.is_verified ? 'rgba(34,197,94,0.15)' : 'var(--bg-elevated)',
-                                color: e.is_verified ? 'var(--green)' : 'var(--text-muted)'
-                              }}
-                            >
-                              {e.is_verified ? '✅' : '⏳'}
-                            </button>
                           </td>
                           <td style={{ padding: '10px 12px', textAlign: 'right' }}>
                             {!isDayClosed && (
