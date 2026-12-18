@@ -86,6 +86,8 @@ app.use((req, res, next) => {
   if (req.path === '/api/auth/login') return next();
   if (req.path.startsWith('/api/webhooks/')) return next();
   if (req.path.startsWith('/api/public/')) return next();
+  if (req.path.startsWith('/api/customer-success/tracking/')) return next();
+  if (req.path === '/api/customer-success/whatsapp/webhook') return next();
 
   // Signed Drive photo proxy (verified inside wholesale route via HMAC sig OR JWT token)
   if (req.path.startsWith('/api/wholesale/drive-photo/') && req.query.sig) {
