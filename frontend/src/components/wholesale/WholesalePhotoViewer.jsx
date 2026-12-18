@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { fmtDate, wsFetch, uploadCompressedPhoto } from './wholesaleHelpers'
 
 const MIN_SCALE = 0.5
 const MAX_SCALE = 6
@@ -337,15 +338,28 @@ export function WholesaleZoomableImage({
 /**
  * Full-screen Advanced Lightbox Modal for Wholesale Registers, Sales/Vendor Bills, and Slips.
  */
-export function WholesalePhotoLightbox({ lightbox, setLightbox }) {
+export function WholesalePhotoLightbox({
+  lightbox,
+  setLightbox,
+  token = '',
+  addToast = null,
+  isSuperAdmin = false,
+  isDayClosed = false,
+  onReopenDay = null,
+  onBillUpdated = null
+}) {
   const viewportRef = useRef(null)
   const imgRef = useRef(null)
+  const replaceCameraRef = useRef(null)
+  const replaceGalleryRef = useRef(null)
+  const addPageGalleryRef = useRef(null)
   const dragRef = useRef({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, moved: false })
   const pinchRef = useRef({ dist: 0, startScale: 1 })
 
   const photos = lightbox?.photos || []
   const idx = Math.min(lightbox?.index || 0, Math.max(0, photos.length - 1))
   const currentUrl = photos[idx] || ''
+  const activeBill = lightbox?.bill || null
 
   const [scale, setScale] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
@@ -353,6 +367,17 @@ export function WholesalePhotoLightbox({ lightbox, setLightbox }) {
   const [filterIdx, setFilterIdx] = useState(0)
   const [loupeOn, setLoupeOn] = useState(false)
   const [loupe, setLoupe] = useState(null)
+  const [updatingPhoto, setUpdatingPhoto] = useState(false)
+  const [reopeningDay, setReopeningDay] = useState(false)
+  const [dayClosedOverride, setDayClosedOverride] = useState(null)
+
+  useEffect(() => {
+    setDayClosedOverride(null)
+  }, [activeBill?.id, lightbox?.isDayClosed, isDayClosed])
+
+  const effectiveDayClosed = dayClosedOverride !== null
+    ? dayClosedOverride
+    : (lightbox?.isDayClosed !== undefined ? Boolean(lightbox.isDayClosed) : Boolean(isDayClosed))
 
   const resetView = useCallback(() => {
     setScale(1)
@@ -438,6 +463,117 @@ export function WholesalePhotoLightbox({ lightbox, setLightbox }) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [lightbox, scale, photos.length, idx, applyZoom, resetView, setLightbox])
+
+  const handleReopenFromLightbox = async () => {
+    if (!activeBill?.bill_date || !onReopenDay || reopeningDay) return
+    setReopeningDay(true)
+    try {
+      const ok = await onReopenDay(activeBill.bill_date)
+      if (ok !== false) {
+        setDayClosedOverride(false)
+        setLightbox((prev) => (prev ? { ...prev, isDayClosed: false } : null))
+        if (typeof lightbox?.onUpdated === 'function') lightbox.onUpdated()
+      }
+    } finally {
+      setReopeningDay(false)
+    }
+  }
+
+  const handleBillPhotoChange = async (fileList, mode = 'replace') => {
+    const files = Array.from(fileList || []).filter(Boolean)
+    if (!files.length || !activeBill?.id) return
+    if (!token) {
+      addToast?.('Session token nahi mila — page refresh karein', 'error')
+      return
+    }
+    setUpdatingPhoto(true)
+    try {
+      const uploadedUrls = []
+      for (let i = 0; i < files.length; i++) {
+        const suffix = `${String(activeBill.bill_number || activeBill.id).replace(/[^\w-]/g, '')}_${Date.now()}_${i + 1}`
+        const res = await uploadCompressedPhoto(files[i], { token, prefix: 'bill', suffix })
+        if (res?.url) uploadedUrls.push(res.url)
+      }
+      if (!uploadedUrls.length) throw new Error('Photo upload nahi ho saki')
+
+      let nextPhotos = [...photos]
+      let nextIdx = idx
+      if (mode === 'replace' && nextPhotos.length > 0) {
+        nextPhotos[idx] = uploadedUrls[0]
+        if (uploadedUrls.length > 1) {
+          nextPhotos = [...nextPhotos, ...uploadedUrls.slice(1)]
+        }
+      } else {
+        nextPhotos = [...nextPhotos, ...uploadedUrls]
+        nextIdx = nextPhotos.length - 1
+      }
+
+      const nextPrimary = nextPhotos[0] || ''
+      const nextExtras = nextPhotos.slice(1)
+
+      const updatedRes = await wsFetch(`/bills/${activeBill.id}`, {
+        method: 'PUT',
+        token,
+        body: {
+          photo_url: nextPrimary,
+          extra_photos: nextExtras
+        }
+      })
+
+      const updatedBill = updatedRes?.data || { ...activeBill, photo_url: nextPrimary, extra_photos: nextExtras, all_photos: nextPhotos }
+      setLightbox((prev) => (prev ? { ...prev, photos: nextPhotos, index: nextIdx, bill: updatedBill } : null))
+      addToast?.(
+        mode === 'replace' && photos.length > 0
+          ? `✅ Bill #${activeBill.bill_number || activeBill.id} ki photo update ho gayi!`
+          : `✅ Bill #${activeBill.bill_number || activeBill.id} par ${uploadedUrls.length} photo attach ho gayi!`,
+        'success'
+      )
+      if (typeof onBillUpdated === 'function') await onBillUpdated(updatedBill)
+      if (typeof lightbox?.onUpdated === 'function') lightbox.onUpdated(updatedBill)
+    } catch (err) {
+      const msg = String(err?.message || 'Photo update fail ho gayi')
+      if (/closed|reopen/i.test(msg)) {
+        setDayClosedOverride(true)
+        setLightbox((prev) => (prev ? { ...prev, isDayClosed: true } : null))
+      }
+      addToast?.(msg, 'error')
+    } finally {
+      setUpdatingPhoto(false)
+    }
+  }
+
+  const handleRemoveCurrentPage = async () => {
+    if (!activeBill?.id || photos.length <= 1 || updatingPhoto) return
+    if (!window.confirm(`Page ${idx + 1} ko is bill se hata dein?`)) return
+    setUpdatingPhoto(true)
+    try {
+      const nextPhotos = photos.filter((_, i) => i !== idx)
+      const nextPrimary = nextPhotos[0] || ''
+      const nextExtras = nextPhotos.slice(1)
+      const updatedRes = await wsFetch(`/bills/${activeBill.id}`, {
+        method: 'PUT',
+        token,
+        body: {
+          photo_url: nextPrimary,
+          extra_photos: nextExtras
+        }
+      })
+      const updatedBill = updatedRes?.data || { ...activeBill, photo_url: nextPrimary, extra_photos: nextExtras, all_photos: nextPhotos }
+      setLightbox((prev) => (prev ? { ...prev, photos: nextPhotos, index: Math.max(0, Math.min(idx, nextPhotos.length - 1)), bill: updatedBill } : null))
+      addToast?.(`🗑️ Page ${idx + 1} remove ho gaya`, 'info')
+      if (typeof onBillUpdated === 'function') await onBillUpdated(updatedBill)
+      if (typeof lightbox?.onUpdated === 'function') lightbox.onUpdated(updatedBill)
+    } catch (err) {
+      const msg = String(err?.message || 'Page remove nahi ho saka')
+      if (/closed|reopen/i.test(msg)) {
+        setDayClosedOverride(true)
+        setLightbox((prev) => (prev ? { ...prev, isDayClosed: true } : null))
+      }
+      addToast?.(msg, 'error')
+    } finally {
+      setUpdatingPhoto(false)
+    }
+  }
 
   if (!lightbox) return null
 
@@ -688,14 +824,16 @@ export function WholesalePhotoLightbox({ lightbox, setLightbox }) {
             </>
           )}
 
-          <a
-            href={currentUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ ...toolBtn(), textDecoration: 'none' }}
-          >
-            ↗ Open Original
-          </a>
+          {currentUrl && (
+            <a
+              href={currentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ ...toolBtn(), textDecoration: 'none' }}
+            >
+              ↗ Open Original
+            </a>
+          )}
           <button
             type="button"
             style={{ ...toolBtn(), background: 'rgba(239,68,68,0.28)', borderColor: 'rgba(239,68,68,0.5)' }}
@@ -728,34 +866,47 @@ export function WholesalePhotoLightbox({ lightbox, setLightbox }) {
         }}
         style={{
           flex: 1,
+          minHeight: 0,
           position: 'relative',
           overflow: 'hidden',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          cursor: loupeOn ? 'crosshair' : dragRef.current.active ? 'grabbing' : scale > 1 ? 'grab' : 'zoom-in'
+          cursor: currentUrl ? (loupeOn ? 'crosshair' : dragRef.current.active ? 'grabbing' : scale > 1 ? 'grab' : 'zoom-in') : 'default'
         }}
       >
-        <img
-          ref={imgRef}
-          src={currentUrl}
-          alt={lightbox.title || 'Attachment'}
-          draggable={false}
-          style={{
-            maxWidth: '94vw',
-            maxHeight: '85vh',
-            objectFit: 'contain',
-            borderRadius: 8,
-            boxShadow: '0 12px 40px rgba(0,0,0,0.65)',
-            filter: filterObj.css,
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale}) rotate(${rotation}deg)`,
-            transformOrigin: 'center center',
-            transition: dragRef.current.active ? 'none' : 'transform 0.08s ease-out'
-          }}
-        />
+        {currentUrl ? (
+          <img
+            ref={imgRef}
+            src={currentUrl}
+            alt={lightbox.title || 'Attachment'}
+            draggable={false}
+            style={{
+              maxWidth: '94vw',
+              maxHeight: activeBill ? '74vh' : '85vh',
+              objectFit: 'contain',
+              borderRadius: 8,
+              boxShadow: '0 12px 40px rgba(0,0,0,0.65)',
+              filter: filterObj.css,
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale}) rotate(${rotation}deg)`,
+              transformOrigin: 'center center',
+              transition: dragRef.current.active ? 'none' : 'transform 0.08s ease-out'
+            }}
+          />
+        ) : (
+          <div style={{ textAlign: 'center', color: 'rgba(255,255,255,0.75)', padding: 24 }}>
+            <div style={{ fontSize: '2.6rem', marginBottom: 8 }}>🖼️</div>
+            <div style={{ fontWeight: 700, fontSize: '1rem', color: '#fff' }}>
+              Is bill ki abhi koi photo attach nahi hai
+            </div>
+            <div style={{ fontSize: '0.82rem', marginTop: 4, opacity: 0.75 }}>
+              Neeche Camera ya Gallery se parchi ki photo attach karein
+            </div>
+          </div>
+        )}
 
         {/* Floating 3x Magnifying Glass Lens */}
-        {loupeOn && loupe && rotation === 0 && (
+        {currentUrl && loupeOn && loupe && rotation === 0 && (
           <div
             style={{
               position: 'absolute',
@@ -777,6 +928,149 @@ export function WholesalePhotoLightbox({ lightbox, setLightbox }) {
           />
         )}
       </div>
+
+      {/* Bill Photo Update & Day Open Bottom Action Bar (Desktop + Mobile Parity) */}
+      {activeBill?.id && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            flexShrink: 0,
+            padding: '10px 14px calc(10px + env(safe-area-inset-bottom, 0px))',
+            background: 'rgba(15, 23, 42, 0.98)',
+            borderTop: '1px solid rgba(255,255,255,0.14)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+            color: '#fff',
+            zIndex: 25
+          }}
+        >
+          <input
+            ref={replaceCameraRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              if (e.target.files?.length) handleBillPhotoChange(e.target.files, 'replace')
+              e.target.value = ''
+            }}
+          />
+          <input
+            ref={replaceGalleryRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              if (e.target.files?.length) handleBillPhotoChange(e.target.files, 'replace')
+              e.target.value = ''
+            }}
+          />
+          <input
+            ref={addPageGalleryRef}
+            type="file"
+            accept="image/*"
+            multiple
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              if (e.target.files?.length) handleBillPhotoChange(e.target.files, 'append')
+              e.target.value = ''
+            }}
+          />
+
+          {effectiveDayClosed ? (
+            <>
+              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#fbbf24' }}>
+                🔒 {fmtDate(activeBill.bill_date)} Day Closed hai — image update karne ke liye pehle Day Open karein
+              </span>
+              {isSuperAdmin && onReopenDay && (
+                <button
+                  type="button"
+                  disabled={reopeningDay}
+                  onClick={handleReopenFromLightbox}
+                  style={{
+                    ...toolBtn(),
+                    padding: '7px 14px',
+                    background: '#d97706',
+                    borderColor: '#f59e0b',
+                    color: '#fff',
+                    fontWeight: 800
+                  }}
+                >
+                  {reopeningDay ? '⏳ Opening Day...' : `🔓 Open Day (${fmtDate(activeBill.bill_date)})`}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={updatingPhoto}
+                onClick={() => replaceCameraRef.current?.click()}
+                style={{
+                  ...toolBtn(),
+                  padding: '7px 12px',
+                  background: '#16a34a',
+                  borderColor: '#22c55e',
+                  color: '#fff',
+                  fontWeight: 800
+                }}
+              >
+                {updatingPhoto ? '⏳ Updating...' : (photos.length > 0 ? '📷 Update (Camera)' : '📷 Attach (Camera)')}
+              </button>
+              <button
+                type="button"
+                disabled={updatingPhoto}
+                onClick={() => replaceGalleryRef.current?.click()}
+                style={{
+                  ...toolBtn(),
+                  padding: '7px 12px',
+                  background: '#4f46e5',
+                  borderColor: '#6366f1',
+                  color: '#fff',
+                  fontWeight: 800
+                }}
+              >
+                {updatingPhoto ? '⏳...' : (photos.length > 0 ? '🖼️ Update (Gallery)' : '🖼️ Attach (Gallery)')}
+              </button>
+              {photos.length > 0 && (
+                <button
+                  type="button"
+                  disabled={updatingPhoto}
+                  onClick={() => addPageGalleryRef.current?.click()}
+                  style={{
+                    ...toolBtn(),
+                    padding: '7px 12px',
+                    borderColor: 'rgba(56,189,248,0.55)',
+                    color: '#38bdf8',
+                    fontWeight: 800
+                  }}
+                >
+                  ➕ Add Page
+                </button>
+              )}
+              {photos.length > 1 && (
+                <button
+                  type="button"
+                  disabled={updatingPhoto}
+                  onClick={handleRemoveCurrentPage}
+                  style={{
+                    ...toolBtn(),
+                    padding: '7px 10px',
+                    background: 'rgba(239,68,68,0.22)',
+                    borderColor: 'rgba(239,68,68,0.5)',
+                    color: '#fca5a5'
+                  }}
+                >
+                  🗑️ Delete Pg {idx + 1}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }

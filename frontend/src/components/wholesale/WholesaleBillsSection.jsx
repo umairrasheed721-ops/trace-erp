@@ -1127,9 +1127,20 @@ export default function WholesaleBillsSection({
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            onClick={() => onPreviewPhoto(b.photo_url, `Bill #${b.bill_number} — ${b.party_name}`, b.all_photos)}
+                            onClick={() => onPreviewPhoto(b.photo_url, `Bill #${b.bill_number} — ${b.party_name}`, b.all_photos, { bill: b, isDayClosed })}
+                            title="Bill image dekhein, update karein ya extra page add karein"
                           >
                             🖼️ View{b.all_photos?.length > 1 ? ` (${b.all_photos.length})` : ''}
+                          </button>
+                        ) : !isVoid ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onPreviewPhoto('', `Bill #${b.bill_number} — ${b.party_name}`, [], { bill: b, isDayClosed })}
+                            title="Bill parchi image attach karein"
+                            style={{ fontSize: '0.72rem', color: 'var(--brand)', borderColor: 'rgba(99,102,241,0.35)' }}
+                          >
+                            📷 + Photo
                           </button>
                         ) : (
                           <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>—</span>
@@ -1397,15 +1408,22 @@ export default function WholesaleBillsSection({
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                {viewingItemsBill.photo_url && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onPreviewPhoto(viewingItemsBill.photo_url, `Bill #${viewingItemsBill.bill_number}`, viewingItemsBill.all_photos)}
-                  >
-                    🖼️ {viewingItemsBill.all_photos?.length > 1 ? `Photos (${viewingItemsBill.all_photos.length})` : 'Photo'}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    onPreviewPhoto(
+                      viewingItemsBill.photo_url || '',
+                      `Bill #${viewingItemsBill.bill_number}`,
+                      viewingItemsBill.all_photos || [],
+                      { bill: viewingItemsBill, isDayClosed }
+                    )
+                  }
+                >
+                  {viewingItemsBill.photo_url
+                    ? `🖼️ ${viewingItemsBill.all_photos?.length > 1 ? `Photos (${viewingItemsBill.all_photos.length})` : 'Photo / Update'}`
+                    : '📷 + Attach Photo'}
+                </button>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setViewingItemsBill(null)}>✕ Close</button>
               </div>
             </div>

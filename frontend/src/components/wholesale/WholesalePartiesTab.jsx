@@ -1310,7 +1310,16 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                           {r.photo_url && (
                             <button
                               type="button"
-                              onClick={() => onPreviewPhoto(r.photo_url, `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`)}
+                              onClick={() =>
+                                onPreviewPhoto(
+                                  r.photo_url,
+                                  `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`,
+                                  null,
+                                  r.source === 'bill' && r.id
+                                    ? { bill: { id: r.id, bill_number: r.ref_no, bill_date: r.tx_date }, onUpdated: loadLedger }
+                                    : null
+                                )
+                              }
                               style={{
                                 padding: '5px 10px',
                                 borderRadius: 8,
@@ -1530,7 +1539,16 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              onClick={() => onPreviewPhoto(r.photo_url, `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`)}
+                              onClick={() =>
+                                onPreviewPhoto(
+                                  r.photo_url,
+                                  `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`,
+                                  null,
+                                  r.source === 'bill' && r.id
+                                    ? { bill: { id: r.id, bill_number: r.ref_no, bill_date: r.tx_date }, onUpdated: loadLedger }
+                                    : null
+                                )
+                              }
                             >
                               🖼️
                             </button>

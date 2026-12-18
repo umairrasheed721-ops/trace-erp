@@ -1493,29 +1493,34 @@ export default function WholesaleMobileApp({
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 8, borderTop: `1px solid ${borderCol}` }}>
-                      {photos.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onPreviewPhoto(photos[0], `Bill #${b.bill_number} — ${b.party_name || ''}`, photos)}
-                          style={{
-                            height: 30,
-                            padding: '0 8px',
-                            borderRadius: 6,
-                            border: `1px solid ${borderCol}`,
-                            background: elevBg,
-                            color: inkSecondary,
-                            fontSize: 12,
-                            fontWeight: 500,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 5,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <UiIcon name="image" size={14} />
-                          <span>Photo{photos.length > 1 ? ` (${photos.length})` : ''}</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPreviewPhoto(
+                            photos[0] || '',
+                            `Bill #${b.bill_number} — ${b.party_name || ''}`,
+                            photos,
+                            { bill: b, isDayClosed }
+                          )
+                        }
+                        style={{
+                          height: 30,
+                          padding: '0 8px',
+                          borderRadius: 6,
+                          border: `1px solid ${borderCol}`,
+                          background: elevBg,
+                          color: photos.length > 0 ? inkSecondary : inkPrimary,
+                          fontSize: 12,
+                          fontWeight: 500,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <UiIcon name={photos.length > 0 ? 'image' : 'camera'} size={14} />
+                        <span>{photos.length > 0 ? `Photo${photos.length > 1 ? ` (${photos.length})` : ''}` : '+ Photo'}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => shareBillOnWhatsApp(b, addToast)}

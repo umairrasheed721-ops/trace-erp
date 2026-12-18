@@ -778,9 +778,21 @@ export default function WholesaleBillBookTab({
                     <td style={{ padding: '9px 12px', textAlign: 'right', fontWeight: 700 }}>{b.total_amount > 0 ? fmtRs(b.total_amount) : 'Pending'}</td>
                     <td style={{ padding: '9px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'inline-flex', gap: 6 }}>
-                        {b.photo_url && onPreviewPhoto && (
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPreviewPhoto(b.photo_url, `Hold Bill #${b.bill_number}`, b.all_photos)}>
-                            🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
+                        {onPreviewPhoto && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() =>
+                              onPreviewPhoto(
+                                b.photo_url || '',
+                                `Hold Bill #${b.bill_number}`,
+                                b.all_photos || [],
+                                { bill: b, isDayClosed: closedDateSet.has(b.bill_date), onUpdated: loadTracker }
+                              )
+                            }
+                            title={b.photo_url ? 'View / Update Hold Bill Photo' : 'Attach Hold Bill Photo'}
+                          >
+                            {b.photo_url ? `🖼️${b.all_photos?.length > 1 ? b.all_photos.length : ''}` : '📷'}
                           </button>
                         )}
                         <button
@@ -1005,14 +1017,21 @@ export default function WholesaleBillBookTab({
                         📒
                       </button>
                     )}
-                    {b?.photo_url && onPreviewPhoto && (
+                    {b && Number(b.is_void) === 0 && onPreviewPhoto && (
                       <button
                         type="button"
-                        onClick={() => onPreviewPhoto(b.photo_url, `Bill #${s.bill_no}`, b.all_photos)}
-                        title="View Bill Photo"
+                        onClick={() =>
+                          onPreviewPhoto(
+                            b.photo_url || '',
+                            `Bill #${s.bill_no} — ${b.party_name || ''}`,
+                            b.all_photos || [],
+                            { bill: b, isDayClosed: closedDateSet.has(b.bill_date), onUpdated: loadTracker }
+                          )
+                        }
+                        title={b.photo_url ? 'View / Update Bill Photo' : 'Attach Bill Photo'}
                         style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: '0.78rem', lineHeight: 1 }}
                       >
-                        🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
+                        {b.photo_url ? `🖼️${b.all_photos?.length > 1 ? b.all_photos.length : ''}` : '📷'}
                       </button>
                     )}
                     {!isOtherDate && b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && (

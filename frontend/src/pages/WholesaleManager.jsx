@@ -110,7 +110,7 @@ export default function WholesaleManager() {
     try { sessionStorage.setItem('trace_ws_view_mode', mode) } catch (_) {}
   }
 
-  const openLightbox = useCallback((url, title, photos = null) => {
+  const openLightbox = useCallback((url, title, photos = null, meta = null) => {
     const rawList = Array.isArray(photos) && photos.length > 0 ? photos : [url]
     const clean = []
     const seen = new Set()
@@ -121,8 +121,13 @@ export default function WholesaleManager() {
         clean.push(s)
       }
     }
-    if (clean.length === 0) return
-    setLightbox({ photos: clean, index: 0, title })
+    if (clean.length === 0 && !meta?.bill?.id) return
+    setLightbox({
+      photos: clean,
+      index: 0,
+      title,
+      ...(meta && typeof meta === 'object' ? meta : {})
+    })
   }, [])
 
   const refreshAll = useCallback(async () => {
@@ -172,19 +177,22 @@ export default function WholesaleManager() {
     }
   }
 
-  const handleReopenDay = async () => {
-    if (!isSuperAdmin) return
-    if (!window.confirm(`${fmtDate(selectedDate)} ka Day Close reopen karein taake Day Book aur Bills edit ho sakein?`)) return
+  const handleReopenDay = async (targetDate = null) => {
+    if (!isSuperAdmin) return false
+    const dateToOpen = (typeof targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) ? targetDate : selectedDate
+    if (!window.confirm(`${fmtDate(dateToOpen)} ka Day Close reopen karein taake Day Book aur Bills edit ho sakein?`)) return false
     try {
       await wsFetch('/day-close/reopen', {
         method: 'POST',
         token,
-        body: { date: selectedDate }
+        body: { date: dateToOpen }
       })
-      addToast(`🔓 ${fmtDate(selectedDate)} reopen ho gaya! Ab aap Day Book aur Bills edit kar sakte hain.`, 'success')
-      refreshAll()
+      addToast(`🔓 ${fmtDate(dateToOpen)} reopen ho gaya! Ab aap Day Book aur Bills edit kar sakte hain.`, 'success')
+      await refreshAll()
+      return true
     } catch (err) {
       addToast(err.message, 'error')
+      return false
     }
   }
 
@@ -825,8 +833,17 @@ export default function WholesaleManager() {
         />
       )}
 
-      {/* Global Advanced Photo Lightbox (Zoom, Pan, 3x Loupe, Rotate, Contrast, Multi-Page) */}
-      <WholesalePhotoLightbox lightbox={lightbox} setLightbox={setLightbox} />
+      {/* Global Advanced Photo Lightbox (Zoom, Pan, 3x Loupe, Rotate, Contrast, Multi-Page, Update Photo & Open Day) */}
+      <WholesalePhotoLightbox
+        lightbox={lightbox}
+        setLightbox={setLightbox}
+        token={token}
+        addToast={addToast}
+        isSuperAdmin={isSuperAdmin}
+        isDayClosed={isDayClosed}
+        onReopenDay={handleReopenDay}
+        onBillUpdated={refreshAll}
+      />
     </div>
   )
 }
