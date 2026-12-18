@@ -239,6 +239,46 @@ export default function WholesaleMobileApp({
     )
   }, [billMode, salesBills, vendorBills, billSearch])
 
+  // Series gap detection for Sales Bills (includes void bills in existing set so VOID #4707 is never flagged as missing)
+  const { missingSaleSerials, billsWithGaps } = useMemo(() => {
+    if (billMode !== 'sale' || billSearch.trim()) {
+      return { missingSaleSerials: [], billsWithGaps: activeBills }
+    }
+    const allSaleNumbers = new Set()
+    for (const b of bills) {
+      if (b.bill_category !== 'sale' && b.bill_category !== 'sale_return') continue
+      const clean = String(b.bill_number || '').trim().replace(/^#\s*/, '')
+      if (/^\d+$/.test(clean)) allSaleNumbers.add(Number(clean))
+    }
+    const sortedNos = Array.from(allSaleNumbers).sort((a, b) => a - b)
+    const missing = []
+    for (let i = 0; i < sortedNos.length - 1; i++) {
+      const gap = sortedNos[i + 1] - sortedNos[i] - 1
+      if (gap >= 1 && gap <= 25) {
+        for (let n = sortedNos[i] + 1; n < sortedNos[i + 1]; n++) {
+          if (!allSaleNumbers.has(n)) missing.push(n)
+        }
+      }
+    }
+    if (missing.length === 0) {
+      return { missingSaleSerials: [], billsWithGaps: activeBills }
+    }
+    const parseOrder = (billNoRaw) => {
+      const clean = String(billNoRaw || '').trim().replace(/^#\s*/, '')
+      const m = clean.match(/^(\d+)/)
+      return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER
+    }
+    const combined = [
+      ...activeBills.map((b) => ({ __missing: false, sortNo: parseOrder(b.bill_number), isRet: b.bill_category === 'sale_return' ? 1 : 0, bill: b })),
+      ...missing.map((n) => ({ __missing: true, sortNo: n, isRet: 0, bill_no: n }))
+    ]
+    combined.sort((a, b) => a.sortNo - b.sortNo || a.isRet - b.isRet)
+    return {
+      missingSaleSerials: missing,
+      billsWithGaps: combined.map((x) => (x.__missing ? { __missingSlot: true, bill_no: x.bill_no } : x.bill))
+    }
+  }, [billMode, billSearch, bills, activeBills])
+
   const daybookEntries = useMemo(() => {
     const list = Array.isArray(daybookData?.entries) ? daybookData.entries : []
     return list.filter((e) => {
@@ -307,6 +347,30 @@ export default function WholesaleMobileApp({
     try {
       await wsFetch(`/bills/${bill.id}`, { method: 'DELETE', token })
       addToast('🗑️ Bill delete ho gaya', 'success')
+      await onRefresh()
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
+  const handleQuickMarkVoidMobile = async (billNo) => {
+    if (isDayClosed) return
+    if (!window.confirm(`Bill #${billNo} (${fmtDate(selectedDate)}) ko Cancelled / Void mark karein?`)) return
+    try {
+      await wsFetch('/bills', {
+        method: 'POST',
+        token,
+        body: {
+          bill_date: selectedDate,
+          bill_category: 'sale',
+          bill_number: String(billNo),
+          payment_terms: 'cash',
+          is_void: true,
+          total_amount: 0,
+          notes: 'Cancelled / Void Bill'
+        }
+      })
+      addToast(`Bill #${billNo} Void mark ho gaya`, 'info')
       await onRefresh()
     } catch (err) {
       addToast(err.message, 'error')
@@ -1237,12 +1301,128 @@ export default function WholesaleMobileApp({
               />
             </div>
 
-            {activeBills.length === 0 ? (
+            {missingSaleSerials.length > 0 && (
+              <div
+                style={{
+                  background: cardBg,
+                  border: `1px solid ${borderCol}`,
+                  borderLeft: `3px solid ${semRed}`,
+                  borderRadius: 12,
+                  padding: '10px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  fontSize: 12
+                }}
+              >
+                <span style={{ color: semRed, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <UiIcon name="alert" size={14} />
+                  <span>Series missing ({missingSaleSerials.length}): {missingSaleSerials.map((n) => `#${n}`).join(', ')}</span>
+                </span>
+                {!isDayClosed && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickBillSheet({ mode: 'sale', billNumber: String(missingSaleSerials[0]) })}
+                    style={{
+                      height: 28,
+                      padding: '0 8px',
+                      borderRadius: 6,
+                      border: `1px solid ${borderCol}`,
+                      background: elevBg,
+                      color: inkPrimary,
+                      fontSize: 12,
+                      fontWeight: 500,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    + Add #{missingSaleSerials[0]}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {billsWithGaps.length === 0 ? (
               <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 12, padding: '28px 16px', textAlign: 'center', color: inkMuted, fontSize: 13 }}>
                 Is date ({fmtDate(selectedDate)}) par koi {billMode === 'sale' ? 'sales' : 'vendor'} bill nahi hai
               </div>
             ) : (
-              activeBills.map((b) => {
+              billsWithGaps.map((b) => {
+                if (b.__missingSlot) {
+                  return (
+                    <div
+                      key={`missing-${b.bill_no}`}
+                      style={{
+                        background: cardBg,
+                        border: `1.5px dashed ${semRed}`,
+                        borderRadius: 12,
+                        padding: 12,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontFamily: fontMono, fontWeight: 600, fontSize: 13, color: semRed }}>
+                            #{b.bill_no}
+                          </span>
+                          <span style={{ fontSize: 11, fontWeight: 500, padding: '2px 6px', borderRadius: 6, background: elevBg, color: semRed }}>
+                            Missing
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12, color: inkMuted, marginTop: 3 }}>
+                          Series placement khali hai ({fmtDate(selectedDate)})
+                        </div>
+                      </div>
+                      {!isDayClosed && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => setQuickBillSheet({ mode: 'sale', billNumber: String(b.bill_no) })}
+                            style={{
+                              height: 32,
+                              padding: '0 10px',
+                              borderRadius: 8,
+                              border: 'none',
+                              background: inkPrimary,
+                              color: cardBg,
+                              fontSize: 12,
+                              fontWeight: 500,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <UiIcon name="plus" size={14} />
+                            <span>Add #{b.bill_no}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickMarkVoidMobile(b.bill_no)}
+                            style={{
+                              height: 32,
+                              padding: '0 10px',
+                              borderRadius: 8,
+                              border: `1px solid ${borderCol}`,
+                              background: elevBg,
+                              color: inkSecondary,
+                              fontSize: 12,
+                              fontWeight: 500,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Void
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                }
                 const photos = [b.photo_url, ...(Array.isArray(b.extra_photos) ? b.extra_photos : [])].filter(Boolean)
                 const isReturnBill = b.bill_category === 'sale_return' || b.bill_category === 'purchase_return'
                 const linkedWapsi = !isReturnBill ? (Number(b.effective_return_amount ?? b.return_amount) || 0) : 0
@@ -2212,6 +2392,7 @@ export default function WholesaleMobileApp({
       {quickBillSheet && (
         <MobileQuickBillSheet
           initialMode={quickBillSheet.mode}
+          initialBillNumber={quickBillSheet.billNumber || ''}
           selectedDate={selectedDate}
           parties={parties}
           token={token}
@@ -2593,11 +2774,11 @@ function MobileQuickCashSheet({ initial, selectedDate, parties, token, addToast,
   )
 }
 
-function MobileQuickBillSheet({ initialMode = 'sale', selectedDate, parties, token, addToast, onClose, onSaved }) {
+function MobileQuickBillSheet({ initialMode = 'sale', initialBillNumber = '', selectedDate, parties, token, addToast, onClose, onSaved }) {
   const [billType, setBillType] = useState(initialMode)
   const isReturnMode = billType === 'sale_return' || billType === 'purchase_return'
   const [paymentTerms, setPaymentTerms] = useState('credit')
-  const [billNumber, setBillNumber] = useState('')
+  const [billNumber, setBillNumber] = useState(initialBillNumber)
   const [partyId, setPartyId] = useState('')
   const [totalAmount, setTotalAmount] = useState('')
   const [notes, setNotes] = useState('')

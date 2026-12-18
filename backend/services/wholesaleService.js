@@ -4595,7 +4595,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
   const allNums = [];
   const windowNums = [];
   for (const r of rows) {
-    const raw = String(r.bill_number || '').trim();
+    const raw = String(r.bill_number || '').trim().replace(/^#\s*/, '');
     if (/^\d+$/.test(raw)) {
       const n = Number(raw);
       allNums.push(n);
@@ -4659,7 +4659,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
   }
 
   // Filter slots to active date window when date filtering is active (keeps out-of-window serials from leaking in if numbers ever crossed dates)
-  const slots = (activeFromDate || activeToDate)
+  const filteredSlots = (activeFromDate || activeToDate)
     ? rawSlots.filter((s) => {
         if (!s.group_date) return true;
         if (activeFromDate && s.group_date < activeFromDate) return false;
@@ -4668,11 +4668,56 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
       })
     : rawSlots;
 
+  // In-Day Series Gap Placement Guarantee:
+  // If a day has #4701..#4704 and #4706..#4712 (e.g. #4705 is missing OR saved under another date like 09/12),
+  // ALWAYS inject an inline placement slot for #4705 right inside that date's grid so staff can act on it immediately.
+  const slots = [...filteredSlots];
+  const byDateSlots = new Map();
+  for (const s of filteredSlots) {
+    const dk = s.group_date || '';
+    if (!dk || !/^\d{4}-\d{2}-\d{2}$/.test(dk)) continue;
+    if (!byDateSlots.has(dk)) byDateSlots.set(dk, new Map());
+    byDateSlots.get(dk).set(s.bill_no, s);
+  }
+  const MAX_INDAY_GAP_FILL = 25;
+  for (const [dKey, noMap] of byDateSlots.entries()) {
+    const sortedNos = Array.from(noMap.keys()).sort((a, b) => a - b);
+    for (let i = 0; i < sortedNos.length - 1; i++) {
+      const prevNo = sortedNos[i];
+      const nextNo = sortedNos[i + 1];
+      const gapLen = nextNo - prevNo - 1;
+      if (gapLen >= 1 && gapLen <= MAX_INDAY_GAP_FILL) {
+        for (let gapNo = prevNo + 1; gapNo < nextNo; gapNo++) {
+          if (noMap.has(gapNo)) continue;
+          const otherHits = numericMap.get(gapNo) || [];
+          if (otherHits.length === 0) {
+            const missSlot = { bill_no: gapNo, status: 'missing', bills: [], group_date: dKey, is_gap_placeholder: true };
+            slots.push(missSlot);
+            noMap.set(gapNo, missSlot);
+          } else {
+            const otherSlot = {
+              bill_no: gapNo,
+              status: 'other_date',
+              bills: otherHits,
+              group_date: dKey,
+              actual_bill_date: otherHits[0]?.bill_date || '',
+              is_gap_placeholder: true
+            };
+            slots.push(otherSlot);
+            noMap.set(gapNo, otherSlot);
+          }
+        }
+      }
+    }
+  }
+  slots.sort((a, b) => a.bill_no - b.bill_no || (a.status === 'other_date' ? 1 : 0) - (b.status === 'other_date' ? 1 : 0));
+
   let finalCount = 0;
   let returnCount = 0;
   let holdCount = 0;
   let voidCount = 0;
   let missingCount = 0;
+  let otherDateCount = 0;
   let dupCount = 0;
   for (const s of slots) {
     if (s.status === 'final') finalCount += 1;
@@ -4680,6 +4725,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
     else if (s.status === 'hold') holdCount += 1;
     else if (s.status === 'void') voidCount += 1;
     else if (s.status === 'missing') missingCount += 1;
+    else if (s.status === 'other_date') otherDateCount += 1;
     else if (s.status === 'duplicate') dupCount += 1;
   }
 
@@ -4700,12 +4746,13 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
       max_in_db: defaultMax
     },
     stats: {
-      total_in_range: slots.length,
+      total_in_range: slots.filter((s) => s.status !== 'other_date').length,
       final_count: finalCount,
       return_count: returnCount,
       hold_count: holdCount,
       void_count: voidCount,
       missing_count: missingCount,
+      other_date_count: otherDateCount,
       duplicate_count: dupCount,
       total_hold_all_dates: holdBills.length,
       total_hold_estimated_value: holdBills.reduce((s, b) => s + (Number(b.total_amount) || 0), 0)

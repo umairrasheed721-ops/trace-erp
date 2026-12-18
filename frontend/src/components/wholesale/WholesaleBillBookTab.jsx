@@ -558,6 +558,22 @@ export default function WholesaleBillBookTab({
     }
   }
 
+  const handleMoveBillToDate = async (bill, targetDate) => {
+    if (!bill?.id || !targetDate) return
+    if (!window.confirm(`Bill #${bill.bill_number} ko ${fmtDate(bill.bill_date)} se ${fmtDate(targetDate)} par move karein?`)) return
+    try {
+      await wsFetch(`/bills/${bill.id}`, {
+        method: 'PUT',
+        token,
+        body: { bill_date: targetDate }
+      })
+      addToast(`✅ Bill #${bill.bill_number} ab ${fmtDate(targetDate)} par move ho gaya`, 'success')
+      await Promise.all([loadTracker(), onRefreshAll?.()])
+    } catch (err) {
+      addToast(err.message, 'error')
+    }
+  }
+
   const stats = data?.stats || {}
   const holdBills = data?.hold_bills || []
   const closedDateSet = useMemo(() => new Set(data?.closed_dates || []), [data?.closed_dates])
@@ -566,6 +582,7 @@ export default function WholesaleBillBookTab({
     let totalVerified = 0
     let totalUnverified = 0
     for (const s of (data?.slots || [])) {
+      if (s.status === 'other_date') continue
       const dKey = s.group_date || s.bills?.[0]?.bill_date || 'unassigned'
       if (!byDate.has(dKey)) {
         byDate.set(dKey, { verifiableCount: 0, verifiedCount: 0, verifiers: new Set() })
@@ -591,16 +608,20 @@ export default function WholesaleBillBookTab({
 
   const slots = useMemo(
     () => (data?.slots || []).filter((s) => {
+      if (viewLayout === 'flat' && s.status === 'other_date') return false
       if (statusFilter === 'all') return true
+      if (statusFilter === 'missing') return s.status === 'missing' || s.status === 'other_date'
       if (statusFilter === 'verified') {
+        if (s.status === 'other_date') return false
         return (s.bills || []).some((b) => b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && Number(b.is_verified) === 1)
       }
       if (statusFilter === 'unverified') {
+        if (s.status === 'other_date') return false
         return (s.bills || []).some((b) => b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && Number(b.is_verified) !== 1)
       }
       return s.status === statusFilter
     }),
-    [data?.slots, statusFilter]
+    [data?.slots, statusFilter, viewLayout]
   )
 
   const dateGroups = useMemo(() => {
@@ -611,11 +632,13 @@ export default function WholesaleBillBookTab({
         map.set(dKey, {
           date: dKey,
           slots: [],
+          realBillCount: 0,
           finalCount: 0,
           returnCount: 0,
           returnAmount: 0,
           holdCount: 0,
           missingCount: 0,
+          otherDateCount: 0,
           voidCount: 0,
           dupCount: 0,
           totalAmount: 0
@@ -623,14 +646,15 @@ export default function WholesaleBillBookTab({
       }
       const g = map.get(dKey)
       g.slots.push(s)
-      if (s.status === 'final') g.finalCount += 1
-      else if (s.status === 'return') g.returnCount += 1
-      else if (s.status === 'hold') g.holdCount += 1
+      if (s.status === 'final') { g.finalCount += 1; g.realBillCount += 1 }
+      else if (s.status === 'return') { g.returnCount += 1; g.realBillCount += 1 }
+      else if (s.status === 'hold') { g.holdCount += 1; g.realBillCount += 1 }
       else if (s.status === 'missing') g.missingCount += 1
-      else if (s.status === 'void') g.voidCount += 1
-      else if (s.status === 'duplicate') g.dupCount += 1
+      else if (s.status === 'other_date') g.otherDateCount += 1
+      else if (s.status === 'void') { g.voidCount += 1; g.realBillCount += 1 }
+      else if (s.status === 'duplicate') { g.dupCount += 1; g.realBillCount += 1 }
 
-      const b = s.bills?.[0]
+      const b = s.status !== 'other_date' ? s.bills?.[0] : null
       if (b && Number(b.is_void) === 0) {
         if (b.bill_category === 'sale_return') {
           g.returnAmount += Number(b.total_amount) || 0
@@ -638,6 +662,9 @@ export default function WholesaleBillBookTab({
           g.totalAmount += Number(b.total_amount) || 0
         }
       }
+    }
+    for (const g of map.values()) {
+      g.slots.sort((a, b) => a.bill_no - b.bill_no)
     }
     const arr = Array.from(map.values()).sort((a, b) => {
       if (a.date === 'unassigned') return 1
@@ -662,7 +689,8 @@ export default function WholesaleBillBookTab({
     final: { bg: 'rgba(34,197,94,0.14)', border: 'rgba(34,197,94,0.4)', color: 'var(--green)', icon: '✅' },
     return: { bg: 'rgba(225,29,72,0.12)', border: 'rgba(225,29,72,0.48)', color: '#e11d48', icon: '↩️' },
     hold: { bg: 'rgba(245,158,11,0.18)', border: 'rgba(245,158,11,0.55)', color: '#d97706', icon: '⏳' },
-    missing: { bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.45)', color: 'var(--red)', icon: '⚠️' },
+    missing: { bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.58)', color: 'var(--red)', icon: '⚠️', dashed: true },
+    other_date: { bg: 'rgba(249,115,22,0.12)', border: 'rgba(249,115,22,0.65)', color: '#ea580c', icon: '🔀', dashed: true },
     void: { bg: 'rgba(148,163,184,0.15)', border: 'rgba(148,163,184,0.4)', color: 'var(--text-muted)', icon: '🚫' },
     duplicate: { bg: 'rgba(168,85,247,0.18)', border: 'rgba(168,85,247,0.5)', color: '#a855f7', icon: '🟣' }
   }
@@ -685,8 +713,10 @@ export default function WholesaleBillBookTab({
         </div>
         <div style={{ background: 'var(--bg-surface)', border: '1px solid rgba(239,68,68,0.35)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>⚠️ MISSING SERIAL GAPS</div>
-          <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{stats.missing_count || 0}</div>
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Hold ya Void mark karein</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--red)', marginTop: 4 }}>{(stats.missing_count || 0) + (stats.other_date_count || 0)}</div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+            {stats.other_date_count > 0 ? `${stats.missing_count || 0} Missing • ${stats.other_date_count} Other Date` : 'Enter, Hold ya Void mark karein'}
+          </div>
         </div>
         <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>🚫 VOID / CANCELLED</div>
@@ -899,7 +929,7 @@ export default function WholesaleBillBookTab({
             { id: 'unverified', label: `🔍 Unverified (${verifyStats.unverified || 0})`, accent: '#2563eb', softBg: 'rgba(59,130,246,0.12)', softBorder: 'rgba(59,130,246,0.45)' },
             { id: 'verified', label: `🛡️ Verified (${verifyStats.verified || 0})`, accent: '#10b981', softBg: 'rgba(16,185,129,0.12)', softBorder: 'rgba(16,185,129,0.45)' },
             { id: 'hold', label: `⏳ Hold (${stats.hold_count || 0})` },
-            { id: 'missing', label: `⚠️ Missing (${stats.missing_count || 0})` },
+            { id: 'missing', label: `⚠️ Missing / Gap (${(stats.missing_count || 0) + (stats.other_date_count || 0)})` },
             { id: 'final', label: `✅ Final (${stats.final_count || 0})` },
             ...(stats.return_count > 0 ? [{ id: 'return', label: `↩️ Return (${stats.return_count})`, accent: '#e11d48', softBg: 'rgba(225,29,72,0.12)', softBorder: 'rgba(225,29,72,0.45)' }] : []),
             { id: 'void', label: `🚫 Void (${stats.void_count || 0})` },
@@ -946,9 +976,10 @@ export default function WholesaleBillBookTab({
                 }
               : baseSt
             const targetGapDate = inferredDate && inferredDate !== 'unassigned' ? inferredDate : selectedDate
+            const isOtherDate = s.status === 'other_date'
             return (
               <div
-                key={s.bill_no}
+                key={`${s.bill_no}-${s.status}-${inferredDate || 'flat'}`}
                 style={{
                   background: st.bg,
                   border: st.dashed ? `1.5px dashed ${st.border}` : `1px solid ${st.border}`,
@@ -964,7 +995,7 @@ export default function WholesaleBillBookTab({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: st.color }}>
                   <span>#{s.bill_no}</span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    {b?.party_id && (
+                    {!isOtherDate && b?.party_id && (
                       <button
                         type="button"
                         onClick={() => setLedgerPartyId(b.party_id)}
@@ -984,7 +1015,7 @@ export default function WholesaleBillBookTab({
                         🖼️{b.all_photos?.length > 1 ? b.all_photos.length : ''}
                       </button>
                     )}
-                    {b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && (
+                    {!isOtherDate && b && Number(b.is_void) === 0 && Number(b.is_hold) === 0 && (
                       isSuperAdmin ? (
                         <button
                           type="button"
@@ -1014,7 +1045,19 @@ export default function WholesaleBillBookTab({
                     <span>{st.icon}</span>
                   </span>
                 </div>
-                {b ? (
+                {isOtherDate && b ? (
+                  <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <span style={{ display: 'inline-block', fontSize: '0.61rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(249,115,22,0.18)', color: '#c2410c', fontWeight: 800 }}>
+                      📅 On {fmtDate(s.actual_bill_date || b.bill_date).slice(0, 5)}
+                    </span>
+                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 700, color: 'var(--text-primary)' }} title={`${b.party_name} • ${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}`}>
+                      {b.party_name || 'Walk-in'}
+                    </div>
+                    <div className="tabular-nums" style={{ fontSize: '0.65rem', fontWeight: 800, color: '#ea580c' }}>
+                      {Number(b.is_void) === 1 ? 'VOID' : fmtRs(b.total_amount)}
+                    </div>
+                  </div>
+                ) : b ? (
                   <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${b.party_name} • ${fmtDate(b.bill_date)} • ${fmtRs(b.total_amount)}`}>
                     {b.party_id ? (
                       <span
@@ -1121,6 +1164,36 @@ export default function WholesaleBillBookTab({
                     </div>
                   </div>
                 )}
+                {isOtherDate && b && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 2 }}>
+                    <button
+                      type="button"
+                      onClick={() => handleMoveBillToDate(b, targetGapDate)}
+                      style={{ width: '100%', fontSize: '0.64rem', padding: '3px 5px', borderRadius: 4, border: 'none', background: '#ea580c', color: '#fff', cursor: 'pointer', fontWeight: 800 }}
+                      title={`Bill #${s.bill_no} ko ${fmtDate(b.bill_date)} se ${fmtDate(targetGapDate)} par shift karein`}
+                    >
+                      📅 Move → {fmtDate(targetGapDate).slice(0, 5)}
+                    </button>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      {(isAdmin || isSuperAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(b)}
+                          style={{ flex: 1, fontSize: '0.62rem', padding: '2px 4px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: 700 }}
+                        >
+                          ✏️ Edit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openDirectEntryModal(s.bill_no, targetGapDate)}
+                        style={{ flex: 1, fontSize: '0.62rem', padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(22,163,74,0.45)', background: 'rgba(22,163,74,0.12)', color: '#16a34a', cursor: 'pointer', fontWeight: 700 }}
+                      >
+                        ➕ New
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {s.status === 'hold' && b && (
                   <button
                     type="button"
@@ -1130,7 +1203,7 @@ export default function WholesaleBillBookTab({
                     ✅ Finalize
                   </button>
                 )}
-                {(isAdmin || isSuperAdmin) && b && (
+                {(isAdmin || isSuperAdmin) && b && !isOtherDate && (
                   <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
                     <button
                       type="button"
@@ -1222,7 +1295,7 @@ export default function WholesaleBillBookTab({
                           #{firstNo}{lastNo && lastNo !== firstNo ? ` – #${lastNo}` : ''}
                         </span>
                         <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                          {g.slots.length} Bills
+                          {g.realBillCount} Bills
                         </span>
                       </div>
 
@@ -1234,7 +1307,16 @@ export default function WholesaleBillBookTab({
                           </span>
                         )}
                         {g.holdCount > 0 && <span style={{ color: '#d97706' }}>⏳ {g.holdCount} Hold</span>}
-                        {g.missingCount > 0 && <span style={{ color: 'var(--red)' }}>⚠️ {g.missingCount} Missing</span>}
+                        {g.missingCount > 0 && (
+                          <span style={{ color: 'var(--red)', padding: '2px 7px', borderRadius: 5, background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)' }}>
+                            ⚠️ {g.missingCount} Missing
+                          </span>
+                        )}
+                        {g.otherDateCount > 0 && (
+                          <span style={{ color: '#ea580c', padding: '2px 7px', borderRadius: 5, background: 'rgba(249,115,22,0.12)', border: '1px solid rgba(249,115,22,0.35)' }}>
+                            🔀 {g.otherDateCount} Other Date
+                          </span>
+                        )}
                         {g.voidCount > 0 && <span style={{ color: 'var(--text-muted)' }}>🚫 {g.voidCount} Void</span>}
                         {g.dupCount > 0 && <span style={{ color: '#a855f7' }}>🟣 {g.dupCount} Dup</span>}
 
