@@ -424,12 +424,24 @@ router.get('/audit-logs', (req, res) => {
   }
 });
 
+router.get('/unverified-dates', (req, res) => {
+  try {
+    if (!isAdminUser(req)) {
+      return res.status(403).json({ success: false, message: 'Verification queue sirf Super Admin ke liye hai' });
+    }
+    const data = svc.listUnverifiedDates({ days: Number(req.query.days) || 0 });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.post('/verify-date', (req, res) => {
   try {
     if (!isAdminUser(req)) {
       return res.status(403).json({ success: false, message: 'Verification authority sirf Super Admin ke paas hai' });
     }
-    const data = svc.verifyAllForDate(req.body?.date, resolveActor(req));
+    const data = svc.verifyAllForDate(req.body?.date, resolveActor(req), req.body?.scope || 'all');
     res.json({ success: true, data, message: 'Tamam entries verified mark ho gayin' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });

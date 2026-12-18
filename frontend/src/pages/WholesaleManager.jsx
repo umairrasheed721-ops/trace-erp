@@ -25,6 +25,7 @@ import {
 import { WholesalePhotoLightbox } from '../components/wholesale/WholesalePhotoViewer'
 import WholesaleMobileApp from '../components/wholesale/WholesaleMobileApp'
 import WholesaleManagerRecoveryTab from '../components/wholesale/WholesaleManagerRecoveryTab'
+import WholesaleUnverifiedDatesModal from '../components/wholesale/WholesaleUnverifiedDatesModal'
 
 export default function WholesaleManager() {
   const { token, user, addToast } = useApp()
@@ -68,6 +69,9 @@ export default function WholesaleManager() {
   const [tallyTemplate, setTallyTemplate] = useState('')
   const [waMode, setWaModeState] = useState(() => getWaMode())
   const [lightbox, setLightbox] = useState(null) // { photos: string[], index: number, title }
+  const [showUnverifiedModal, setShowUnverifiedModal] = useState(false)
+  const [unverifiedQueueMeta, setUnverifiedQueueMeta] = useState(null)
+  const [mobileTabJump, setMobileTabJump] = useState(null)
 
   // Responsive TRACE Wholesale Mobile App mode (auto on mobile <= 820px, installed PWA standalone, or ?mobile=1)
   const [isMobileViewport, setIsMobileViewport] = useState(() => {
@@ -134,14 +138,15 @@ export default function WholesaleManager() {
     if (!token) return
     setLoading(true)
     try {
-      const [sumRes, billsRes, dbkRes, partiesRes, aiRes, driveRes, tallyRes] = await Promise.all([
+      const [sumRes, billsRes, dbkRes, partiesRes, aiRes, driveRes, tallyRes, unvRes] = await Promise.all([
         wsFetch(`/summary?date=${selectedDate}`, { token }),
         wsFetch(`/bills?date=${selectedDate}`, { token }),
         wsFetch(`/daybook?date=${selectedDate}`, { token }),
         wsFetch('/parties', { token }),
         wsFetch('/ai-settings', { token }).catch(() => ({ data: { has_key: false, ai_enabled: false } })),
         wsFetch('/drive-settings', { token }).catch(() => ({ data: { connected: false, active: false } })),
-        wsFetch('/tally-template', { token }).catch(() => ({ data: { template: '' } }))
+        wsFetch('/tally-template', { token }).catch(() => ({ data: { template: '' } })),
+        isSuperAdmin ? wsFetch('/unverified-dates', { token }).catch(() => ({ data: null })) : Promise.resolve({ data: null })
       ])
       setSummary(sumRes.data)
       setBills(billsRes.data || [])
@@ -150,12 +155,13 @@ export default function WholesaleManager() {
       setAiSettings(aiRes.data || null)
       setDriveSettings(driveRes.data || null)
       setTallyTemplate(tallyRes.data?.template || '')
+      if (isSuperAdmin && unvRes?.data) setUnverifiedQueueMeta(unvRes.data)
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
       setLoading(false)
     }
-  }, [token, selectedDate, addToast])
+  }, [token, selectedDate, isSuperAdmin, addToast])
 
   useEffect(() => {
     refreshAll()
@@ -230,6 +236,9 @@ export default function WholesaleManager() {
           onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
           onPreviewPhoto={openLightbox}
           onSwitchToDesktop={() => switchViewMode('desktop')}
+          unverifiedQueueMeta={unverifiedQueueMeta}
+          onOpenUnverifiedDates={() => setShowUnverifiedModal(true)}
+          externalTabJump={mobileTabJump}
         />
       ) : (
       <>
@@ -367,6 +376,21 @@ export default function WholesaleManager() {
 
           {user?.role === 'admin' && (
             <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowUnverifiedModal(true)}
+                title="Tamam unverified dates ki list aur 1-click Verify / Jump quickies"
+                style={{
+                  borderColor: (unverifiedQueueMeta?.total_dates || 0) > 0 ? 'rgba(245,158,11,0.55)' : 'rgba(34,197,94,0.4)',
+                  color: (unverifiedQueueMeta?.total_dates || 0) > 0 ? '#f59e0b' : 'var(--green)',
+                  fontWeight: 700
+                }}
+              >
+                {(unverifiedQueueMeta?.total_dates || 0) > 0
+                  ? `🔍 Unverified Dates (${unverifiedQueueMeta.total_dates})`
+                  : '🛡️ All Dates Verified'}
+              </button>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -830,6 +854,25 @@ export default function WholesaleManager() {
           addToast={addToast}
           onClose={() => setShowDriveSettingsModal(false)}
           onSaved={(updated) => setDriveSettings(updated)}
+        />
+      )}
+
+      {/* Unverified Dates List View Modal with 1-Tap Quickies (Desktop + Mobile Parity) */}
+      {showUnverifiedModal && isSuperAdmin && (
+        <WholesaleUnverifiedDatesModal
+          token={token}
+          addToast={addToast}
+          onClose={() => setShowUnverifiedModal(false)}
+          onJumpToDate={(dt, target) => {
+            setSelectedDate(dt)
+            if (showMobileApp) {
+              setMobileTabJump({ tab: target === 'daybook' ? 'daybook' : 'bills', ts: Date.now() })
+            } else {
+              setActiveTab(target === 'daybook' ? 'daybook' : 'sales')
+            }
+          }}
+          onReopenDay={handleReopenDay}
+          onVerifiedAny={refreshAll}
         />
       )}
 

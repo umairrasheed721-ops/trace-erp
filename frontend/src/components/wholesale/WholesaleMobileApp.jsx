@@ -67,7 +67,10 @@ export default function WholesaleMobileApp({
   onOpenNewParty,
   onEditParty,
   onPreviewPhoto,
-  onSwitchToDesktop
+  onSwitchToDesktop,
+  unverifiedQueueMeta = null,
+  onOpenUnverifiedDates = null,
+  externalTabJump = null
 }) {
   const navigate = useNavigate()
   const { user, theme, toggleTheme, logout } = useApp()
@@ -78,6 +81,12 @@ export default function WholesaleMobileApp({
   useEffect(() => {
     if (!isSuperAdmin && mTab === 'home') setMTab('bills')
   }, [isSuperAdmin, mTab])
+
+  useEffect(() => {
+    if (externalTabJump?.tab) {
+      setMTab(externalTabJump.tab)
+    }
+  }, [externalTabJump])
 
   // Lock background desktop layout & hide desktop sidebar/topbar cleanly while full-screen mobile app shell is active.
   // Also auto-detect & compensate if Android Chrome has per-origin "Desktop site" (~980px portrait viewport) stuck ON!
@@ -555,6 +564,27 @@ export default function WholesaleMobileApp({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            {isSuperAdmin && typeof onOpenUnverifiedDates === 'function' && (unverifiedQueueMeta?.total_dates || 0) > 0 && (
+              <button
+                type="button"
+                onClick={onOpenUnverifiedDates}
+                aria-label="Unverified dates queue"
+                title={`Unverified dates (${unverifiedQueueMeta.total_dates})`}
+                style={{
+                  ...topIconBtnStyle,
+                  width: 'auto',
+                  padding: '0 7px',
+                  gap: 4,
+                  color: semAmber,
+                  fontFamily: fontMono,
+                  fontSize: 11,
+                  fontWeight: 600
+                }}
+              >
+                <UiIcon name="clock" size={14} />
+                <span>{unverifiedQueueMeta.total_dates}</span>
+              </button>
+            )}
             {!isStandalone && (
               <button
                 type="button"
@@ -1125,6 +1155,55 @@ export default function WholesaleMobileApp({
                   <UiIcon name="arrowRight" size={13} />
                 </div>
               </button>
+              {typeof onOpenUnverifiedDates === 'function' && (
+                <button
+                  type="button"
+                  onClick={onOpenUnverifiedDates}
+                  style={{
+                    gridColumn: '1 / -1',
+                    background: cardBg,
+                    border: `1px solid ${borderCol}`,
+                    borderLeft: `3px solid ${(unverifiedQueueMeta?.total_dates || 0) > 0 ? semAmber : semGreen}`,
+                    borderRadius: 12,
+                    padding: '12px 14px',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 8,
+                        background: elevBg,
+                        color: (unverifiedQueueMeta?.total_dates || 0) > 0 ? semAmber : semGreen,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0
+                      }}
+                    >
+                      <UiIcon name={(unverifiedQueueMeta?.total_dates || 0) > 0 ? 'clock' : 'checkCircle'} size={16} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 500, color: inkPrimary }}>
+                        Unverified dates list
+                      </div>
+                      <div style={{ fontSize: 12, color: (unverifiedQueueMeta?.total_dates || 0) > 0 ? semAmber : inkMuted, marginTop: 2 }}>
+                        {(unverifiedQueueMeta?.total_dates || 0) > 0
+                          ? `${unverifiedQueueMeta.total_dates} dates · ${unverifiedQueueMeta.total_unverified_entries} pending (Bills + Day Book)`
+                          : 'All dates verified'}
+                      </div>
+                    </div>
+                  </div>
+                  <UiIcon name="chevronRight" size={16} style={{ color: inkMuted }} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
