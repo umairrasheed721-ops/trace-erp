@@ -346,7 +346,8 @@ export function WholesalePhotoLightbox({
   isSuperAdmin = false,
   isDayClosed = false,
   onReopenDay = null,
-  onBillUpdated = null
+  onBillUpdated = null,
+  onEditBill = null
 }) {
   const viewportRef = useRef(null)
   const imgRef = useRef(null)
@@ -490,9 +491,16 @@ export function WholesalePhotoLightbox({
     try {
       const uploadedUrls = []
       for (let i = 0; i < files.length; i++) {
-        const suffix = `${String(activeBill.bill_number || activeBill.id).replace(/[^\w-]/g, '')}_${Date.now()}_${i + 1}`
-        const res = await uploadCompressedPhoto(files[i], { token, prefix: 'bill', suffix })
-        if (res?.url) uploadedUrls.push(res.url)
+        const cleanBillNo = String(activeBill.bill_number || activeBill.id).replace(/[^\w-]/g, '')
+        const fileName = `Bill_${cleanBillNo}_${Date.now()}_${i + 1}.jpg`
+        const res = await uploadCompressedPhoto(files[i], {
+          token,
+          prefix: 'bill',
+          billDate: activeBill.bill_date || '',
+          fileName
+        })
+        const url = typeof res === 'string' ? res : (res?.photo_url || res?.url || '')
+        if (url) uploadedUrls.push(url)
       }
       if (!uploadedUrls.length) throw new Error('Photo upload nahi ho saki')
 
@@ -694,7 +702,7 @@ export function WholesalePhotoLightbox({
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 1350,
+        zIndex: 10100,
         background: 'rgba(2, 6, 23, 0.94)',
         display: 'flex',
         flexDirection: 'column',
@@ -1002,6 +1010,25 @@ export function WholesalePhotoLightbox({
                   {reopeningDay ? '⏳ Opening Day...' : `🔓 Open Day (${fmtDate(activeBill.bill_date)})`}
                 </button>
               )}
+              {typeof onEditBill === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = activeBill
+                    setLightbox(null)
+                    onEditBill(target, { isDayClosed: true })
+                  }}
+                  style={{
+                    ...toolBtn(),
+                    padding: '7px 12px',
+                    borderColor: 'rgba(148,163,184,0.5)',
+                    color: '#e2e8f0',
+                    fontWeight: 700
+                  }}
+                >
+                  ✏️ Edit Bill
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -1049,6 +1076,32 @@ export function WholesalePhotoLightbox({
                   }}
                 >
                   ➕ Add Page
+                </button>
+              )}
+              {typeof onEditBill === 'function' && (
+                <button
+                  type="button"
+                  disabled={updatingPhoto}
+                  onClick={() => {
+                    const target = {
+                      ...activeBill,
+                      photo_url: photos[0] || activeBill.photo_url || '',
+                      extra_photos: photos.slice(1),
+                      all_photos: photos
+                    }
+                    setLightbox(null)
+                    onEditBill(target, { isDayClosed: false })
+                  }}
+                  style={{
+                    ...toolBtn(),
+                    padding: '7px 12px',
+                    background: 'rgba(245,158,11,0.2)',
+                    borderColor: 'rgba(245,158,11,0.55)',
+                    color: '#fbbf24',
+                    fontWeight: 800
+                  }}
+                >
+                  ✏️ Edit Bill
                 </button>
               )}
               {photos.length > 1 && (

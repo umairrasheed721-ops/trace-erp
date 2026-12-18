@@ -21,7 +21,8 @@ export default function WholesaleUnverifiedDatesModal({
   onJumpToDate,
   onReopenDay,
   onVerifiedAny,
-  onPreviewPhoto
+  onPreviewPhoto,
+  onEditBill = null
 }) {
   const { theme } = useApp()
   const isDark = theme === 'dark'
@@ -503,6 +504,29 @@ export default function WholesaleUnverifiedDatesModal({
                                 >
                                   <UiIcon name="camera" size={12} />
                                   <span>{hasPhoto ? 'Photo' : '+ Photo'}</span>
+                                </button>
+                              )}
+                              {typeof onEditBill === 'function' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditBill(pb, { isDayClosed: row.is_day_closed })}
+                                  style={{
+                                    height: 28,
+                                    padding: '0 8px',
+                                    borderRadius: 7,
+                                    border: `1px solid ${borderCol}`,
+                                    background: elevBg,
+                                    color: inkPrimary,
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  <UiIcon name="edit" size={12} />
+                                  <span>Edit</span>
                                 </button>
                               )}
                               <button

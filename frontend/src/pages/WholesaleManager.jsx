@@ -28,6 +28,7 @@ import WholesaleMobileApp from '../components/wholesale/WholesaleMobileApp'
 import WholesaleManagerRecoveryTab from '../components/wholesale/WholesaleManagerRecoveryTab'
 import WholesaleUnverifiedDatesModal from '../components/wholesale/WholesaleUnverifiedDatesModal'
 import WholesaleTeamPerformancePanel from '../components/wholesale/WholesaleTeamPerformancePanel'
+import WholesaleEditBillModal from '../components/wholesale/WholesaleEditBillModal'
 
 export default function WholesaleManager() {
   const { token, user, addToast } = useApp()
@@ -74,6 +75,7 @@ export default function WholesaleManager() {
   const [showUnverifiedModal, setShowUnverifiedModal] = useState(false)
   const [showQuickFinder, setShowQuickFinder] = useState(false)
   const [quickLedgerPartyId, setQuickLedgerPartyId] = useState(null)
+  const [editingBillModal, setEditingBillModal] = useState(null) // { bill, isDayClosed }
   const [unverifiedQueueMeta, setUnverifiedQueueMeta] = useState(null)
   const [mobileTabJump, setMobileTabJump] = useState(null)
   const [desktopBillFilterJump, setDesktopBillFilterJump] = useState(null)
@@ -251,6 +253,7 @@ export default function WholesaleManager() {
             onCreated
           })}
           onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
+          onEditBill={(bill, opts = {}) => setEditingBillModal({ bill, isDayClosed: opts?.isDayClosed ?? isDayClosed })}
           onPreviewPhoto={openLightbox}
           onSwitchToDesktop={() => switchViewMode('desktop')}
           unverifiedQueueMeta={unverifiedQueueMeta}
@@ -705,6 +708,7 @@ export default function WholesaleManager() {
             onCreated
           })}
           onPreviewPhoto={openLightbox}
+          onReopenDay={handleReopenDay}
           externalVerifyJump={desktopBillFilterJump}
         />
       )}
@@ -729,6 +733,7 @@ export default function WholesaleManager() {
             onCreated
           })}
           onPreviewPhoto={openLightbox}
+          onReopenDay={handleReopenDay}
           externalVerifyJump={desktopBillFilterJump}
         />
       )}
@@ -752,6 +757,7 @@ export default function WholesaleManager() {
             onCreated
           })}
           onPreviewPhoto={openLightbox}
+          onReopenDay={handleReopenDay}
           externalVerifyJump={desktopBillFilterJump}
         />
       )}
@@ -919,6 +925,10 @@ export default function WholesaleManager() {
           onReopenDay={handleReopenDay}
           onVerifiedAny={refreshAll}
           onPreviewPhoto={openLightbox}
+          onEditBill={(bill, opts = {}) => {
+            setShowUnverifiedModal(false)
+            setEditingBillModal({ bill, isDayClosed: opts?.isDayClosed ?? false })
+          }}
         />
       )}
 
@@ -948,7 +958,29 @@ export default function WholesaleManager() {
         />
       )}
 
-      {/* Global Advanced Photo Lightbox (Zoom, Pan, 3x Loupe, Rotate, Contrast, Multi-Page, Update Photo & Open Day) */}
+      {/* Unified Edit Bill Sheet (Mobile + Desktop: Photo Replace/Add, AI Read, Searchable Party, Breakdown & Open Day) */}
+      {editingBillModal?.bill && (
+        <WholesaleEditBillModal
+          bill={editingBillModal.bill}
+          parties={parties}
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          isDayClosed={editingBillModal.isDayClosed}
+          aiReady={Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)}
+          onClose={() => setEditingBillModal(null)}
+          onSaved={refreshAll}
+          onReopenDay={handleReopenDay}
+          onPreviewPhoto={openLightbox}
+          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
+            party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
+            defaultType: type,
+            onCreated
+          })}
+        />
+      )}
+
+      {/* Global Advanced Photo Lightbox (Zoom, Pan, 3x Loupe, Rotate, Contrast, Multi-Page, Update Photo, Edit Bill & Open Day) */}
       <WholesalePhotoLightbox
         lightbox={lightbox}
         setLightbox={setLightbox}
@@ -958,6 +990,7 @@ export default function WholesaleManager() {
         isDayClosed={isDayClosed}
         onReopenDay={handleReopenDay}
         onBillUpdated={refreshAll}
+        onEditBill={(bill, opts = {}) => setEditingBillModal({ bill, isDayClosed: opts?.isDayClosed ?? isDayClosed })}
       />
     </div>
   )

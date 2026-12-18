@@ -13,6 +13,7 @@ import {
 import WholesaleBulkAiScanModal, { WholesaleMathBreakdownModal } from './WholesaleBulkAiScanModal'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import WholesaleSessionBar from './WholesaleSessionBar'
+import WholesaleEditBillModal from './WholesaleEditBillModal'
 
 export default function WholesaleBillsSection({
   mode = 'sale', // 'sale' | 'purchase'
@@ -29,6 +30,7 @@ export default function WholesaleBillsSection({
   onRefresh,
   onOpenNewParty,
   onPreviewPhoto,
+  onReopenDay = null,
   externalVerifyJump = null
 }) {
   const isSale = mode === 'sale'
@@ -1286,129 +1288,22 @@ export default function WholesaleBillsSection({
         </div>
       </div>
 
-      {/* Edit Bill Modal */}
+      {/* Unified Edit Bill Modal (Photo Update, AI Read, Searchable Party, Breakdown & Status) */}
       {editingBill && (
-        <div
-          style={{
-            position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.72)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16
-          }}
-        >
-          <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 24, width: '100%', maxWidth: 480 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <h3 style={{ margin: 0, fontSize: '1rem' }}>✏️ Edit Bill #{editingBill.bill_number}</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setEditingBill(null)}>✕</button>
-            </div>
-            <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div>
-                  <label className="form-label">Bill Date</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    value={editingBill.bill_date}
-                    onChange={(e) => setEditingBill({ ...editingBill, bill_date: e.target.value })}
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="form-label">Bill #</label>
-                  <input
-                    className="form-input"
-                    value={editingBill.bill_number}
-                    onChange={(e) => setEditingBill({ ...editingBill, bill_number: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div>
-                  <label className="form-label">Entry Type</label>
-                  <select
-                    className="form-select"
-                    value={editingBill.bill_category || (isSale ? 'sale' : 'purchase')}
-                    onChange={(e) => {
-                      const nextCat = e.target.value
-                      setEditingBill({
-                        ...editingBill,
-                        bill_category: nextCat,
-                        ...(nextCat.endsWith('_return') ? { payment_terms: 'credit' } : {})
-                      })
-                    }}
-                  >
-                    {isSale ? (
-                      <>
-                        <option value="sale">🧾 Sale Bill</option>
-                        <option value="sale_return">↩️ Sale Return (Maal Wapsi)</option>
-                      </>
-                    ) : (
-                      <>
-                        <option value="purchase">📦 Stock Purchase Bill</option>
-                        <option value="purchase_return">↩️ Supplier Return</option>
-                      </>
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <label className="form-label">Terms</label>
-                  <select
-                    className="form-select"
-                    value={editingBill.payment_terms}
-                    onChange={(e) => setEditingBill({ ...editingBill, payment_terms: e.target.value })}
-                  >
-                    <option value="cash">💵 Cash</option>
-                    <option value="credit">📒 Credit</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="form-label">Amount (Rs)</label>
-                <input
-                  type="number"
-                  min="1"
-                  step="any"
-                  className="form-input"
-                  value={editingBill.total_amount}
-                  onChange={(e) => setEditingBill({ ...editingBill, total_amount: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="form-label">Party {editingBill.payment_terms === 'credit' ? '*' : '(Optional)'}</label>
-                <select
-                  className="form-select"
-                  value={editingBill.party_id || ''}
-                  onChange={(e) => setEditingBill({ ...editingBill, party_id: e.target.value ? Number(e.target.value) : null })}
-                  required={editingBill.payment_terms === 'credit'}
-                >
-                  <option value="">— Walk-in Cash —</option>
-                  {eligibleParties.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name} {p.city ? `(${p.city})` : ''}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="form-label">Notes</label>
-                <input
-                  className="form-input"
-                  value={editingBill.notes || ''}
-                  onChange={(e) => setEditingBill({ ...editingBill, notes: e.target.value })}
-                />
-              </div>
-
-              <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-                <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setEditingBill(null)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} disabled={saving}>
-                  {saving ? 'Saving...' : '💾 Save Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <WholesaleEditBillModal
+          bill={editingBill}
+          parties={parties}
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          isDayClosed={isDayClosed}
+          aiReady={aiReady}
+          onClose={() => setEditingBill(null)}
+          onSaved={onRefresh}
+          onReopenDay={onReopenDay}
+          onPreviewPhoto={onPreviewPhoto}
+          onOpenNewParty={onOpenNewParty}
+        />
       )}
 
       {/* Bulk AI Scan & Review Queue Modal */}

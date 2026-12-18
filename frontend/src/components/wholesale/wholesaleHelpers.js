@@ -275,7 +275,7 @@ export async function wsFetch(path, { method = 'GET', body, token } = {}) {
 
 export function compressImageToBase64(file, maxDimension = 1280, quality = 0.74) {
   return new Promise((resolve, reject) => {
-    if (!file || !file.type?.startsWith('image/')) {
+    if (!file || (file.type && !file.type.startsWith('image/'))) {
       return reject(new Error('Valid image file select karein'))
     }
     const reader = new FileReader()
@@ -309,12 +309,23 @@ export function compressImageToBase64(file, maxDimension = 1280, quality = 0.74)
   })
 }
 
-export async function uploadCompressedPhoto(file, prefix, token) {
+export async function uploadCompressedPhoto(file, prefixOrOpts, tokenArg) {
+  const isOpts = prefixOrOpts && typeof prefixOrOpts === 'object'
+  const prefix = isOpts ? (prefixOrOpts.prefix || 'ws') : (prefixOrOpts || 'ws')
+  const token = isOpts ? (prefixOrOpts.token || tokenArg) : tokenArg
+  const fileName = isOpts ? (prefixOrOpts.fileName || prefixOrOpts.file_name || '') : ''
+  const billDate = isOpts ? (prefixOrOpts.billDate || prefixOrOpts.bill_date || '') : ''
+
   const b64 = await compressImageToBase64(file)
   const res = await wsFetch('/upload-photo', {
     method: 'POST',
     token,
-    body: { image_base64: b64, prefix }
+    body: {
+      image_base64: b64,
+      prefix,
+      ...(fileName ? { file_name: fileName } : {}),
+      ...(billDate ? { bill_date: billDate } : {})
+    }
   })
   return res.photo_url
 }

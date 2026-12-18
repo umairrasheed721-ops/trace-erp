@@ -71,6 +71,7 @@ export default function WholesaleMobileApp({
   onOpenDayClose,
   onOpenNewParty,
   onEditParty,
+  onEditBill = null,
   onPreviewPhoto,
   onSwitchToDesktop,
   unverifiedQueueMeta = null,
@@ -1677,6 +1678,29 @@ export default function WholesaleMobileApp({
                         <UiIcon name={photos.length > 0 ? 'image' : 'camera'} size={14} />
                         <span>{photos.length > 0 ? `Photo${photos.length > 1 ? ` (${photos.length})` : ''}` : '+ Photo'}</span>
                       </button>
+                      {typeof onEditBill === 'function' && (!isDayClosed || isSuperAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => onEditBill(b, { isDayClosed })}
+                          style={{
+                            height: 30,
+                            padding: '0 8px',
+                            borderRadius: 6,
+                            border: `1px solid ${borderCol}`,
+                            background: elevBg,
+                            color: inkPrimary,
+                            fontSize: 12,
+                            fontWeight: 500,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <UiIcon name="edit" size={14} />
+                          <span>Edit</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => shareBillOnWhatsApp(b, addToast)}

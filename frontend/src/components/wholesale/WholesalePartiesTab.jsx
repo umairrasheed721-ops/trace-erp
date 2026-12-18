@@ -192,7 +192,7 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1350, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 10060, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
       <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 480, maxHeight: '92dvh', overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h3 style={{ margin: 0, fontSize: '1rem' }}>{isEdit ? `✏️ Edit Party — ${initialParty.name}` : '➕ Add Wholesale Party (Khata)'}</h3>
