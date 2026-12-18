@@ -212,13 +212,25 @@ export default function WholesaleMobileApp({
   const [vasooliFilter, setVasooliFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
   const [vasooliDay, setVasooliDay] = useState('all')
   const [vasooliSearch, setVasooliSearch] = useState('')
+  const [savedManagers, setSavedManagers] = useState([])
+  const [vasooliSelectedIds, setVasooliSelectedIds] = useState(() => new Set())
+  const [showMobileBulkBar, setShowMobileBulkBar] = useState(false)
+  const [mobileBulkMgr, setMobileBulkMgr] = useState('')
+  const [mobileBulkSecMgr, setMobileBulkSecMgr] = useState('')
+  const [mobileBulkDay, setMobileBulkDay] = useState('Saturday')
+  const [mobileBulkOverwrite, setMobileBulkOverwrite] = useState(false)
+  const [mobileBulkBusy, setMobileBulkBusy] = useState(false)
 
   const loadVasooli = useCallback(async () => {
     if (!token) return
     setVasooliLoading(true)
     try {
-      const res = await wsFetch('/vasooli', { token })
+      const [res, mgrRes] = await Promise.all([
+        wsFetch('/vasooli', { token }),
+        wsFetch('/managers', { token }).catch(() => ({ data: [] }))
+      ])
       setVasooliData(res.data || null)
+      if (Array.isArray(mgrRes?.data)) setSavedManagers(mgrRes.data)
     } catch (err) {
       addToast(err.message || 'Vasooli load fail', 'error')
     } finally {
@@ -227,10 +239,10 @@ export default function WholesaleMobileApp({
   }, [token, addToast])
 
   useEffect(() => {
-    if (mTab === 'vasooli' && !vasooliData) {
+    if (mTab === 'vasooli') {
       loadVasooli()
     }
-  }, [mTab, vasooliData, loadVasooli])
+  }, [mTab, parties, loadVasooli])
 
   const handleRefreshEverything = async () => {
     await onRefresh()
@@ -441,6 +453,67 @@ export default function WholesaleMobileApp({
       await wsFetch(`/parties/${party.id}/mark-reminded`, { method: 'POST', token })
       loadVasooli()
     } catch (_) {}
+  }
+
+  const handleUpdateVasooliManager = async (partyId, nextVal) => {
+    const isUnassign = !nextVal || nextVal === '__unassign__'
+    const matched = savedManagers.find((m) => m.name.toLowerCase() === String(nextVal || '').toLowerCase())
+    const targetName = isUnassign ? '' : (matched?.name || nextVal)
+    const targetPhone = isUnassign ? '' : (matched?.phone || '')
+    try {
+      await wsFetch(`/parties/${partyId}`, {
+        method: 'PUT',
+        token,
+        body: { assigned_manager_name: targetName, assigned_manager_phone: targetPhone }
+      })
+      addToast(targetName ? `👤 Manager "${targetName}" assign ho gaya` : '🚫 Manager remove kar diya', 'success')
+      await handleRefreshEverything()
+    } catch (err) {
+      addToast(err.message || 'Manager update fail', 'error')
+    }
+  }
+
+  const handleMobileBulkUpdate = async (action, rawValue) => {
+    const isManual = vasooliSelectedIds.size > 0
+    const ids = isManual ? Array.from(vasooliSelectedIds) : filteredVasooli.map((p) => p.id)
+    if (ids.length === 0) return
+    const onlyUnassigned = isManual ? false : !mobileBulkOverwrite
+    const isClear = !rawValue || rawValue === '__unassign__' || rawValue === '__clear__' || rawValue === '__flexible__'
+    const matched = savedManagers.find((m) => m.name.toLowerCase() === String(rawValue || '').toLowerCase())
+    const cleanVal = isClear ? '' : (matched?.name || rawValue)
+    const phone = isClear ? '' : (matched?.phone || '')
+
+    if (!isManual) {
+      const dayLbl = vasooliDay === 'all' ? 'visible' : vasooliDay
+      const actLbl = action === 'vasooli_day'
+        ? `Vasooli Day → "${cleanVal || 'Flexible'}"`
+        : action === 'primary_manager'
+          ? `Primary Manager → "${cleanVal || 'Remove'}"`
+          : `2nd Manager → "${cleanVal || 'Clear'}"`
+      if (!window.confirm(`${ids.length} ${dayLbl} parties (${onlyUnassigned && !isClear ? 'sirf Unassigned' : 'SAB'}) par ${actLbl} apply karein?`)) return
+    }
+
+    setMobileBulkBusy(true)
+    try {
+      const res = await wsFetch('/parties/bulk-update', {
+        method: 'POST',
+        token,
+        body: {
+          party_ids: ids,
+          action,
+          value: cleanVal,
+          phone,
+          only_unassigned: isClear ? false : onlyUnassigned
+        }
+      })
+      addToast(res.message || '✅ Bulk update ho gaya!', 'success')
+      setVasooliSelectedIds(new Set())
+      await handleRefreshEverything()
+    } catch (err) {
+      addToast(err.message || 'Bulk update fail', 'error')
+    } finally {
+      setMobileBulkBusy(false)
+    }
   }
 
   const aiReady = Boolean(aiSettings?.has_key && aiSettings?.ai_enabled)
@@ -2445,6 +2518,155 @@ export default function WholesaleMobileApp({
               )}
             </div>
 
+            {/* Always-Visible Quick Day / Multi-Select Bulk Manager & Day Bar (Mobile Parity) */}
+            {filteredVasooli.length > 0 && (() => {
+              const isManualSel = vasooliSelectedIds.size > 0
+              const unassignedCnt = filteredVasooli.filter((p) => !String(p.assigned_manager_name || '').trim()).length
+              const isOpenPanel = showMobileBulkBar || isManualSel
+              return (
+                <div
+                  style={{
+                    background: isManualSel ? 'rgba(99,102,241,0.1)' : cardBg,
+                    border: `1px solid ${isManualSel ? 'rgba(99,102,241,0.45)' : borderCol}`,
+                    borderRadius: 12,
+                    padding: '9px 11px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileBulkBar((v) => !v)}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        padding: 0,
+                        color: isManualSel ? '#6366f1' : inkPrimary,
+                        fontSize: '0.76rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5
+                      }}
+                    >
+                      <span>
+                        {isManualSel
+                          ? `✅ ${vasooliSelectedIds.size} Selected — Bulk Assign`
+                          : `👤 Bulk Assign (${vasooliDay === 'all' ? 'Filtered' : vasooliDay}: ${filteredVasooli.length} · ${unassignedCnt} unassg)`}
+                      </span>
+                      <span style={{ fontSize: 10 }}>{isOpenPanel ? '▴' : '▾'}</span>
+                    </button>
+                    <div style={{ display: 'inline-flex', gap: 5 }}>
+                      {isManualSel ? (
+                        <button
+                          type="button"
+                          onClick={() => setVasooliSelectedIds(new Set())}
+                          style={{ padding: '3px 8px', borderRadius: 6, border: `1px solid ${borderCol}`, background: elevBg, color: inkSecondary, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          ✕ Clear
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVasooliSelectedIds(new Set(filteredVasooli.map((p) => p.id)))
+                            setShowMobileBulkBar(true)
+                          }}
+                          style={{ padding: '3px 8px', borderRadius: 6, border: `1px solid ${borderCol}`, background: elevBg, color: inkSecondary, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          ☑️ Select All ({filteredVasooli.length})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isOpenPanel && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 7, paddingTop: 7, borderTop: `1px solid ${borderCol}` }}>
+                      {!isManualSel && (
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', fontWeight: 700, color: mobileBulkOverwrite ? semAmber : inkMuted }}>
+                          <input
+                            type="checkbox"
+                            checked={mobileBulkOverwrite}
+                            onChange={(e) => setMobileBulkOverwrite(e.target.checked)}
+                          />
+                          <span>Overwrite existing managers too (default: sirf Unassigned)</span>
+                        </label>
+                      )}
+
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <select
+                          className="form-select"
+                          value={mobileBulkMgr}
+                          onChange={(e) => setMobileBulkMgr(e.target.value)}
+                          style={{ flex: 1, height: 34, fontSize: '0.76rem', fontWeight: 700, padding: '0 8px' }}
+                        >
+                          <option value="">👤 Primary Manager...</option>
+                          {savedManagers.map((m) => (
+                            <option key={m.name.toLowerCase()} value={m.name}>👤 {m.name}</option>
+                          ))}
+                          <option value="__unassign__">🚫 Remove Manager</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={mobileBulkBusy || !mobileBulkMgr}
+                          onClick={() => handleMobileBulkUpdate('primary_manager', mobileBulkMgr)}
+                          style={{ padding: '0 11px', height: 34, borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer', opacity: mobileBulkBusy || !mobileBulkMgr ? 0.5 : 1 }}
+                        >
+                          Assign
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <select
+                          className="form-select"
+                          value={mobileBulkSecMgr}
+                          onChange={(e) => setMobileBulkSecMgr(e.target.value)}
+                          style={{ flex: 1, height: 34, fontSize: '0.76rem', fontWeight: 700, padding: '0 8px' }}
+                        >
+                          <option value="">🤝 2nd Support Manager...</option>
+                          {savedManagers.map((m) => (
+                            <option key={`ms_${m.name.toLowerCase()}`} value={m.name}>🤝 {m.name}</option>
+                          ))}
+                          <option value="__clear__">🚫 Clear 2nd Manager</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={mobileBulkBusy || !mobileBulkSecMgr}
+                          onClick={() => handleMobileBulkUpdate('secondary_manager', mobileBulkSecMgr)}
+                          style={{ padding: '0 11px', height: 34, borderRadius: 8, border: 'none', background: '#0284c7', color: '#fff', fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer', opacity: mobileBulkBusy || !mobileBulkSecMgr ? 0.5 : 1 }}
+                        >
+                          Assign 2nd
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <select
+                          className="form-select"
+                          value={mobileBulkDay}
+                          onChange={(e) => setMobileBulkDay(e.target.value)}
+                          style={{ flex: 1, height: 34, fontSize: '0.76rem', fontWeight: 700, padding: '0 8px' }}
+                        >
+                          {namedDays.map((d) => <option key={d.value} value={d.value}>📅 {d.label}</option>)}
+                          <option value="__flexible__">🔄 Flexible (Unset)</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={mobileBulkBusy}
+                          onClick={() => handleMobileBulkUpdate('vasooli_day', mobileBulkDay)}
+                          style={{ padding: '0 11px', height: 34, borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer', opacity: mobileBulkBusy ? 0.5 : 1 }}
+                        >
+                          Set Day
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+
             {vasooliLoading ? (
               <div style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)', fontSize: '0.84rem' }}>⏳ Loading Vasooli schedule...</div>
             ) : filteredVasooli.length === 0 ? (
@@ -2454,12 +2676,17 @@ export default function WholesaleMobileApp({
             ) : (
               filteredVasooli.map((p) => {
                 const callHref = getLocalCallHref(p.phone)
+                const curMgr = String(p.assigned_manager_name || '').trim()
+                const mgrOpts = savedManagers.some((m) => m.name.toLowerCase() === curMgr.toLowerCase()) || !curMgr
+                  ? savedManagers
+                  : [{ name: curMgr, phone: p.assigned_manager_phone || '' }, ...savedManagers]
+                const isChecked = vasooliSelectedIds.has(p.id)
                 return (
                   <div
                     key={p.id}
                     style={{
-                      background: cardBg,
-                      border: `1px solid ${borderCol}`,
+                      background: isChecked ? 'rgba(99,102,241,0.08)' : cardBg,
+                      border: `1px solid ${isChecked ? 'rgba(99,102,241,0.45)' : borderCol}`,
                       borderLeft: `4px solid ${(Number(p.days_since_payment) || 0) >= 15 ? '#ef4444' : '#10b981'}`,
                       borderRadius: 13,
                       padding: 12,
@@ -2469,37 +2696,100 @@ export default function WholesaleMobileApp({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 900, fontSize: '0.92rem', color: 'var(--text-primary)' }}>{p.name}</div>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                          {p.city || 'No City'} · {p.days_since_payment != null ? `${p.days_since_payment}d ago` : 'New'}
-                          {p.assigned_manager_name ? <span style={{ color: '#a855f7', fontWeight: 700 }}> · 👤 {p.assigned_manager_name}</span> : ''}
-                          {p.secondary_manager_name ? <span style={{ color: '#0284c7', fontWeight: 700 }}> · 🤝 {p.secondary_manager_name}</span> : ''}
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(ev) => {
+                            setVasooliSelectedIds((prev) => {
+                              const next = new Set(prev)
+                              if (ev.target.checked) next.add(p.id)
+                              else next.delete(p.id)
+                              return next
+                            })
+                          }}
+                          style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0 }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span
+                              onClick={() => {
+                                recordRecentPartyId(p.id)
+                                setLedgerPartyId(p.id)
+                              }}
+                              style={{ fontWeight: 900, fontSize: '0.92rem', color: 'var(--text-primary)', cursor: 'pointer', textDecoration: 'underline', textDecorationColor: borderCol }}
+                            >
+                              {p.name}
+                            </span>
+                            {onEditParty && (
+                              <button
+                                type="button"
+                                onClick={() => onEditParty(p)}
+                                style={{
+                                  padding: '1px 6px',
+                                  borderRadius: 6,
+                                  border: `1px solid ${borderCol}`,
+                                  background: elevBg,
+                                  color: 'var(--text-secondary)',
+                                  fontSize: '0.65rem',
+                                  fontWeight: 800,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                ✏️ Edit
+                              </button>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                            {p.city || 'No City'} · {p.days_since_payment != null ? `${p.days_since_payment}d ago` : 'New'}
+                            {p.secondary_manager_name ? <span style={{ color: '#0284c7', fontWeight: 700 }}> · 🤝 {p.secondary_manager_name}</span> : ''}
+                          </div>
                         </div>
                       </div>
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                        <div className="tabular-nums" style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--green)' }}>
+                        <div className="tabular-nums" style={{ fontSize: '1.02rem', fontWeight: 900, color: 'var(--green)' }}>
                           {fmtRs(p.net_balance)}
                         </div>
-                        <select
-                          value={p.vasooli_day || ''}
-                          onChange={(ev) => handleUpdateVasooliDay(p.id, ev.target.value)}
-                          style={{
-                            marginTop: 3,
-                            fontSize: '0.67rem',
-                            fontWeight: 700,
-                            padding: '2px 5px',
-                            borderRadius: 6,
-                            background: elevBg,
-                            color: 'var(--text-secondary)',
-                            border: `1px solid ${borderCol}`
-                          }}
-                        >
-                          {WEEKDAY_OPTIONS.map((w) => (
-                            <option key={w.value} value={w.value}>{w.value || 'Flexible'}</option>
-                          ))}
-                        </select>
                       </div>
+                    </div>
+
+                    {/* Inline 1-Click Manager + Vasooli Day Quick Selectors */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <select
+                        value={curMgr}
+                        onChange={(ev) => handleUpdateVasooliManager(p.id, ev.target.value)}
+                        style={{
+                          fontSize: '0.71rem',
+                          fontWeight: 700,
+                          padding: '5px 7px',
+                          borderRadius: 7,
+                          background: elevBg,
+                          color: curMgr ? '#a855f7' : 'var(--text-muted)',
+                          border: `1px solid ${curMgr ? 'rgba(168,85,247,0.4)' : borderCol}`
+                        }}
+                      >
+                        <option value="">👤 Unassigned Mgr</option>
+                        {mgrOpts.map((m) => (
+                          <option key={m.name.toLowerCase()} value={m.name}>👤 {m.name}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={p.vasooli_day || ''}
+                        onChange={(ev) => handleUpdateVasooliDay(p.id, ev.target.value)}
+                        style={{
+                          fontSize: '0.71rem',
+                          fontWeight: 700,
+                          padding: '5px 7px',
+                          borderRadius: 7,
+                          background: elevBg,
+                          color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)',
+                          border: `1px solid ${p.vasooli_day ? 'rgba(99,102,241,0.4)' : borderCol}`
+                        }}
+                      >
+                        {WEEKDAY_OPTIONS.map((w) => (
+                          <option key={w.value} value={w.value}>{w.value ? `📅 ${w.value}` : 'Flexible'}</option>
+                        ))}
+                      </select>
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.9fr 1fr', gap: 6 }}>

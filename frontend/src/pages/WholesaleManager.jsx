@@ -79,6 +79,7 @@ export default function WholesaleManager() {
   const [unverifiedQueueMeta, setUnverifiedQueueMeta] = useState(null)
   const [mobileTabJump, setMobileTabJump] = useState(null)
   const [desktopBillFilterJump, setDesktopBillFilterJump] = useState(null)
+  const [vasooliRefreshSignal, setVasooliRefreshSignal] = useState(0)
 
   // Global Ctrl+K / Cmd+K shortcut for instant Quick Party Finder
   useEffect(() => {
@@ -175,6 +176,7 @@ export default function WholesaleManager() {
       setDriveSettings(driveRes.data || null)
       setTallyTemplate(tallyRes.data?.template || '')
       if (isSuperAdmin && unvRes?.data) setUnverifiedQueueMeta(unvRes.data)
+      setVasooliRefreshSignal((n) => n + 1)
     } catch (err) {
       addToast(err.message, 'error')
     } finally {
@@ -791,6 +793,9 @@ export default function WholesaleManager() {
           isSuperAdmin={isSuperAdmin}
           onRefreshAll={refreshAll}
           onOpenManagerRecovery={() => setActiveTab('manager_recovery')}
+          onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
+          onOpenLedger={(pid) => setQuickLedgerPartyId(pid)}
+          refreshSignal={vasooliRefreshSignal}
         />
       )}
 

@@ -3649,6 +3649,92 @@ function handoverPartiesToSecondary(payload = {}, actor = '') {
   return { shifted_count: shifted.length, skipped_count: skipped, shifted_parties: shifted };
 }
 
+function bulkUpdateParties(payload = {}, actor = '') {
+  const rawIds = Array.isArray(payload.party_ids) ? payload.party_ids : [];
+  const ids = Array.from(new Set(rawIds.map((x) => Number(x)).filter((n) => n > 0)));
+  if (ids.length === 0) throw new Error('Kam az kam 1 party select karein');
+
+  const action = String(payload.action || '').trim().toLowerCase();
+  if (!['primary_manager', 'secondary_manager', 'vasooli_day'].includes(action)) {
+    throw new Error('Invalid bulk action');
+  }
+
+  const onlyUnassigned = Boolean(payload.only_unassigned);
+  const rawValue = String(payload.value ?? '').trim();
+  const isClear = !rawValue || rawValue === '__unassign__' || rawValue === '__clear__' || rawValue === '__flexible__';
+  const cleanValue = isClear ? '' : rawValue;
+
+  let mgrPhone = String(payload.phone || '').trim();
+  if ((action === 'primary_manager' || action === 'secondary_manager') && cleanValue && !mgrPhone) {
+    try {
+      const roster = listSavedManagers();
+      const found = roster.find((m) => String(m.name || '').trim().toLowerCase() === cleanValue.toLowerCase());
+      if (found?.phone) mgrPhone = String(found.phone).trim();
+    } catch (_) {}
+  }
+
+  let updatedCount = 0;
+  let skippedCount = 0;
+
+  const readStmt = db.prepare('SELECT id, name, vasooli_day, assigned_manager_name, secondary_manager_name FROM wholesale_parties WHERE id = ?');
+  const updDayStmt = db.prepare("UPDATE wholesale_parties SET vasooli_day = ?, updated_at = datetime('now', '+5 hours') WHERE id = ?");
+  const updPrimaryStmt = db.prepare("UPDATE wholesale_parties SET assigned_manager_name = ?, assigned_manager_phone = ?, updated_at = datetime('now', '+5 hours') WHERE id = ?");
+  const updSecondaryStmt = db.prepare("UPDATE wholesale_parties SET secondary_manager_name = ?, secondary_manager_phone = ?, updated_at = datetime('now', '+5 hours') WHERE id = ?");
+
+  const txn = db.transaction(() => {
+    for (const pid of ids) {
+      const row = readStmt.get(pid);
+      if (!row) { skippedCount += 1; continue; }
+
+      if (action === 'vasooli_day') {
+        const curDay = String(row.vasooli_day || '').trim();
+        if (onlyUnassigned && curDay) { skippedCount += 1; continue; }
+        updDayStmt.run(cleanValue, pid);
+        updatedCount += 1;
+      } else if (action === 'primary_manager') {
+        const curMgr = String(row.assigned_manager_name || '').trim();
+        if (onlyUnassigned && curMgr) { skippedCount += 1; continue; }
+        updPrimaryStmt.run(cleanValue, cleanValue ? mgrPhone : '', pid);
+        updatedCount += 1;
+      } else if (action === 'secondary_manager') {
+        const curSec = String(row.secondary_manager_name || '').trim();
+        const curPri = String(row.assigned_manager_name || '').trim();
+        if (onlyUnassigned && curSec) { skippedCount += 1; continue; }
+        // Don't set 2nd manager identical to primary manager
+        if (cleanValue && curPri && curPri.toLowerCase() === cleanValue.toLowerCase()) { skippedCount += 1; continue; }
+        updSecondaryStmt.run(cleanValue, cleanValue ? mgrPhone : '', pid);
+        updatedCount += 1;
+      }
+    }
+
+    if (updatedCount > 0) {
+      const label = action === 'vasooli_day'
+        ? `Vasooli Day → ${cleanValue || 'Flexible'}`
+        : action === 'primary_manager'
+          ? `Primary Manager → ${cleanValue || 'Unassigned'}`
+          : `2nd Support Manager → ${cleanValue || 'Cleared'}`;
+      writeAuditLog({
+        entity_type: 'party',
+        entity_id: ids[0],
+        action: 'BULK_UPDATE',
+        summary: `Bulk ${label} (${updatedCount} updated${skippedCount > 0 ? `, ${skippedCount} skipped` : ''})`,
+        old_snapshot: { total_requested: ids.length, only_unassigned: onlyUnassigned },
+        new_snapshot: { action, value: cleanValue, updated_count: updatedCount, skipped_count: skippedCount },
+        actor
+      });
+    }
+  });
+  txn();
+
+  return {
+    updated_count: updatedCount,
+    skipped_count: skippedCount,
+    total_requested: ids.length,
+    action,
+    value: cleanValue
+  };
+}
+
 function upsertSavedManager(payload = {}, actor = '') {
   const name = String(payload.name || '').trim();
   const phone = String(payload.phone || '').trim();
@@ -4982,6 +5068,7 @@ module.exports = {
   listSavedManagers,
   upsertSavedManager,
   handoverPartiesToSecondary,
+  bulkUpdateParties,
   getAnalytics,
   listAuditLogs,
   getDailySummary,

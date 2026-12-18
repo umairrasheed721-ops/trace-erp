@@ -435,6 +435,28 @@ router.post('/parties/handover-manager', (req, res) => {
   }
 });
 
+router.post('/parties/bulk-update', (req, res) => {
+  try {
+    const data = svc.bulkUpdateParties(req.body || {}, resolveActor(req));
+    if (data.updated_count === 0) {
+      return res.json({
+        success: true,
+        data,
+        message: data.skipped_count > 0
+          ? `Koi party update nahi hui (${data.skipped_count} par pehle se assigned tha — Overwrite tick kar ke dobara karein)`
+          : 'Koi party update nahi hui'
+      });
+    }
+    res.json({
+      success: true,
+      data,
+      message: `✅ ${data.updated_count} party/parties update ho gayin${data.skipped_count > 0 ? ` (${data.skipped_count} existing skip)` : ''}!`
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/audit-logs', (req, res) => {
   try {
     if (req.user.role !== 'admin' && req.user.role !== 'manager') {

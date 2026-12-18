@@ -17,7 +17,16 @@ import {
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 
 // ── 1. Weekly Vasooli & Payment Reminder System ──────────────────────────────
-export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onRefreshAll, onOpenManagerRecovery = null }) {
+export function WholesaleVasooliTab({
+  token,
+  addToast,
+  isSuperAdmin = false,
+  onRefreshAll,
+  onOpenManagerRecovery = null,
+  onEditParty = null,
+  onOpenLedger = null,
+  refreshSignal = 0
+}) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
@@ -33,6 +42,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   const [bulkSecManagerValue, setBulkSecManagerValue] = useState('')
   const [savingBulkSecMgr, setSavingBulkSecMgr] = useState(false)
   const [shiftingBulkMgr, setShiftingBulkMgr] = useState(false)
+  const [bulkOverwriteExisting, setBulkOverwriteExisting] = useState(false)
 
   const loadVasooli = async () => {
     setLoading(true)
@@ -52,7 +62,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
 
   useEffect(() => {
     loadVasooli()
-  }, [])
+  }, [refreshSignal])
 
   const parties = data?.parties || []
   const namedDays = useMemo(() => WEEKDAY_OPTIONS.filter((w) => Boolean(w.value)), [])
@@ -147,20 +157,60 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
     }
   }
 
-  const handleBulkAssignDay = async () => {
-    const ids = Array.from(selectedPartyIds)
-    if (ids.length === 0) return
-    setSavingBulkDay(true)
-    const targetVal = bulkDayValue === '__flexible__' ? '' : bulkDayValue
+  const handleUpdatePartyManager = async (partyId, nextVal) => {
+    const isUnassign = !nextVal || nextVal === '__unassign__'
+    const matched = savedManagers.find((m) => m.name.toLowerCase() === String(nextVal || '').toLowerCase())
+    const targetName = isUnassign ? '' : (matched?.name || nextVal)
+    const targetPhone = isUnassign ? '' : (matched?.phone || '')
+    const prevParties = parties
+    setData((prev) => prev ? {
+      ...prev,
+      parties: (prev.parties || []).map((p) => (
+        p.id === partyId
+          ? { ...p, assigned_manager_name: targetName, assigned_manager_phone: targetPhone }
+          : p
+      ))
+    } : prev)
     try {
-      for (const pid of ids) {
-        await wsFetch(`/parties/${pid}`, {
-          method: 'PUT',
-          token,
-          body: { vasooli_day: targetVal }
-        })
-      }
-      addToast(`✅ ${ids.length} parties ka Vasooli Day "${targetVal || 'Flexible'}" set ho gaya!`, 'success')
+      await wsFetch(`/parties/${partyId}`, {
+        method: 'PUT',
+        token,
+        body: { assigned_manager_name: targetName, assigned_manager_phone: targetPhone }
+      })
+      addToast(targetName ? `👤 Manager "${targetName}" assign ho gaya` : '🚫 Manager remove kar diya', 'success')
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      setData((prev) => (prev ? { ...prev, parties: prevParties } : prev))
+      addToast(err.message, 'error')
+    }
+  }
+
+  const getBulkTarget = () => {
+    const manualSelected = selectedPartyIds.size > 0
+    const ids = manualSelected ? Array.from(selectedPartyIds) : filtered.map((p) => p.id)
+    // Safe rule: manual checkboxes overwrite all ticked; Day/View bulk skips already-assigned unless user ticks Overwrite
+    const onlyUnassigned = manualSelected ? false : !bulkOverwriteExisting
+    return { ids, manualSelected, onlyUnassigned }
+  }
+
+  const handleBulkAssignDay = async () => {
+    const { ids, manualSelected, onlyUnassigned } = getBulkTarget()
+    if (ids.length === 0) return
+    const targetVal = bulkDayValue === '__flexible__' ? '' : bulkDayValue
+    if (!manualSelected && !window.confirm(`${ids.length} visible parties (${onlyUnassigned ? 'sirf Flexible/Unset' : 'SAB parties'}) ka Vasooli Day "${targetVal || 'Flexible'}" set karein?`)) return
+    setSavingBulkDay(true)
+    try {
+      const res = await wsFetch('/parties/bulk-update', {
+        method: 'POST',
+        token,
+        body: {
+          party_ids: ids,
+          action: 'vasooli_day',
+          value: targetVal,
+          only_unassigned: targetVal ? onlyUnassigned : false
+        }
+      })
+      addToast(res.message || `✅ Vasooli Day update ho gaya!`, 'success')
       setSelectedPartyIds(new Set())
       await loadVasooli()
       if (onRefreshAll) onRefreshAll()
@@ -172,28 +222,33 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   }
 
   const handleBulkAssignManager = async () => {
-    const ids = Array.from(selectedPartyIds)
+    const { ids, manualSelected, onlyUnassigned } = getBulkTarget()
     if (ids.length === 0) return
     if (!bulkManagerValue) return addToast('Pehle Manager select karein', 'error')
-    setSavingBulkMgr(true)
     const isUnassign = bulkManagerValue === '__unassign__'
     const matched = savedManagers.find((m) => m.name.toLowerCase() === bulkManagerValue.toLowerCase())
     const targetName = isUnassign ? '' : (matched?.name || bulkManagerValue)
     const targetPhone = isUnassign ? '' : (matched?.phone || '')
+    if (!manualSelected) {
+      const scopeDesc = isUnassign
+        ? `ALL ${ids.length} visible (${activeDayTitle}) parties se Manager remove karein?`
+        : `${ids.length} visible (${activeDayTitle}) parties mein se ${onlyUnassigned ? 'sirf Unassigned' : 'SAB (overwrite)'} par Manager "${targetName}" assign karein?`
+      if (!window.confirm(scopeDesc)) return
+    }
+    setSavingBulkMgr(true)
     try {
-      for (const pid of ids) {
-        await wsFetch(`/parties/${pid}`, {
-          method: 'PUT',
-          token,
-          body: { assigned_manager_name: targetName, assigned_manager_phone: targetPhone }
-        })
-      }
-      addToast(
-        isUnassign
-          ? `✅ ${ids.length} parties se Manager remove kar diya!`
-          : `✅ ${ids.length} parties ko Manager "${targetName}" assign ho gaya!`,
-        'success'
-      )
+      const res = await wsFetch('/parties/bulk-update', {
+        method: 'POST',
+        token,
+        body: {
+          party_ids: ids,
+          action: 'primary_manager',
+          value: targetName,
+          phone: targetPhone,
+          only_unassigned: isUnassign ? false : onlyUnassigned
+        }
+      })
+      addToast(res.message || '✅ Manager assign ho gaya!', 'success')
       setSelectedPartyIds(new Set())
       await loadVasooli()
       if (onRefreshAll) onRefreshAll()
@@ -205,28 +260,33 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   }
 
   const handleBulkAssignSecManager = async () => {
-    const ids = Array.from(selectedPartyIds)
+    const { ids, manualSelected, onlyUnassigned } = getBulkTarget()
     if (ids.length === 0) return
     if (!bulkSecManagerValue) return addToast('Pehle 2nd / Support Manager select karein', 'error')
-    setSavingBulkSecMgr(true)
     const isClear = bulkSecManagerValue === '__clear__'
     const matched = savedManagers.find((m) => m.name.toLowerCase() === bulkSecManagerValue.toLowerCase())
     const targetName = isClear ? '' : (matched?.name || bulkSecManagerValue)
     const targetPhone = isClear ? '' : (matched?.phone || '')
+    if (!manualSelected) {
+      const scopeDesc = isClear
+        ? `ALL ${ids.length} visible (${activeDayTitle}) parties se 2nd Manager remove karein?`
+        : `${ids.length} visible (${activeDayTitle}) parties mein se ${onlyUnassigned ? 'sirf Unassigned 2nd Mgr' : 'SAB (overwrite)'} par "${targetName}" attach karein?`
+      if (!window.confirm(scopeDesc)) return
+    }
+    setSavingBulkSecMgr(true)
     try {
-      for (const pid of ids) {
-        await wsFetch(`/parties/${pid}`, {
-          method: 'PUT',
-          token,
-          body: { secondary_manager_name: targetName, secondary_manager_phone: targetPhone }
-        })
-      }
-      addToast(
-        isClear
-          ? `✅ ${ids.length} parties se 2nd / Support Manager remove kar diya!`
-          : `🤝 ${ids.length} parties par "${targetName}" 2nd / Support Manager attach ho gaya!`,
-        'success'
-      )
+      const res = await wsFetch('/parties/bulk-update', {
+        method: 'POST',
+        token,
+        body: {
+          party_ids: ids,
+          action: 'secondary_manager',
+          value: targetName,
+          phone: targetPhone,
+          only_unassigned: isClear ? false : onlyUnassigned
+        }
+      })
+      addToast(res.message || '🤝 2nd Manager update ho gaya!', 'success')
       setSelectedPartyIds(new Set())
       await loadVasooli()
       if (onRefreshAll) onRefreshAll()
@@ -238,9 +298,9 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
   }
 
   const handleBulkHandoverToSecondary = async () => {
-    const ids = Array.from(selectedPartyIds)
+    const { ids } = getBulkTarget()
     if (ids.length === 0) return
-    if (!window.confirm(`Selected ${ids.length} parties me jin par 2nd Manager attached hai, unka Primary Manager 2nd Manager ko bana dein (load shift)?`)) return
+    if (!window.confirm(`${ids.length} parties me jin par 2nd Manager attached hai, unka Primary Manager 2nd Manager ko bana dein (load shift)?`)) return
     setShiftingBulkMgr(true)
     try {
       const res = await wsFetch('/parties/handover-manager', {
@@ -544,87 +604,151 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
         })}
       </div>
 
-      {/* Bulk Vasooli Day Assignment Bar (when checkboxes selected) */}
-      {selectedPartyIds.size > 0 && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12, padding: '9px 14px', background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.35)', borderRadius: 'var(--radius)' }}>
-          <span style={{ fontSize: '0.77rem', fontWeight: 800, color: '#818cf8' }}>
-            ✅ {selectedPartyIds.size} Selected → Set Vasooli Day:
-          </span>
-          <select
-            className="form-select"
-            style={{ width: 165, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
-            value={bulkDayValue}
-            onChange={(e) => setBulkDayValue(e.target.value)}
+      {/* Always-Visible Quick Day-Wise & Selection Bulk Manager / Day Assignment Bar */}
+      {filtered.length > 0 && (() => {
+        const isManualSel = selectedPartyIds.size > 0
+        const unassignedInView = filtered.filter((p) => !String(p.assigned_manager_name || '').trim()).length
+        const scopeBadge = isManualSel
+          ? `✅ ${selectedPartyIds.size} Selected`
+          : `📅 ${activeDayTitle} (${filtered.length} parties · ${unassignedInView} unassigned)`
+        return (
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              marginBottom: 12,
+              padding: '9px 12px',
+              background: isManualSel ? 'rgba(99,102,241,0.12)' : 'var(--bg-surface)',
+              border: `1px solid ${isManualSel ? 'rgba(99,102,241,0.42)' : 'var(--border)'}`,
+              borderRadius: 'var(--radius)'
+            }}
           >
-            {namedDays.map((d) => <option key={d.value} value={d.value}>📅 {d.label}</option>)}
-            <option value="__flexible__">🔄 Flexible (Unset)</option>
-          </select>
-          <button type="button" className="btn btn-primary btn-sm" disabled={savingBulkDay} onClick={handleBulkAssignDay}>
-            {savingBulkDay ? 'Saving...' : `💾 Assign Day`}
-          </button>
-          <span style={{ color: 'var(--border-bright)' }}>|</span>
-          <select
-            className="form-select"
-            style={{ width: 175, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
-            value={bulkManagerValue}
-            onChange={(e) => setBulkManagerValue(e.target.value)}
-          >
-            <option value="">👤 Select Manager...</option>
-            {savedManagers.map((m) => (
-              <option key={m.name.toLowerCase()} value={m.name}>
-                👤 {m.name}{m.phone ? ` (${m.phone})` : ''}
-              </option>
-            ))}
-            <option value="__unassign__">🚫 Remove Manager</option>
-          </select>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={savingBulkMgr || !bulkManagerValue}
-            onClick={handleBulkAssignManager}
-            style={{ borderColor: 'rgba(168,85,247,0.5)', color: '#a855f7', fontWeight: 800 }}
-          >
-            {savingBulkMgr ? 'Saving...' : `👤 Assign Primary`}
-          </button>
-          <span style={{ color: 'var(--border-bright)' }}>|</span>
-          <select
-            className="form-select"
-            style={{ width: 175, padding: '4px 8px', fontSize: '0.76rem', fontWeight: 700 }}
-            value={bulkSecManagerValue}
-            onChange={(e) => setBulkSecManagerValue(e.target.value)}
-          >
-            <option value="">🤝 2nd Support Mgr...</option>
-            {savedManagers.map((m) => (
-              <option key={`sec_${m.name.toLowerCase()}`} value={m.name}>
-                🤝 {m.name}{m.phone ? ` (${m.phone})` : ''}
-              </option>
-            ))}
-            <option value="__clear__">🚫 Clear 2nd Manager</option>
-          </select>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={savingBulkSecMgr || !bulkSecManagerValue}
-            onClick={handleBulkAssignSecManager}
-            style={{ borderColor: 'rgba(14,165,233,0.5)', color: '#0284c7', fontWeight: 800 }}
-          >
-            {savingBulkSecMgr ? 'Saving...' : `🤝 Assign 2nd`}
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={shiftingBulkMgr}
-            onClick={handleBulkHandoverToSecondary}
-            style={{ borderColor: 'rgba(16,185,129,0.5)', color: '#10b981', fontWeight: 800 }}
-            title="Selected shared parties ko 2nd Manager par permanently shift karein (Primary load kam karein)"
-          >
-            {shiftingBulkMgr ? 'Shifting...' : `🔄 Shift → 2nd Mgr`}
-          </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedPartyIds(new Set())}>
-            ✕ Clear
-          </button>
-        </div>
-      )}
+            <span style={{ fontSize: '0.75rem', fontWeight: 800, color: isManualSel ? '#6366f1' : 'var(--text-primary)' }}>
+              {scopeBadge}
+            </span>
+
+            {!isManualSel && (
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  color: bulkOverwriteExisting ? '#d97706' : 'var(--text-muted)',
+                  cursor: 'pointer',
+                  padding: '2px 7px',
+                  borderRadius: 6,
+                  background: bulkOverwriteExisting ? 'rgba(245,158,11,0.14)' : 'var(--bg-elevated)',
+                  border: `1px solid ${bulkOverwriteExisting ? 'rgba(245,158,11,0.45)' : 'var(--border)'}`
+                }}
+                title="By default sirf Unassigned parties par assign hota hai — isay tick karne par existing managers bhi overwrite ho jayenge"
+              >
+                <input
+                  type="checkbox"
+                  checked={bulkOverwriteExisting}
+                  onChange={(e) => setBulkOverwriteExisting(e.target.checked)}
+                />
+                <span>Overwrite existing</span>
+              </label>
+            )}
+
+            <span style={{ color: 'var(--border-bright)' }}>|</span>
+
+            <select
+              className="form-select"
+              style={{ width: 165, padding: '4px 8px', fontSize: '0.75rem', fontWeight: 700 }}
+              value={bulkManagerValue}
+              onChange={(e) => setBulkManagerValue(e.target.value)}
+            >
+              <option value="">👤 Primary Manager...</option>
+              {savedManagers.map((m) => (
+                <option key={m.name.toLowerCase()} value={m.name}>
+                  👤 {m.name}{m.phone ? ` (${m.phone})` : ''}
+                </option>
+              ))}
+              <option value="__unassign__">🚫 Remove Manager</option>
+            </select>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={savingBulkMgr || !bulkManagerValue}
+              onClick={handleBulkAssignManager}
+              style={{ borderColor: 'rgba(168,85,247,0.5)', color: '#a855f7', fontWeight: 800 }}
+            >
+              {savingBulkMgr ? 'Saving...' : '👤 Assign Primary'}
+            </button>
+
+            <select
+              className="form-select"
+              style={{ width: 160, padding: '4px 8px', fontSize: '0.75rem', fontWeight: 700 }}
+              value={bulkSecManagerValue}
+              onChange={(e) => setBulkSecManagerValue(e.target.value)}
+            >
+              <option value="">🤝 2nd Support Mgr...</option>
+              {savedManagers.map((m) => (
+                <option key={`sec_${m.name.toLowerCase()}`} value={m.name}>
+                  🤝 {m.name}{m.phone ? ` (${m.phone})` : ''}
+                </option>
+              ))}
+              <option value="__clear__">🚫 Clear 2nd Manager</option>
+            </select>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={savingBulkSecMgr || !bulkSecManagerValue}
+              onClick={handleBulkAssignSecManager}
+              style={{ borderColor: 'rgba(14,165,233,0.5)', color: '#0284c7', fontWeight: 800 }}
+            >
+              {savingBulkSecMgr ? 'Saving...' : '🤝 Assign 2nd'}
+            </button>
+
+            <span style={{ color: 'var(--border-bright)' }}>|</span>
+
+            <select
+              className="form-select"
+              style={{ width: 145, padding: '4px 8px', fontSize: '0.75rem', fontWeight: 700 }}
+              value={bulkDayValue}
+              onChange={(e) => setBulkDayValue(e.target.value)}
+            >
+              {namedDays.map((d) => <option key={d.value} value={d.value}>📅 {d.label}</option>)}
+              <option value="__flexible__">🔄 Flexible (Unset)</option>
+            </select>
+            <button type="button" className="btn btn-primary btn-sm" disabled={savingBulkDay} onClick={handleBulkAssignDay}>
+              {savingBulkDay ? 'Saving...' : '💾 Assign Day'}
+            </button>
+
+            {isManualSel ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={shiftingBulkMgr}
+                  onClick={handleBulkHandoverToSecondary}
+                  style={{ borderColor: 'rgba(16,185,129,0.5)', color: '#10b981', fontWeight: 800 }}
+                  title="Selected shared parties ko 2nd Manager par permanently shift karein"
+                >
+                  {shiftingBulkMgr ? 'Shifting...' : '🔄 Shift → 2nd'}
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedPartyIds(new Set())}>
+                  ✕ Clear
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSelectedPartyIds(new Set(filtered.map((p) => p.id)))}
+                style={{ fontSize: '0.71rem' }}
+              >
+                ☑️ Select All ({filtered.length})
+              </button>
+            )}
+          </div>
+        )
+      })()}
 
       {/* Manager-Wise Unpaid List Share Strip */}
       {managerGroups.length > 0 && (
@@ -665,21 +789,26 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                   />
                 </th>
                 <th style={{ padding: '10px 14px' }}>Party Name</th>
-                <th style={{ padding: '10px 14px' }}>Vasooli Day (1-Click Set)</th>
-                <th style={{ padding: '10px 14px' }}>Last Payment / Aging</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Balance (Lene Hain)</th>
-                <th style={{ padding: '10px 14px', textAlign: 'center' }}>Status</th>
-                <th style={{ padding: '10px 14px', textAlign: 'right' }}>WhatsApp Action</th>
+                <th style={{ padding: '10px 10px' }}>Manager (1-Click Set)</th>
+                <th style={{ padding: '10px 10px' }}>Vasooli Day (1-Click Set)</th>
+                <th style={{ padding: '10px 12px' }}>Last Payment / Aging</th>
+                <th style={{ padding: '10px 12px', textAlign: 'right' }}>Balance (Lene Hain)</th>
+                <th style={{ padding: '10px 10px', textAlign: 'center' }}>Status</th>
+                <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={7} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Vasooli schedule...</td></tr>
+                <tr><td colSpan={8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Vasooli schedule...</td></tr>
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={7} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Is day/filter mein koi receivable party nahi hai. Neeche/All Receivables se parties ko "{activeDayTitle}" assign karein.</td></tr>
+                <tr><td colSpan={8} style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>Is day/filter mein koi receivable party nahi hai. Neeche/All Receivables se parties ko "{activeDayTitle}" assign karein.</td></tr>
               ) : (
                 filtered.map((p) => {
                   const agingColor = p.days_since_payment > 30 ? 'var(--red)' : p.days_since_payment >= 15 ? '#f59e0b' : 'var(--green)'
+                  const curMgr = String(p.assigned_manager_name || '').trim()
+                  const mgrOptions = savedManagers.some((m) => m.name.toLowerCase() === curMgr.toLowerCase()) || !curMgr
+                    ? savedManagers
+                    : [{ name: curMgr, phone: p.assigned_manager_phone || '' }, ...savedManagers]
                   return (
                     <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
                       <td style={{ padding: '10px 8px', textAlign: 'center' }}>
@@ -697,26 +826,78 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                         />
                       </td>
                       <td style={{ padding: '10px 14px', fontWeight: 700 }}>
-                        {p.name}
-                        {p.city && !String(p.name || '').toLowerCase().includes(String(p.city || '').toLowerCase()) ? (
-                          <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({p.city})</span>
-                        ) : null}
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span
+                            onClick={() => onOpenLedger && onOpenLedger(p.id)}
+                            title={onOpenLedger ? 'Click to open Party Khata / Ledger' : p.name}
+                            style={{
+                              cursor: onOpenLedger ? 'pointer' : 'default',
+                              textDecoration: onOpenLedger ? 'underline' : 'none',
+                              textDecorationColor: 'var(--border-bright)'
+                            }}
+                          >
+                            {p.name}
+                          </span>
+                          {p.city && !String(p.name || '').toLowerCase().includes(String(p.city || '').toLowerCase()) ? (
+                            <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({p.city})</span>
+                          ) : null}
+                          {onEditParty && (
+                            <button
+                              type="button"
+                              onClick={() => onEditParty(p)}
+                              title="Party naam, city, phone, manager, vasooli day ya notes edit karein"
+                              style={{
+                                padding: '1px 6px',
+                                borderRadius: 5,
+                                border: '1px solid var(--border)',
+                                background: 'var(--bg-elevated)',
+                                color: 'var(--text-secondary)',
+                                fontSize: '0.67rem',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              ✏️ Edit
+                            </button>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400, display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
                           <span>{p.phone ? `📞 ${p.phone}` : '⚠️ Phone number missing'}</span>
-                          {p.assigned_manager_name && <span style={{ color: '#a855f7', fontWeight: 600 }}>👤 {p.assigned_manager_name}</span>}
-                          {p.secondary_manager_name && <span style={{ color: '#0284c7', fontWeight: 600 }}>🤝 {p.secondary_manager_name}</span>}
+                          {p.secondary_manager_name && <span style={{ color: '#0284c7', fontWeight: 600 }}>🤝 2nd: {p.secondary_manager_name}</span>}
                         </div>
                       </td>
-                      <td style={{ padding: '10px 14px' }}>
+                      <td style={{ padding: '10px 10px' }}>
+                        <select
+                          className="form-select"
+                          value={curMgr}
+                          onChange={(e) => handleUpdatePartyManager(p.id, e.target.value)}
+                          style={{
+                            padding: '3px 8px',
+                            fontSize: '0.73rem',
+                            fontWeight: 700,
+                            width: 148,
+                            borderColor: curMgr ? 'rgba(168,85,247,0.45)' : undefined,
+                            color: curMgr ? '#a855f7' : 'var(--text-muted)'
+                          }}
+                        >
+                          <option value="">👤 Unassigned</option>
+                          {mgrOptions.map((m) => (
+                            <option key={m.name.toLowerCase()} value={m.name}>
+                              👤 {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td style={{ padding: '10px 10px' }}>
                         <select
                           className="form-select"
                           value={p.vasooli_day || ''}
                           onChange={(e) => handleUpdatePartyVasooliDay(p.id, e.target.value)}
                           style={{
                             padding: '3px 8px',
-                            fontSize: '0.74rem',
+                            fontSize: '0.73rem',
                             fontWeight: 700,
-                            width: 142,
+                            width: 138,
                             borderColor: p.vasooli_day ? 'rgba(99,102,241,0.45)' : undefined,
                             color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)'
                           }}
@@ -728,7 +909,7 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                           ))}
                         </select>
                       </td>
-                      <td style={{ padding: '10px 14px' }}>
+                      <td style={{ padding: '10px 12px' }}>
                         <span style={{ color: agingColor, fontWeight: 700 }}>
                           {p.days_since_payment} {Number(p.days_since_payment) === 1 ? 'day' : 'days'} ago
                         </span>
@@ -736,10 +917,10 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                           {p.last_payment_date ? `Last paid: ${fmtDate(p.last_payment_date)}` : 'No payment yet'}
                         </div>
                       </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 800, color: 'var(--green)', fontSize: '0.9rem' }}>
+                      <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, color: 'var(--green)', fontSize: '0.9rem' }}>
                         {fmtRs(p.net_balance)}
                       </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                      <td style={{ padding: '10px 10px', textAlign: 'center' }}>
                         {p.reminded_today ? (
                           <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: '0.7rem', fontWeight: 700, background: 'rgba(34,197,94,0.14)', color: 'var(--green)' }}>
                             ✅ Reminded Today
@@ -753,14 +934,26 @@ export function WholesaleVasooliTab({ token, addToast, isSuperAdmin = false, onR
                         )}
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'right' }}>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => handleSendCustomerReminder(p)}
-                          style={{ background: '#16a34a', borderColor: '#16a34a' }}
-                        >
-                          📲 Send WA Reminder
-                        </button>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          {onEditParty && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => onEditParty(p)}
+                              title="Edit Party"
+                            >
+                              ✏️
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => handleSendCustomerReminder(p)}
+                            style={{ background: '#16a34a', borderColor: '#16a34a' }}
+                          >
+                            📲 Send WA Reminder
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
