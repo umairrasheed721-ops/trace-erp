@@ -2039,6 +2039,132 @@ function deleteDayBookEntry(id, actor = '') {
   return { deleted: true, id: entryId };
 }
 
+function bulkMoveDayBookEntries(payload = {}, actor = '') {
+  const rawIds = Array.isArray(payload.entry_ids) ? payload.entry_ids : [];
+  const ids = Array.from(new Set(rawIds.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)));
+  if (ids.length === 0) throw new Error('Kam az kam 1 Day Book entry select karein');
+
+  const targetDate = sanitizeDate(payload.target_date);
+  if (!payload.target_date || !/^\d{4}-\d{2}-\d{2}$/.test(String(payload.target_date).trim().slice(0, 10))) {
+    throw new Error('Valid target date select karein');
+  }
+
+  // Strict Open-Day Guard on target date
+  assertDateOpen(targetDate);
+
+  const ph = ids.map(() => '?').join(',');
+  const existingRows = db.prepare(`
+    SELECT id, entry_date, seq_no, created_at
+    FROM wholesale_daybook
+    WHERE id IN (${ph})
+    ORDER BY COALESCE(seq_no, id) ASC, id ASC
+  `).all(...ids);
+
+  if (existingRows.length === 0) throw new Error('Selected entries database mein nahi milin');
+
+  // Strict Open-Day Guard on EVERY source date
+  const sourceDates = Array.from(new Set(existingRows.map((r) => r.entry_date).filter(Boolean)));
+  for (const sd of sourceDates) {
+    assertDateOpen(sd);
+  }
+
+  const moveRows = existingRows.filter((r) => r.entry_date !== targetDate);
+  if (moveRows.length === 0) {
+    return { moved_count: 0, moved_sheets_count: 0, target_date: targetDate };
+  }
+
+  const moveSheets = Boolean(payload.move_sheets);
+  let movedSheetsCount = 0;
+
+  const txn = db.transaction(() => {
+    let nextSeq = Number(
+      db.prepare('SELECT COALESCE(MAX(CASE WHEN COALESCE(seq_no, 0) > 0 THEN seq_no ELSE id END), 0) AS mx FROM wholesale_daybook WHERE entry_date = ?').get(targetDate)?.mx || 0
+    );
+    const updStmt = db.prepare(`
+      UPDATE wholesale_daybook
+      SET entry_date = ?, seq_no = ?, updated_at = datetime('now', '+5 hours')
+      WHERE id = ?
+    `);
+
+    for (const r of moveRows) {
+      nextSeq += 1;
+      updStmt.run(targetDate, nextSeq, r.id);
+    }
+
+    if (moveSheets) {
+      const movedCreatedDays = new Set(moveRows.map((r) => String(r.created_at || '').slice(0, 10)).filter(Boolean));
+      const updSheetStmt = db.prepare('UPDATE wholesale_daybook_sheets SET sheet_date = ? WHERE id = ?');
+      for (const sd of sourceDates) {
+        if (sd === targetDate) continue;
+        const remainingOnSource = Number(
+          db.prepare('SELECT COUNT(*) AS cnt FROM wholesale_daybook WHERE entry_date = ?').get(sd)?.cnt || 0
+        );
+        const sheets = db.prepare('SELECT id, created_at FROM wholesale_daybook_sheets WHERE sheet_date = ?').all(sd);
+        for (const sh of sheets) {
+          const shCreatedDay = String(sh.created_at || '').slice(0, 10);
+          // Move sheet safely if source date now has 0 entries OR sheet was uploaded on the exact same day as moved entries
+          if (remainingOnSource === 0 || (shCreatedDay && movedCreatedDays.has(shCreatedDay))) {
+            updSheetStmt.run(targetDate, sh.id);
+            movedSheetsCount += 1;
+          }
+        }
+      }
+    }
+
+    writeAuditLog({
+      entity_type: 'daybook',
+      entity_id: moveRows[0].id,
+      action: 'BULK_MOVE',
+      summary: `Moved ${moveRows.length} Day Book entries (${sourceDates.join(', ')} → ${targetDate})${movedSheetsCount > 0 ? ` + ${movedSheetsCount} register sheet(s)` : ''}`,
+      old_snapshot: { source_dates: sourceDates, count: moveRows.length },
+      new_snapshot: { target_date: targetDate, moved_count: moveRows.length, moved_sheets_count: movedSheetsCount },
+      actor
+    });
+  });
+  txn();
+
+  return {
+    moved_count: moveRows.length,
+    moved_sheets_count: movedSheetsCount,
+    target_date: targetDate
+  };
+}
+
+function bulkDeleteDayBookEntries(payload = {}, actor = '') {
+  const rawIds = Array.isArray(payload.entry_ids) ? payload.entry_ids : [];
+  const ids = Array.from(new Set(rawIds.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)));
+  if (ids.length === 0) throw new Error('Kam az kam 1 Day Book entry select karein');
+
+  const ph = ids.map(() => '?').join(',');
+  const existingRows = db.prepare(`SELECT id, entry_date, amount, direction, payment_mode FROM wholesale_daybook WHERE id IN (${ph})`).all(...ids);
+  if (existingRows.length === 0) throw new Error('Selected entries database mein nahi milin');
+
+  const sourceDates = Array.from(new Set(existingRows.map((r) => r.entry_date).filter(Boolean)));
+  for (const sd of sourceDates) {
+    assertDateOpen(sd);
+  }
+
+  const txn = db.transaction(() => {
+    const unlinkChq = db.prepare("UPDATE wholesale_cheques SET status = 'pending', cleared_daybook_id = NULL WHERE cleared_daybook_id = ?");
+    const delStmt = db.prepare('DELETE FROM wholesale_daybook WHERE id = ?');
+    for (const r of existingRows) {
+      unlinkChq.run(r.id);
+      delStmt.run(r.id);
+    }
+    writeAuditLog({
+      entity_type: 'daybook',
+      entity_id: existingRows[0].id,
+      action: 'BULK_DELETE',
+      summary: `Deleted ${existingRows.length} Day Book entries from ${sourceDates.join(', ')}`,
+      old_snapshot: { source_dates: sourceDates, deleted_count: existingRows.length },
+      actor
+    });
+  });
+  txn();
+
+  return { deleted_count: existingRows.length };
+}
+
 function reorderDayBookEntries(payload = {}, actor = '') {
   const entryDate = sanitizeDate(payload.entry_date);
   assertDateOpen(entryDate);
@@ -4204,7 +4330,7 @@ Return ONLY valid JSON with this exact schema:
   };
 }
 
-async function scanDayBookRegister({ image_base64, image_url } = {}) {
+async function scanDayBookRegister({ image_base64, image_url, entry_date } = {}) {
   const settings = getWholesaleAiSettings(false);
   if (!settings.has_key) {
     throw new Error('Gemini API Key configured nahi hai. Super Admin "⚙️ AI Key" button se key add karein.');
@@ -4291,11 +4417,10 @@ PHYSICAL REGISTER LAYOUT & STRICT HORIZONTAL ROW-ALIGNMENT RULES (CRITICAL — Z
    - First output ALL RIGHT PAGE ("in" / تفصیل آمدن) entries strictly from TOP Line #1 down to BOTTOM Line #N (row_no: 1, 2, 3...).
    - Then output ALL LEFT PAGE ("out" / تفصیل خرچ) entries strictly from TOP Line #1 down to BOTTOM Line #M (row_no: 1, 2, 3...).
    - NEVER sort or reorder entries by amount or mode; preserve exact top-to-bottom physical line order!
-6. Convert visible date like "08-12-26" or "08/12/2026" to "YYYY-MM-DD", or "" if unreadable. Extract bottom page totals into written_total_in and written_total_out (0 if not written).
+6. Do NOT try to guess or extract the page date — the user has already locked the Day Book Entry Date. Extract bottom page totals into written_total_in and written_total_out (0 if not written).
 
 Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> reference_no -> party_name_raw on the same horizontal line):
 {
-  "sheet_date": "YYYY-MM-DD or ''",
   "entries": [
     {
       "row_no": 1,
@@ -4512,16 +4637,19 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
     mismatches.push(`OUT Total: Entries ${fmtNum(calcOut)} vs Page Likha ${fmtNum(writtenOut)}`);
   }
 
-  const sheetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.sheet_date || '')) ? parsed.sheet_date : '';
+  // AI Date Detection disabled — always use user's explicitly selected entry_date for duplicate cross-checking
+  const targetEntryDate = /^\d{4}-\d{2}-\d{2}$/.test(String(entry_date || '').trim().slice(0, 10))
+    ? String(entry_date).trim().slice(0, 10)
+    : '';
 
   // Detect IN lines that match an already-posted Bill # payment in Day Book so AI Preview informs user clearly
-  const existingDbkForDate = sheetDate
+  const existingDbkForDate = targetEntryDate
     ? db.prepare(`
         SELECT w.id, w.party_id, w.payment_mode, w.amount, w.reference_no, w.description, COALESCE(p.name, '') AS party_name
         FROM wholesale_daybook w
         LEFT JOIN wholesale_parties p ON p.id = w.party_id
         WHERE w.entry_date = ? AND w.direction = 'in'
-      `).all(sheetDate)
+      `).all(targetEntryDate)
     : [];
   for (const row of entries) {
     if (row.direction !== 'in') continue;
@@ -4539,7 +4667,7 @@ Return ONLY valid JSON with this exact field order (anchor row_no -> amount -> r
 
   return {
     photo_url: photoUrl,
-    detected_date: sheetDate,
+    detected_date: '',
     written_total_in: writtenIn,
     written_total_out: writtenOut,
     calculated_total_in: calcIn,
@@ -5056,6 +5184,8 @@ module.exports = {
   updateDayBookEntry,
   toggleDayBookVerify,
   deleteDayBookEntry,
+  bulkMoveDayBookEntries,
+  bulkDeleteDayBookEntries,
   reorderDayBookEntries,
   addDayBookSheet,
   deleteDayBookSheet,

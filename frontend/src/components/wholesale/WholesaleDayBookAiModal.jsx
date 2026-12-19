@@ -42,8 +42,11 @@ export default function WholesaleDayBookAiModal({
   const [scanning, setScanning] = useState(false)
   const [savingAll, setSavingAll] = useState(false)
   const [photoUrl, setPhotoUrl] = useState(() => initialSheet?.photo_url || initDraft?.photoUrl || '')
-  const [detectedDate, setDetectedDate] = useState(() => initDraft?.detectedDate || '')
-  const [entryDate, setEntryDate] = useState(() => initDraft?.entryDate || selectedDate)
+  // Strictly lock Entry Date to the currently selected Day Book date (never auto-override from AI or stale draft!)
+  const [entryDate, setEntryDate] = useState(() => selectedDate)
+  useEffect(() => {
+    if (selectedDate) setEntryDate(selectedDate)
+  }, [selectedDate])
   const [writtenIn, setWrittenIn] = useState(() => Number(initDraft?.writtenIn) || 0)
   const [writtenOut, setWrittenOut] = useState(() => Number(initDraft?.writtenOut) || 0)
   const [crossCheckSummary, setCrossCheckSummary] = useState(() => initDraft?.crossCheckSummary || '')
@@ -80,15 +83,16 @@ export default function WholesaleDayBookAiModal({
     setScanning(true)
     setErrorMsg('')
     try {
+      const activeTargetDate = entryDate || selectedDate
       const res = await wsFetch('/daybook/ai-scan', {
         method: 'POST',
         token,
-        body: imageBase64 ? { image_base64: imageBase64 } : { image_url: imageUrl }
+        body: imageBase64
+          ? { image_base64: imageBase64, entry_date: activeTargetDate }
+          : { image_url: imageUrl, entry_date: activeTargetDate }
       })
       const d = res.data || {}
       setPhotoUrl(d.photo_url || imageUrl || '')
-      setDetectedDate(d.detected_date || '')
-      if (d.detected_date) setEntryDate(d.detected_date)
       setWrittenIn(Number(d.written_total_in) || 0)
       setWrittenOut(Number(d.written_total_out) || 0)
       setCrossCheckSummary(d.cross_check_summary || '')
@@ -148,8 +152,6 @@ export default function WholesaleDayBookAiModal({
           if (remoteMs > lastLoadedMsRef.current || entries.length === 0) {
             setEntries(remote.entries)
             if (remote.photoUrl) setPhotoUrl(remote.photoUrl)
-            if (remote.detectedDate) setDetectedDate(remote.detectedDate)
-            if (remote.entryDate) setEntryDate(remote.entryDate)
             setWrittenIn(Number(remote.writtenIn) || 0)
             setWrittenOut(Number(remote.writtenOut) || 0)
             setCrossCheckSummary(remote.crossCheckSummary || '')
@@ -170,8 +172,6 @@ export default function WholesaleDayBookAiModal({
     const cleanPhoto = photoUrl && !String(photoUrl).startsWith('data:') ? photoUrl : ''
     const draftObj = {
       photoUrl: cleanPhoto,
-      detectedDate,
-      entryDate,
       writtenIn,
       writtenOut,
       crossCheckSummary,
@@ -190,14 +190,13 @@ export default function WholesaleDayBookAiModal({
       }).catch(() => {})
     }, 600)
     return () => clearTimeout(timer)
-  }, [entries, photoUrl, detectedDate, entryDate, writtenIn, writtenOut, crossCheckSummary, reviewMode, stepIdx, scanning, token])
+  }, [entries, photoUrl, writtenIn, writtenOut, crossCheckSummary, reviewMode, stepIdx, scanning, token])
 
   const handleClearDayBookDraft = async () => {
     if (scanning || savingAll) return
     if (!window.confirm(`Kya aap Day Book AI Scanner ki saved working (${entries.length} entries) clear karna chahte hain?`)) return
     setEntries([])
     setPhotoUrl('')
-    setDetectedDate('')
     setWrittenIn(0)
     setWrittenOut(0)
     setCrossCheckSummary('')
@@ -596,17 +595,19 @@ export default function WholesaleDayBookAiModal({
                     className="form-input"
                     style={{ padding: '4px 8px', width: 138, fontSize: '0.75rem' }}
                     value={entryDate}
-                    onChange={(e) => setEntryDate(e.target.value)}
+                    onChange={(e) => e.target.value && setEntryDate(e.target.value)}
                   />
-                  {detectedDate && detectedDate !== entryDate && (
+                  {entryDate !== selectedDate ? (
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       style={{ fontSize: '0.7rem', padding: '3px 7px', color: '#f59e0b' }}
-                      onClick={() => setEntryDate(detectedDate)}
+                      onClick={() => setEntryDate(selectedDate)}
                     >
-                      Use {fmtDate(detectedDate)}
+                      Reset → {fmtDate(selectedDate)}
                     </button>
+                  ) : (
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--green)' }}>🔒 Locked</span>
                   )}
                 </div>
 
@@ -717,17 +718,21 @@ export default function WholesaleDayBookAiModal({
                   className="form-input"
                   style={{ padding: '4px 8px', width: 140 }}
                   value={entryDate}
-                  onChange={(e) => setEntryDate(e.target.value)}
+                  onChange={(e) => e.target.value && setEntryDate(e.target.value)}
                 />
-                {detectedDate && detectedDate !== entryDate && (
+                {entryDate !== selectedDate ? (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
                     style={{ fontSize: '0.7rem', padding: '2px 7px', color: '#f59e0b' }}
-                    onClick={() => setEntryDate(detectedDate)}
+                    onClick={() => setEntryDate(selectedDate)}
                   >
-                    Use Page Date: {fmtDate(detectedDate)}
+                    ⚠️ Reset to {fmtDate(selectedDate)}
                   </button>
+                ) : (
+                  <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(34,197,94,0.14)', color: 'var(--green)' }}>
+                    🔒 Locked (No AI Date)
+                  </span>
                 )}
               </div>
 

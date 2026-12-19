@@ -717,6 +717,34 @@ router.put('/daybook/reorder', (req, res) => {
   }
 });
 
+router.post('/daybook/bulk-move', (req, res) => {
+  try {
+    const data = svc.bulkMoveDayBookEntries(req.body || {}, resolveActor(req));
+    res.json({
+      success: true,
+      data,
+      message: data.moved_count > 0
+        ? `📦 ${data.moved_count} Day Book entries ${data.target_date} par move ho gayin${data.moved_sheets_count > 0 ? ` (+ ${data.moved_sheets_count} sheet photo)` : ''}!`
+        : 'Selected entries pehle se isi date par hain'
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/daybook/bulk-delete', (req, res) => {
+  try {
+    const data = svc.bulkDeleteDayBookEntries(req.body || {}, resolveActor(req));
+    res.json({
+      success: true,
+      data,
+      message: `🗑️ ${data.deleted_count} Day Book entries delete ho gayin`
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.put('/daybook/:id', (req, res) => {
   try {
     const data = svc.updateDayBookEntry(req.params.id, req.body || {}, resolveActor(req));

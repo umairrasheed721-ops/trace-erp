@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import {
+  todayPktDate,
   fmtRs,
   fmtDate,
   formatBalanceBadge,
@@ -11,6 +12,7 @@ import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleZoomableImage } from './WholesalePhotoViewer'
 import WholesaleSessionBar from './WholesaleSessionBar'
+import WholesaleEditDayBookModal from './WholesaleEditDayBookModal'
 
 export default function WholesaleDayBookTab({
   selectedDate,
@@ -24,7 +26,8 @@ export default function WholesaleDayBookTab({
   parties = [],
   onRefresh,
   onOpenNewParty,
-  onPreviewPhoto
+  onPreviewPhoto,
+  onReopenDay = null
 }) {
   const sheetInputRef = useRef(null)
   const slipInputRef = useRef(null)
@@ -46,6 +49,14 @@ export default function WholesaleDayBookTab({
   const [saving, setSaving] = useState(false)
 
   const [editingEntry, setEditingEntry] = useState(null)
+  const [selectedEntryIds, setSelectedEntryIds] = useState(() => new Set())
+  const [bulkMoveDate, setBulkMoveDate] = useState(() => todayPktDate())
+  const [bulkMoveSheets, setBulkMoveSheets] = useState(true)
+  const [bulkBusy, setBulkBusy] = useState(false)
+
+  useEffect(() => {
+    setSelectedEntryIds(new Set())
+  }, [selectedDate])
   const [aiModalSheet, setAiModalSheet] = useState(() => {
     try { return sessionStorage.getItem('trace_ws_daybook_ai_open') === '1' ? {} : null } catch (_) { return null }
   }) // { sheet?: obj } | null
@@ -287,34 +298,6 @@ export default function WholesaleDayBookTab({
     }
   }
 
-  const handleSaveEdit = async (e) => {
-    e.preventDefault()
-    if (!editingEntry) return
-    setSaving(true)
-    try {
-      await wsFetch(`/daybook/${editingEntry.id}`, {
-        method: 'PUT',
-        token,
-        body: {
-          entry_date: editingEntry.entry_date,
-          direction: editingEntry.direction,
-          payment_mode: editingEntry.payment_mode,
-          amount: Number(editingEntry.amount),
-          party_id: editingEntry.party_id ? Number(editingEntry.party_id) : null,
-          reference_no: editingEntry.reference_no || '',
-          description: editingEntry.description || ''
-        }
-      })
-      addToast('✅ Day Book entry update ho gayi', 'success')
-      setEditingEntry(null)
-      onRefresh()
-    } catch (err) {
-      addToast(err.message, 'error')
-    } finally {
-      setSaving(false)
-    }
-  }
-
   const handleDeleteEntry = async (entry) => {
     if (!window.confirm(`Kya aap ${fmtRs(entry.amount)} ki Day Book entry delete karna chahte hain?`)) return
     try {
@@ -323,6 +306,60 @@ export default function WholesaleDayBookTab({
       onRefresh()
     } catch (err) {
       addToast(err.message, 'error')
+    }
+  }
+
+  const todayDateStr = todayPktDate()
+  const addedTodayIds = useMemo(
+    () => entries.filter((e) => String(e.created_at || '').slice(0, 10) === todayDateStr).map((e) => e.id),
+    [entries, todayDateStr]
+  )
+
+  const handleBulkMoveEntries = async () => {
+    const ids = Array.from(selectedEntryIds)
+    if (ids.length === 0) return
+    if (!bulkMoveDate) return addToast('Target date select karein', 'error')
+    if (bulkMoveDate === selectedDate) return addToast('Target date current date se mukhtalif select karein', 'error')
+    if (!window.confirm(`${ids.length} selected Day Book entries ko ${fmtDate(selectedDate)} se ${fmtDate(bulkMoveDate)} par move karein?`)) return
+    setBulkBusy(true)
+    try {
+      const res = await wsFetch('/daybook/bulk-move', {
+        method: 'POST',
+        token,
+        body: {
+          entry_ids: ids,
+          target_date: bulkMoveDate,
+          move_sheets: bulkMoveSheets
+        }
+      })
+      addToast(res.message || '📦 Entries move ho gayin!', 'success')
+      setSelectedEntryIds(new Set())
+      onRefresh()
+    } catch (err) {
+      addToast(err.message || 'Bulk move fail ho gaya', 'error')
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const handleBulkDeleteEntries = async () => {
+    const ids = Array.from(selectedEntryIds)
+    if (ids.length === 0) return
+    if (!window.confirm(`Selected ${ids.length} Day Book entries ko permanently DELETE karein?`)) return
+    setBulkBusy(true)
+    try {
+      const res = await wsFetch('/daybook/bulk-delete', {
+        method: 'POST',
+        token,
+        body: { entry_ids: ids }
+      })
+      addToast(res.message || '🗑️ Entries delete ho gayin', 'success')
+      setSelectedEntryIds(new Set())
+      onRefresh()
+    } catch (err) {
+      addToast(err.message || 'Bulk delete fail ho gaya', 'error')
+    } finally {
+      setBulkBusy(false)
     }
   }
 
@@ -858,6 +895,123 @@ export default function WholesaleDayBookTab({
             </div>
           </div>
 
+          {/* Bulk Move / Delete Toolbar (Always shows smart 'Select Added Today' helper when entries exist) */}
+          {entries.length > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                marginBottom: 10,
+                padding: '8px 12px',
+                borderRadius: 'var(--radius)',
+                background: selectedEntryIds.size > 0 ? 'rgba(99,102,241,0.1)' : 'var(--bg-surface)',
+                border: `1px solid ${selectedEntryIds.size > 0 ? 'rgba(99,102,241,0.42)' : 'var(--border)'}`,
+                fontSize: '0.75rem'
+              }}
+            >
+              {selectedEntryIds.size === 0 ? (
+                <>
+                  <span style={{ fontWeight: 700, color: 'var(--text-muted)' }}>📦 Bulk Move / Delete:</span>
+                  {addedTodayIds.length > 0 && selectedDate !== todayDateStr && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setSelectedEntryIds(new Set(addedTodayIds))}
+                      style={{ borderColor: 'rgba(245,158,11,0.55)', color: '#d97706', fontWeight: 800, fontSize: '0.72rem' }}
+                      title={`Aaj (${fmtDate(todayDateStr)}) jo ${addedTodayIds.length} entries is date par save huin, unko 1 click mein select karein`}
+                    >
+                      ⚡ Select Added Today ({addedTodayIds.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setSelectedEntryIds(new Set(filteredEntries.map((x) => x.id)))}
+                    style={{ fontSize: '0.72rem' }}
+                  >
+                    ☑️ Select All ({filteredEntries.length})
+                  </button>
+                  {isDayClosed && isSuperAdmin && onReopenDay && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onReopenDay(selectedDate)}
+                      style={{ marginLeft: 'auto', borderColor: 'rgba(245,158,11,0.55)', color: '#d97706', fontWeight: 800, fontSize: '0.72rem' }}
+                    >
+                      🔓 Open Day ({fmtDate(selectedDate)}) to Edit/Move
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span style={{ fontWeight: 800, color: '#6366f1' }}>✅ {selectedEntryIds.size} Selected</span>
+                  {isDayClosed ? (
+                    <>
+                      <span style={{ color: '#d97706', fontWeight: 700 }}>🔒 {fmtDate(selectedDate)} Closed hai</span>
+                      {isSuperAdmin && onReopenDay && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => onReopenDay(selectedDate)}
+                          style={{ background: '#d97706', borderColor: '#d97706', fontSize: '0.72rem', fontWeight: 800 }}
+                        >
+                          🔓 Open Day ({fmtDate(selectedDate)})
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>Move to:</span>
+                      <input
+                        type="date"
+                        className="form-input"
+                        value={bulkMoveDate}
+                        onChange={(e) => setBulkMoveDate(e.target.value)}
+                        style={{ width: 136, padding: '3px 7px', fontSize: '0.74rem' }}
+                      />
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.71rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={bulkMoveSheets}
+                          onChange={(e) => setBulkMoveSheets(e.target.checked)}
+                        />
+                        <span>Sheet photo bhi</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={bulkBusy || !bulkMoveDate || bulkMoveDate === selectedDate}
+                        onClick={handleBulkMoveEntries}
+                        style={{ fontSize: '0.73rem', fontWeight: 800 }}
+                      >
+                        {bulkBusy ? 'Moving...' : `📦 Move (${selectedEntryIds.size}) → ${fmtDate(bulkMoveDate)}`}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={bulkBusy}
+                        onClick={handleBulkDeleteEntries}
+                        style={{ fontSize: '0.73rem', fontWeight: 800 }}
+                      >
+                        🗑️ Delete ({selectedEntryIds.size})
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setSelectedEntryIds(new Set())}
+                    style={{ marginLeft: 'auto', fontSize: '0.72rem' }}
+                  >
+                    ✕ Clear
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Day Book Table */}
           <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
             {/* Entry Count & Filtered Totals Bar */}
@@ -883,6 +1037,17 @@ export default function WholesaleDayBookTab({
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
+                    <th style={{ padding: '10px 8px', width: 32, textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        checked={filteredEntries.length > 0 && filteredEntries.every((x) => selectedEntryIds.has(x.id))}
+                        onChange={(ev) => {
+                          if (ev.target.checked) setSelectedEntryIds(new Set(filteredEntries.map((x) => x.id)))
+                          else setSelectedEntryIds(new Set())
+                        }}
+                        title="Select all visible entries for Bulk Move / Delete"
+                      />
+                    </th>
                     <th style={{ padding: '10px 10px', width: 78 }}>#</th>
                     <th style={{ padding: '10px 12px' }}>Type</th>
                     <th style={{ padding: '10px 12px' }}>Mode</th>
@@ -897,7 +1062,7 @@ export default function WholesaleDayBookTab({
                 <tbody>
                   {filteredEntries.length === 0 ? (
                     <tr>
-                      <td colSpan={9} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
+                      <td colSpan={10} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
                         Is date par koi Day Book IN / OUT entry nahi hai.
                       </td>
                     </tr>
@@ -917,6 +1082,7 @@ export default function WholesaleDayBookTab({
                       const isDragging = draggingId === e.id
                       const isDragOver = dragOverId === e.id && draggingId !== e.id
                       const canReorder = !isDayClosed && filteredEntries.length > 1
+                      const isRowChecked = selectedEntryIds.has(e.id)
                       return (
                         <tr
                           key={e.id}
@@ -953,12 +1119,26 @@ export default function WholesaleDayBookTab({
                           }}
                           style={{
                             borderTop: isDragOver ? '2.5px solid #8b5cf6' : '1px solid var(--border)',
-                            background: isDragOver ? 'rgba(139,92,246,0.09)' : isDragging ? 'rgba(139,92,246,0.05)' : undefined,
+                            background: isDragOver ? 'rgba(139,92,246,0.09)' : isRowChecked ? 'rgba(99,102,241,0.07)' : isDragging ? 'rgba(139,92,246,0.05)' : undefined,
                             opacity: isDragging ? 0.55 : 1,
                             fontSize: '0.82rem',
                             transition: 'background 0.12s ease'
                           }}
                         >
+                          <td style={{ padding: '8px 8px', textAlign: 'center' }}>
+                            <input
+                              type="checkbox"
+                              checked={isRowChecked}
+                              onChange={(ev) => {
+                                setSelectedEntryIds((prev) => {
+                                  const next = new Set(prev)
+                                  if (ev.target.checked) next.add(e.id)
+                                  else next.delete(e.id)
+                                  return next
+                                })
+                              }}
+                            />
+                          </td>
                           <td
                             style={{
                               padding: '8px 10px',
@@ -1088,7 +1268,7 @@ export default function WholesaleDayBookTab({
                             ) : '—'}
                           </td>
                           <td style={{ padding: '10px 12px', textAlign: 'right' }}>
-                            {!isDayClosed && (
+                            {(!isDayClosed || isSuperAdmin) && (
                               <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
                                 <button
                                   type="button"
@@ -1098,14 +1278,16 @@ export default function WholesaleDayBookTab({
                                 >
                                   ✏️
                                 </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-danger btn-sm"
-                                  onClick={() => handleDeleteEntry(e)}
-                                  title="Delete Entry"
-                                >
-                                  🗑️
-                                </button>
+                                {!isDayClosed && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => handleDeleteEntry(e)}
+                                    title="Delete Entry"
+                                  >
+                                    🗑️
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>
@@ -1120,106 +1302,21 @@ export default function WholesaleDayBookTab({
         </div>
       </div>
 
-      {/* Edit Day Book Modal */}
+      {/* Unified Edit Day Book Modal (Date, IN/OUT, Mode, Party, Ref, Slip Photo & Open Day) */}
       {editingEntry && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 1050, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 24, width: '100%', maxWidth: 480 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <h3 style={{ margin: 0, fontSize: '1rem' }}>✏️ Edit Day Book Entry #{editingEntry.id}</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setEditingEntry(null)}>✕</button>
-            </div>
-            <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div>
-                  <label className="form-label">Date</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    value={editingEntry.entry_date}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, entry_date: e.target.value })}
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="form-label">In / Out</label>
-                  <select
-                    className="form-select"
-                    value={editingEntry.direction}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, direction: e.target.value })}
-                  >
-                    <option value="in">🟢 IN (Aamad)</option>
-                    <option value="out">🔴 OUT (Paid)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div>
-                  <label className="form-label">Mode</label>
-                  <select
-                    className="form-select"
-                    value={editingEntry.payment_mode}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, payment_mode: e.target.value })}
-                  >
-                    <option value="cash">💵 Cash</option>
-                    <option value="online">🏦 Online</option>
-                    <option value="discount">🏷️ Kassar / Discount</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="form-label">Amount (Rs)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    className="form-input"
-                    value={editingEntry.amount}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, amount: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="form-label">Party Ledger</label>
-                <WholesalePartySearchSelect
-                  parties={parties}
-                  value={editingEntry.party_id || ''}
-                  prioritizeTypes={editingEntry.direction === 'out' ? ['vendor', 'both'] : ['customer', 'both']}
-                  emptyLabel="— General Cash / Shop Expense —"
-                  onChange={(val) => setEditingEntry({ ...editingEntry, party_id: val ? Number(val) : null })}
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div>
-                  <label className="form-label">Description</label>
-                  <input
-                    className="form-input"
-                    value={editingEntry.description || ''}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, description: e.target.value })}
-                    required={!editingEntry.party_id}
-                  />
-                </div>
-                <div>
-                  <label className="form-label">Ref / TID #</label>
-                  <input
-                    className="form-input"
-                    value={editingEntry.reference_no || ''}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, reference_no: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-                <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setEditingEntry(null)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} disabled={saving}>
-                  {saving ? 'Saving...' : '💾 Save Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <WholesaleEditDayBookModal
+          entry={editingEntry}
+          parties={parties}
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          isDayClosed={isDayClosed}
+          onClose={() => setEditingEntry(null)}
+          onSaved={onRefresh}
+          onReopenDay={onReopenDay}
+          onPreviewPhoto={onPreviewPhoto}
+          onOpenNewParty={onOpenNewParty}
+        />
       )}
       {aiModalSheet && (
         <WholesaleDayBookAiModal

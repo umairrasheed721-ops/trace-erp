@@ -26,6 +26,7 @@ import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
 import WholesaleManagerRecoveryTab from './WholesaleManagerRecoveryTab'
 import WholesaleSessionBar from './WholesaleSessionBar'
 import WholesaleTeamPerformancePanel from './WholesaleTeamPerformancePanel'
+import WholesaleEditDayBookModal from './WholesaleEditDayBookModal'
 import { UiIcon } from '../UiIcon'
 
 function openMobileWhatsApp(rawPhone, messageText, addToast) {
@@ -200,6 +201,15 @@ export default function WholesaleMobileApp({
   const [billVerifyFilter, setBillVerifyFilter] = useState('all') // 'all' | 'pending' | 'verified'
   const [dbDirFilter, setDbDirFilter] = useState('all') // 'all' | 'in' | 'out' | 'cash' | 'online'
   const [dbSearch, setDbSearch] = useState('')
+  const [editingDbEntry, setEditingDbEntry] = useState(null)
+  const [dbSelectedIds, setDbSelectedIds] = useState(() => new Set())
+  const [dbBulkMoveDate, setDbBulkMoveDate] = useState(() => todayPktDate())
+  const [dbBulkMoveSheets, setDbBulkMoveSheets] = useState(true)
+  const [dbBulkBusy, setDbBulkBusy] = useState(false)
+
+  useEffect(() => {
+    setDbSelectedIds(new Set())
+  }, [selectedDate])
   const [partySearch, setPartySearch] = useState('')
   const [partyFilter, setPartyFilter] = useState('all') // 'all' | 'receivable' | 'payable'
   const [partyDayFilter, setPartyDayFilter] = useState('all')
@@ -428,6 +438,57 @@ export default function WholesaleMobileApp({
       await onRefresh()
     } catch (err) {
       addToast(err.message, 'error')
+    }
+  }
+
+  const todayDateStr = todayPktDate()
+  const dbAddedTodayIds = useMemo(() => {
+    const all = Array.isArray(daybookData?.entries) ? daybookData.entries : []
+    return all.filter((e) => String(e.created_at || '').slice(0, 10) === todayDateStr).map((e) => e.id)
+  }, [daybookData?.entries, todayDateStr])
+
+  const handleMobileDbBulkMove = async () => {
+    const ids = Array.from(dbSelectedIds)
+    if (ids.length === 0) return
+    if (!dbBulkMoveDate || dbBulkMoveDate === selectedDate) {
+      return addToast('Move karne ke liye koi aur target date select karein', 'error')
+    }
+    if (!window.confirm(`${ids.length} Day Book entries ko ${fmtDate(selectedDate)} se ${fmtDate(dbBulkMoveDate)} par move karein?`)) return
+    setDbBulkBusy(true)
+    try {
+      const res = await wsFetch('/daybook/bulk-move', {
+        method: 'POST',
+        token,
+        body: { entry_ids: ids, target_date: dbBulkMoveDate, move_sheets: dbBulkMoveSheets }
+      })
+      addToast(res.message || '📦 Entries move ho gayin!', 'success')
+      setDbSelectedIds(new Set())
+      await onRefresh()
+    } catch (err) {
+      addToast(err.message || 'Bulk move fail', 'error')
+    } finally {
+      setDbBulkBusy(false)
+    }
+  }
+
+  const handleMobileDbBulkDelete = async () => {
+    const ids = Array.from(dbSelectedIds)
+    if (ids.length === 0) return
+    if (!window.confirm(`Selected ${ids.length} Day Book entries delete karein?`)) return
+    setDbBulkBusy(true)
+    try {
+      const res = await wsFetch('/daybook/bulk-delete', {
+        method: 'POST',
+        token,
+        body: { entry_ids: ids }
+      })
+      addToast(res.message || '🗑️ Entries delete ho gayin', 'success')
+      setDbSelectedIds(new Set())
+      await onRefresh()
+    } catch (err) {
+      addToast(err.message || 'Bulk delete fail', 'error')
+    } finally {
+      setDbBulkBusy(false)
     }
   }
 
@@ -1988,6 +2049,110 @@ export default function WholesaleMobileApp({
               ))}
             </div>
 
+            {/* Mobile Bulk Select -> Move to Date / Bulk Delete Bar */}
+            {daybookEntries.length > 0 && (
+              <div
+                style={{
+                  background: dbSelectedIds.size > 0 ? 'rgba(99,102,241,0.1)' : cardBg,
+                  border: `1px solid ${dbSelectedIds.size > 0 ? 'rgba(99,102,241,0.45)' : borderCol}`,
+                  borderRadius: 11,
+                  padding: '8px 10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 7
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.73rem', fontWeight: 800, color: dbSelectedIds.size > 0 ? '#6366f1' : inkSecondary }}>
+                    {dbSelectedIds.size > 0 ? `✅ ${dbSelectedIds.size} Selected` : '📦 Bulk Move / Delete'}
+                  </span>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    {dbSelectedIds.size === 0 ? (
+                      <>
+                        {dbAddedTodayIds.length > 0 && selectedDate !== todayDateStr && (
+                          <button
+                            type="button"
+                            onClick={() => setDbSelectedIds(new Set(dbAddedTodayIds))}
+                            style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.14)', color: semAmber, fontSize: '0.68rem', fontWeight: 800, cursor: 'pointer' }}
+                          >
+                            ⚡ Added Today ({dbAddedTodayIds.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDbSelectedIds(new Set(daybookEntries.map((x) => x.id)))}
+                          style={{ padding: '3px 8px', borderRadius: 6, border: `1px solid ${borderCol}`, background: elevBg, color: inkSecondary, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          ☑️ All ({daybookEntries.length})
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDbSelectedIds(new Set())}
+                        style={{ padding: '3px 8px', borderRadius: 6, border: `1px solid ${borderCol}`, background: elevBg, color: inkSecondary, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        ✕ Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {dbSelectedIds.size > 0 && (
+                  isDayClosed ? (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', paddingTop: 6, borderTop: `1px solid ${borderCol}` }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: semAmber }}>🔒 {fmtDate(selectedDate)} Closed hai</span>
+                      {isSuperAdmin && onReopenDay && (
+                        <button
+                          type="button"
+                          onClick={() => onReopenDay(selectedDate)}
+                          style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: semAmber, color: '#171717', fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer' }}
+                        >
+                          🔓 Open Day ({fmtDate(selectedDate)})
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 6, borderTop: `1px solid ${borderCol}` }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          type="date"
+                          className="form-input"
+                          value={dbBulkMoveDate}
+                          onChange={(e) => setDbBulkMoveDate(e.target.value)}
+                          style={{ flex: 1, height: 34, fontSize: '0.76rem', padding: '0 8px' }}
+                        />
+                        <button
+                          type="button"
+                          disabled={dbBulkBusy || !dbBulkMoveDate || dbBulkMoveDate === selectedDate}
+                          onClick={handleMobileDbBulkMove}
+                          style={{ padding: '0 11px', height: 34, borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer', opacity: dbBulkBusy || dbBulkMoveDate === selectedDate ? 0.5 : 1 }}
+                        >
+                          {dbBulkBusy ? '...' : `📦 Move (${dbSelectedIds.size})`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={dbBulkBusy}
+                          onClick={handleMobileDbBulkDelete}
+                          style={{ padding: '0 10px', height: 34, borderRadius: 8, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: semRed, fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer' }}
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.7rem', color: inkMuted }}>
+                        <input
+                          type="checkbox"
+                          checked={dbBulkMoveSheets}
+                          onChange={(e) => setDbBulkMoveSheets(e.target.checked)}
+                        />
+                        <span>Register sheet photo bhi target date par move karein</span>
+                      </label>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+
             {daybookEntries.length === 0 ? (
               <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 14, padding: '28px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
                 Is filter mein koi Day Book entry nahi hai.
@@ -1995,12 +2160,13 @@ export default function WholesaleMobileApp({
             ) : (
               daybookEntries.map((e, idx) => {
                 const isOut = e.direction === 'out'
+                const isChecked = dbSelectedIds.has(e.id)
                 return (
                   <div
                     key={e.id}
                     style={{
-                      background: cardBg,
-                      border: `1px solid ${borderCol}`,
+                      background: isChecked ? 'rgba(99,102,241,0.08)' : cardBg,
+                      border: `1px solid ${isChecked ? 'rgba(99,102,241,0.45)' : borderCol}`,
                       borderLeft: `4px solid ${isOut ? '#ef4444' : '#22c55e'}`,
                       borderRadius: 13,
                       padding: 12,
@@ -2010,33 +2176,48 @@ export default function WholesaleMobileApp({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)' }}>#{e.seq_no || idx + 1}</span>
-                          <span
-                            style={{
-                              fontSize: '0.65rem',
-                              fontWeight: 800,
-                              padding: '2px 7px',
-                              borderRadius: 99,
-                              background: isOut ? 'rgba(239,68,68,0.14)' : 'rgba(34,197,94,0.14)',
-                              color: isOut ? 'var(--red)' : 'var(--green)'
-                            }}
-                          >
-                            {isOut ? 'OUT' : 'IN'} · {String(e.payment_mode || 'cash').toUpperCase()}
-                          </span>
-                        </div>
-                        <div style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)', marginTop: 3 }}>
-                          {e.party_name || e.description || 'General Cash Entry'}
-                        </div>
-                        {e.party_name && e.description && (
-                          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 1 }}>{e.description}</div>
-                        )}
-                        {e.reference_no && (
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontFamily: 'monospace', marginTop: 1 }}>
-                            Ref: {e.reference_no}
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(ev) => {
+                            setDbSelectedIds((prev) => {
+                              const next = new Set(prev)
+                              if (ev.target.checked) next.add(e.id)
+                              else next.delete(e.id)
+                              return next
+                            })
+                          }}
+                          style={{ marginTop: 2, width: 16, height: 16, flexShrink: 0 }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)' }}>#{e.seq_no || idx + 1}</span>
+                            <span
+                              style={{
+                                fontSize: '0.65rem',
+                                fontWeight: 800,
+                                padding: '2px 7px',
+                                borderRadius: 99,
+                                background: isOut ? 'rgba(239,68,68,0.14)' : 'rgba(34,197,94,0.14)',
+                                color: isOut ? 'var(--red)' : 'var(--green)'
+                              }}
+                            >
+                              {isOut ? 'OUT' : 'IN'} · {String(e.payment_mode || 'cash').toUpperCase()}
+                            </span>
                           </div>
-                        )}
+                          <div style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)', marginTop: 3 }}>
+                            {e.party_name || e.description || 'General Cash Entry'}
+                          </div>
+                          {e.party_name && e.description && (
+                            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 1 }}>{e.description}</div>
+                          )}
+                          {e.reference_no && (
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontFamily: 'monospace', marginTop: 1 }}>
+                              Ref: {e.reference_no}
+                            </div>
+                          )}
+                        </div>
                       </div>
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
                         <div className="tabular-nums" style={{ fontSize: '1.05rem', fontWeight: 900, color: isOut ? 'var(--red)' : 'var(--green)' }}>
@@ -2045,37 +2226,57 @@ export default function WholesaleMobileApp({
                       </div>
                     </div>
 
-                    {(e.photo_url || e.party_id || (isSuperAdmin && !isDayClosed)) && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 5, borderTop: `1px solid ${borderCol}` }}>
-                        {e.photo_url && (
-                          <button
-                            type="button"
-                            onClick={() => onPreviewPhoto(e.photo_url, `${e.party_name || 'Day Book'} — ${fmtRs(e.amount)}`)}
-                            style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: 'var(--text-primary)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
-                          >
-                            🖼️ Slip Photo
-                          </button>
-                        )}
-                        {e.party_id && (
-                          <button
-                            type="button"
-                            onClick={() => setLedgerPartyId(e.party_id)}
-                            style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: 'var(--text-primary)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
-                          >
-                            📄 Ledger
-                          </button>
-                        )}
-                        {isSuperAdmin && !isDayClosed && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteDbEntry(e)}
-                            style={{ marginLeft: 'auto', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.35)', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer' }}
-                          >
-                            🗑️
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 5, borderTop: `1px solid ${borderCol}` }}>
+                      {(!isDayClosed || isSuperAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingDbEntry(e)}
+                          style={{
+                            padding: '5px 9px',
+                            borderRadius: 8,
+                            border: `1px solid ${borderCol}`,
+                            background: elevBg,
+                            color: inkPrimary,
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <UiIcon name="edit" size={13} />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      {e.photo_url && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewPhoto(e.photo_url, `${e.party_name || 'Day Book'} — ${fmtRs(e.amount)}`)}
+                          style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: 'var(--text-primary)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          🖼️ Slip Photo
+                        </button>
+                      )}
+                      {e.party_id && (
+                        <button
+                          type="button"
+                          onClick={() => setLedgerPartyId(e.party_id)}
+                          style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: 'var(--text-primary)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          📄 Ledger
+                        </button>
+                      )}
+                      {isSuperAdmin && !isDayClosed && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDbEntry(e)}
+                          style={{ marginLeft: 'auto', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.35)', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer' }}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )
               })
@@ -2999,6 +3200,22 @@ export default function WholesaleMobileApp({
           onClose={() => setShowDayBookAi(false)}
           onSavedAny={handleRefreshEverything}
           onPreviewPhoto={onPreviewPhoto}
+        />
+      )}
+
+      {editingDbEntry && (
+        <WholesaleEditDayBookModal
+          entry={editingDbEntry}
+          parties={parties}
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          isDayClosed={isDayClosed}
+          onClose={() => setEditingDbEntry(null)}
+          onSaved={handleRefreshEverything}
+          onReopenDay={onReopenDay}
+          onPreviewPhoto={onPreviewPhoto}
+          onOpenNewParty={onOpenNewParty}
         />
       )}
 
