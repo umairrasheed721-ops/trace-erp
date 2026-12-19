@@ -11,6 +11,7 @@ import { UiIcon } from '../UiIcon'
 
 export default function WholesaleEditDayBookModal({
   entry,
+  mode = 'edit', // 'edit' | 'duplicate'
   parties = [],
   token,
   addToast,
@@ -25,11 +26,14 @@ export default function WholesaleEditDayBookModal({
   const { theme } = useApp()
   const isDark = theme === 'dark'
   const isMobile = useIsCompactViewport(768)
+  const isDuplicateMode = mode === 'duplicate'
 
   const [dayClosedLocal, setDayClosedLocal] = useState(Boolean(isDayClosed))
   const [reopening, setReopening] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  // In duplicate mode, inputs stay unlocked so user can switch Entry Date (e.g. from closed 08/12 -> open 18/12) or tweak amount before saving!
+  const isLocked = !isDuplicateMode && dayClosedLocal
 
   const cameraRef = useRef(null)
   const galleryRef = useRef(null)
@@ -104,11 +108,11 @@ export default function WholesaleEditDayBookModal({
     }
   }
 
-  const handleSave = async (e) => {
-    e?.preventDefault?.()
-    if (!entry?.id || saving) return
-    if (dayClosedLocal) {
-      addToast?.('Pehle upar se Open Day karein taake entry save ho sake', 'error')
+  const submitEntry = async (saveAsDuplicate = isDuplicateMode) => {
+    if (saving) return
+    if (!saveAsDuplicate && !entry?.id) return
+    if (!saveAsDuplicate && dayClosedLocal) {
+      addToast?.('Pehle upar se Open Day karein taake entry update ho sake', 'error')
       return
     }
     const amt = Number(form.amount)
@@ -127,30 +131,47 @@ export default function WholesaleEditDayBookModal({
 
     setSaving(true)
     try {
-      const res = await wsFetch(`/daybook/${entry.id}`, {
-        method: 'PUT',
-        token,
-        body: {
-          entry_date: form.entry_date,
-          direction: form.direction,
-          payment_mode: form.payment_mode,
-          amount: amt,
-          party_id: form.party_id ? Number(form.party_id) : null,
-          description: String(form.description || '').trim(),
-          reference_no: String(form.reference_no || '').trim(),
-          photo_url: String(form.photo_url || '').trim()
-        }
-      })
-      addToast?.('✅ Day Book entry update ho gayi!', 'success')
+      const payload = {
+        entry_date: form.entry_date,
+        direction: form.direction,
+        payment_mode: form.payment_mode,
+        amount: amt,
+        party_id: form.party_id ? Number(form.party_id) : null,
+        description: String(form.description || '').trim(),
+        reference_no: String(form.reference_no || '').trim(),
+        photo_url: String(form.photo_url || '').trim()
+      }
+      const res = saveAsDuplicate
+        ? await wsFetch('/daybook', {
+            method: 'POST',
+            token,
+            body: { ...payload, force_duplicate: true }
+          })
+        : await wsFetch(`/daybook/${entry.id}`, {
+            method: 'PUT',
+            token,
+            body: payload
+          })
+      addToast?.(
+        saveAsDuplicate
+          ? `📋 Duplicate Day Book entry ${fmtDate(form.entry_date)} par save ho gayi!`
+          : '✅ Day Book entry update ho gayi!',
+        'success'
+      )
       if (typeof onSaved === 'function') await onSaved(res?.data || null)
       onClose?.()
     } catch (err) {
-      const msg = String(err?.message || 'Entry update fail ho gayi')
+      const msg = String(err?.message || (saveAsDuplicate ? 'Duplicate save fail ho gayi' : 'Entry update fail ho gayi'))
       if (/closed|reopen/i.test(msg)) setDayClosedLocal(true)
       addToast?.(msg, 'error')
     } finally {
       setSaving(false)
     }
+  }
+
+  const handleSave = async (e) => {
+    e?.preventDefault?.()
+    await submitEntry(isDuplicateMode)
   }
 
   return (
@@ -199,11 +220,15 @@ export default function WholesaleEditDayBookModal({
         >
           <div>
             <div style={{ fontSize: 15, fontWeight: 700, color: inkPrimary, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>Edit Day Book Entry</span>
-              <span style={{ fontFamily: fontMono, color: '#6366f1', fontSize: 13 }}>#{entry?.id}</span>
+              <span>{isDuplicateMode ? 'Duplicate Day Book Entry' : 'Edit Day Book Entry'}</span>
+              <span style={{ fontFamily: fontMono, color: isDuplicateMode ? semAmber : '#6366f1', fontSize: 13 }}>
+                {isDuplicateMode ? `Copy of #${entry?.id}` : `#${entry?.id}`}
+              </span>
             </div>
             <div style={{ fontSize: 11, color: inkMuted, marginTop: 2 }}>
-              Date, IN/OUT, Mode, Amount, Party, Ref aur Slip Photo edit karein
+              {isDuplicateMode
+                ? 'Zaroorat ho to Date / Amount / Note change karein aur Save as Duplicate daba dein'
+                : 'Date, IN/OUT, Mode, Amount, Party, Ref aur Slip Photo edit karein'}
             </div>
           </div>
           <button
@@ -269,7 +294,9 @@ export default function WholesaleEditDayBookModal({
               }}
             >
               <span style={{ fontSize: 12, fontWeight: 600, color: semAmber }}>
-                {fmtDate(form.entry_date)} Closed hai — edit karne ke liye pehle Day Open karein
+                {isDuplicateMode
+                  ? `${fmtDate(form.entry_date)} Closed hai — kisi aur Open Date par switch karein ya pehle Day Open karein`
+                  : `${fmtDate(form.entry_date)} Closed hai — edit karne ke liye pehle Day Open karein`}
               </span>
               {isSuperAdmin && onReopenDay && (
                 <button
@@ -309,7 +336,7 @@ export default function WholesaleEditDayBookModal({
                 <button
                   key={opt.id}
                   type="button"
-                  disabled={dayClosedLocal}
+                  disabled={isLocked}
                   onClick={() => setForm((prev) => ({ ...prev, direction: opt.id }))}
                   style={{
                     height: 38,
@@ -319,7 +346,7 @@ export default function WholesaleEditDayBookModal({
                     color: active ? opt.activeColor : inkSecondary,
                     fontSize: 12,
                     fontWeight: 700,
-                    cursor: dayClosedLocal ? 'not-allowed' : 'pointer'
+                    cursor: isLocked ? 'not-allowed' : 'pointer'
                   }}
                 >
                   {opt.label}
@@ -335,9 +362,13 @@ export default function WholesaleEditDayBookModal({
               <input
                 type="date"
                 className="form-input"
-                disabled={dayClosedLocal}
+                disabled={isLocked}
                 value={form.entry_date}
-                onChange={(e) => setForm({ ...form, entry_date: e.target.value })}
+                onChange={(e) => {
+                  const nextDate = e.target.value
+                  setForm({ ...form, entry_date: nextDate })
+                  if (isDuplicateMode && nextDate !== entry?.entry_date) setDayClosedLocal(false)
+                }}
                 required
                 style={{ fontSize: 13 }}
               />
@@ -346,7 +377,7 @@ export default function WholesaleEditDayBookModal({
               <label className="form-label" style={{ fontSize: 11 }}>Payment Mode</label>
               <select
                 className="form-select"
-                disabled={dayClosedLocal}
+                disabled={isLocked}
                 value={form.payment_mode}
                 onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}
                 style={{ fontSize: 13 }}
@@ -366,7 +397,7 @@ export default function WholesaleEditDayBookModal({
               min="1"
               step="any"
               className="form-input"
-              disabled={dayClosedLocal}
+              disabled={isLocked}
               value={form.amount}
               onChange={(e) => setForm({ ...form, amount: e.target.value })}
               required
@@ -380,7 +411,7 @@ export default function WholesaleEditDayBookModal({
               <label className="form-label" style={{ fontSize: 11, margin: 0 }}>
                 Party Ledger {form.payment_mode === 'discount' ? '*' : '(Optional — Khata Hit)'}
               </label>
-              {onOpenNewParty && !dayClosedLocal && (
+              {onOpenNewParty && !isLocked && (
                 <button
                   type="button"
                   onClick={() => onOpenNewParty(form.direction === 'out' ? 'vendor' : 'customer', null, (created) => {
@@ -398,7 +429,7 @@ export default function WholesaleEditDayBookModal({
               onChange={(val) => setForm((prev) => ({ ...prev, party_id: val || '' }))}
               prioritizeTypes={form.direction === 'out' ? ['vendor', 'both'] : ['customer', 'both']}
               emptyLabel="— General Cash / Shop Expense —"
-              disabled={dayClosedLocal}
+              disabled={isLocked}
             />
           </div>
 
@@ -408,7 +439,7 @@ export default function WholesaleEditDayBookModal({
               <label className="form-label" style={{ fontSize: 11 }}>Description / Tafseel</label>
               <input
                 className="form-input"
-                disabled={dayClosedLocal}
+                disabled={isLocked}
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
                 placeholder="Bill # ya tafseel..."
@@ -420,7 +451,7 @@ export default function WholesaleEditDayBookModal({
               <label className="form-label" style={{ fontSize: 11 }}>Ref / TID #</label>
               <input
                 className="form-input"
-                disabled={dayClosedLocal}
+                disabled={isLocked}
                 value={form.reference_no}
                 onChange={(e) => setForm({ ...form, reference_no: e.target.value })}
                 placeholder="MR / MA / TID"
@@ -464,23 +495,23 @@ export default function WholesaleEditDayBookModal({
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  disabled={dayClosedLocal || uploadingPhoto}
+                  disabled={isLocked || uploadingPhoto}
                   onClick={() => cameraRef.current?.click()}
-                  style={{ ...chipBtn, opacity: dayClosedLocal || uploadingPhoto ? 0.5 : 1 }}
+                  style={{ ...chipBtn, opacity: isLocked || uploadingPhoto ? 0.5 : 1 }}
                 >
                   <UiIcon name="camera" size={13} style={{ color: semGreen }} />
                   <span>{uploadingPhoto ? 'Uploading...' : 'Camera'}</span>
                 </button>
                 <button
                   type="button"
-                  disabled={dayClosedLocal || uploadingPhoto}
+                  disabled={isLocked || uploadingPhoto}
                   onClick={() => galleryRef.current?.click()}
-                  style={{ ...chipBtn, opacity: dayClosedLocal || uploadingPhoto ? 0.5 : 1 }}
+                  style={{ ...chipBtn, opacity: isLocked || uploadingPhoto ? 0.5 : 1 }}
                 >
                   <UiIcon name="image" size={13} style={{ color: '#6366f1' }} />
                   <span>Gallery</span>
                 </button>
-                {form.photo_url && !dayClosedLocal && (
+                {form.photo_url && !isLocked && (
                   <button
                     type="button"
                     onClick={() => setForm((prev) => ({ ...prev, photo_url: '' }))}
@@ -504,7 +535,8 @@ export default function WholesaleEditDayBookModal({
             padding: '10px 14px calc(12px + env(safe-area-inset-bottom, 0px))',
             display: 'flex',
             gap: 8,
-            justifyContent: 'flex-end'
+            justifyContent: 'flex-end',
+            flexWrap: 'wrap'
           }}
         >
           <button
@@ -524,10 +556,31 @@ export default function WholesaleEditDayBookModal({
           >
             Cancel
           </button>
+          {!isDuplicateMode && (
+            <button
+              type="button"
+              disabled={saving || uploadingPhoto}
+              onClick={() => submitEntry(true)}
+              style={{
+                height: 40,
+                padding: '0 13px',
+                borderRadius: 9,
+                border: `1px solid rgba(245,158,11,0.5)`,
+                background: 'rgba(245,158,11,0.12)',
+                color: semAmber,
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: saving ? 'not-allowed' : 'pointer'
+              }}
+              title="Original ko chhere bina nayi duplicate entry save karein"
+            >
+              📋 Save Duplicate
+            </button>
+          )}
           <button
             type="submit"
             form="ws-unified-edit-daybook-form"
-            disabled={saving || uploadingPhoto || dayClosedLocal}
+            disabled={saving || uploadingPhoto || isLocked}
             style={{
               flex: isMobile ? 1 : undefined,
               minWidth: 150,
@@ -535,15 +588,19 @@ export default function WholesaleEditDayBookModal({
               padding: '0 18px',
               borderRadius: 9,
               border: 'none',
-              background: dayClosedLocal ? elevBg : semGreen,
-              color: dayClosedLocal ? inkMuted : (isDark ? '#0b1711' : '#ffffff'),
+              background: isLocked ? elevBg : (isDuplicateMode ? semAmber : semGreen),
+              color: isLocked ? inkMuted : (isDuplicateMode ? '#171717' : (isDark ? '#0b1711' : '#ffffff')),
               fontSize: 13,
               fontWeight: 700,
-              cursor: saving || dayClosedLocal ? 'not-allowed' : 'pointer',
+              cursor: saving || isLocked ? 'not-allowed' : 'pointer',
               opacity: saving || uploadingPhoto ? 0.65 : 1
             }}
           >
-            {saving ? 'Saving...' : 'Save Entry Changes'}
+            {saving
+              ? 'Saving...'
+              : isDuplicateMode
+                ? `📋 Save Duplicate (${fmtDate(form.entry_date)})`
+                : 'Save Entry Changes'}
           </button>
         </div>
       </div>

@@ -202,6 +202,7 @@ export default function WholesaleMobileApp({
   const [dbDirFilter, setDbDirFilter] = useState('all') // 'all' | 'in' | 'out' | 'cash' | 'online'
   const [dbSearch, setDbSearch] = useState('')
   const [editingDbEntry, setEditingDbEntry] = useState(null)
+  const [editingDbMode, setEditingDbMode] = useState('edit') // 'edit' | 'duplicate'
   const [dbSelectedIds, setDbSelectedIds] = useState(() => new Set())
   const [dbBulkMoveDate, setDbBulkMoveDate] = useState(() => todayPktDate())
   const [dbBulkMoveSheets, setDbBulkMoveSheets] = useState(true)
@@ -2230,7 +2231,10 @@ export default function WholesaleMobileApp({
                       {(!isDayClosed || isSuperAdmin) && (
                         <button
                           type="button"
-                          onClick={() => setEditingDbEntry(e)}
+                          onClick={() => {
+                            setEditingDbMode('edit')
+                            setEditingDbEntry(e)
+                          }}
                           style={{
                             padding: '5px 9px',
                             borderRadius: 8,
@@ -2249,6 +2253,28 @@ export default function WholesaleMobileApp({
                           <span>Edit</span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingDbMode('duplicate')
+                          setEditingDbEntry(e)
+                        }}
+                        style={{
+                          padding: '5px 9px',
+                          borderRadius: 8,
+                          border: '1px solid rgba(245,158,11,0.45)',
+                          background: 'rgba(245,158,11,0.1)',
+                          color: isDark ? '#f59e0b' : '#b45309',
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <span>📋 Duplicate</span>
+                      </button>
                       {e.photo_url && (
                         <button
                           type="button"
@@ -3206,12 +3232,13 @@ export default function WholesaleMobileApp({
       {editingDbEntry && (
         <WholesaleEditDayBookModal
           entry={editingDbEntry}
+          mode={editingDbMode}
           parties={parties}
           token={token}
           addToast={addToast}
           isSuperAdmin={isSuperAdmin}
           isDayClosed={isDayClosed}
-          onClose={() => setEditingDbEntry(null)}
+          onClose={() => { setEditingDbEntry(null); setEditingDbMode('edit') }}
           onSaved={handleRefreshEverything}
           onReopenDay={onReopenDay}
           onPreviewPhoto={onPreviewPhoto}
@@ -3289,6 +3316,7 @@ function MobileQuickCashSheet({ initial, selectedDate, parties, token, addToast,
   const [referenceNo, setReferenceNo] = useState('')
   const [description, setDescription] = useState('')
   const [photoUrl, setPhotoUrl] = useState('')
+  const [allowDuplicate, setAllowDuplicate] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [saving, setSaving] = useState(false)
   const cameraRef = useRef(null)
@@ -3327,7 +3355,8 @@ function MobileQuickCashSheet({ initial, selectedDate, parties, token, addToast,
           party_id: partyId ? Number(partyId) : null,
           reference_no: referenceNo.trim(),
           description: description.trim() || (paymentMode === 'discount' ? 'Kassar / Discount' : ''),
-          photo_url: photoUrl
+          photo_url: photoUrl,
+          force_duplicate: allowDuplicate
         }
       })
       addToast(`✅ ${direction === 'in' ? 'Vasooli / IN' : 'Payment / OUT'} save ho gaya`, 'success')
@@ -3533,6 +3562,27 @@ function MobileQuickCashSheet({ initial, selectedDate, parties, token, addToast,
             </div>
           )}
         </div>
+
+        <label style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '8px 10px',
+          borderRadius: 9,
+          background: allowDuplicate ? 'rgba(245,158,11,0.14)' : 'var(--bg-elevated)',
+          border: `1px solid ${allowDuplicate ? 'rgba(245,158,11,0.5)' : 'var(--border)'}`,
+          color: allowDuplicate ? '#f59e0b' : 'var(--text-secondary)',
+          fontSize: '0.77rem',
+          fontWeight: 700,
+          cursor: 'pointer'
+        }}>
+          <input
+            type="checkbox"
+            checked={allowDuplicate}
+            onChange={(ev) => setAllowDuplicate(ev.target.checked)}
+          />
+          <span>🔁 Allow Duplicate Save (same party/amount 2nd entry)</span>
+        </label>
 
         <button
           type="submit"

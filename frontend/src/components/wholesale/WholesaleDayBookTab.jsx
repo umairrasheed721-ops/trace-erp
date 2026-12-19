@@ -47,8 +47,10 @@ export default function WholesaleDayBookTab({
   const [photoUrl, setPhotoUrl] = useState('')
   const [uploadingSlip, setUploadingSlip] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [allowDuplicateEntry, setAllowDuplicateEntry] = useState(false)
 
   const [editingEntry, setEditingEntry] = useState(null)
+  const [editingMode, setEditingMode] = useState('edit') // 'edit' | 'duplicate'
   const [selectedEntryIds, setSelectedEntryIds] = useState(() => new Set())
   const [bulkMoveDate, setBulkMoveDate] = useState(() => todayPktDate())
   const [bulkMoveSheets, setBulkMoveSheets] = useState(true)
@@ -280,7 +282,8 @@ export default function WholesaleDayBookTab({
           to_party_id: paymentMode === 'cross' && toPartyId ? Number(toPartyId) : null,
           reference_no: referenceNo.trim(),
           description: description.trim() || (paymentMode === 'discount' ? 'Kassar / Settlement Discount' : ''),
-          photo_url: photoUrl
+          photo_url: photoUrl,
+          force_duplicate: allowDuplicateEntry
         }
       })
       const modeText = paymentMode === 'discount' ? 'KASSAR/DISCOUNT' : paymentMode.toUpperCase()
@@ -290,6 +293,7 @@ export default function WholesaleDayBookTab({
       setDescription('')
       setPhotoUrl('')
       setToPartyId('')
+      setAllowDuplicateEntry(false)
       await onRefresh()
     } catch (err) {
       addToast(err.message, 'error')
@@ -832,6 +836,28 @@ export default function WholesaleDayBookTab({
                   </button>
                 </div>
               </div>
+              <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end' }}>
+                <label style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: '0.73rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  padding: '3px 9px',
+                  borderRadius: 7,
+                  background: allowDuplicateEntry ? 'rgba(245,158,11,0.16)' : 'transparent',
+                  border: `1px solid ${allowDuplicateEntry ? 'rgba(245,158,11,0.45)' : 'var(--border)'}`,
+                  color: allowDuplicateEntry ? '#d97706' : 'var(--text-muted)'
+                }}>
+                  <input
+                    type="checkbox"
+                    checked={allowDuplicateEntry}
+                    onChange={(ev) => setAllowDuplicateEntry(ev.target.checked)}
+                  />
+                  <span>🔁 Allow Duplicate Save (same party/amount 2nd entry)</span>
+                </label>
+              </div>
             </form>
           )}
 
@@ -1268,28 +1294,42 @@ export default function WholesaleDayBookTab({
                             ) : '—'}
                           </td>
                           <td style={{ padding: '10px 12px', textAlign: 'right' }}>
-                            {(!isDayClosed || isSuperAdmin) && (
-                              <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
+                            <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  setEditingMode('duplicate')
+                                  setEditingEntry({ ...e })
+                                }}
+                                title="Duplicate Entry (Copy kar ke same ya doosri date par save karein)"
+                              >
+                                📋
+                              </button>
+                              {(!isDayClosed || isSuperAdmin) && (
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
-                                  onClick={() => setEditingEntry({ ...e })}
+                                  onClick={() => {
+                                    setEditingMode('edit')
+                                    setEditingEntry({ ...e })
+                                  }}
                                   title="Edit Day Book Entry"
                                 >
                                   ✏️
                                 </button>
-                                {!isDayClosed && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-danger btn-sm"
-                                    onClick={() => handleDeleteEntry(e)}
-                                    title="Delete Entry"
-                                  >
-                                    🗑️
-                                  </button>
-                                )}
-                              </div>
-                            )}
+                              )}
+                              {!isDayClosed && (
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-sm"
+                                  onClick={() => handleDeleteEntry(e)}
+                                  title="Delete Entry"
+                                >
+                                  🗑️
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       )
@@ -1302,16 +1342,17 @@ export default function WholesaleDayBookTab({
         </div>
       </div>
 
-      {/* Unified Edit Day Book Modal (Date, IN/OUT, Mode, Party, Ref, Slip Photo & Open Day) */}
+      {/* Unified Edit / Duplicate Day Book Modal (Date, IN/OUT, Mode, Party, Ref, Slip Photo & Open Day) */}
       {editingEntry && (
         <WholesaleEditDayBookModal
           entry={editingEntry}
+          mode={editingMode}
           parties={parties}
           token={token}
           addToast={addToast}
           isSuperAdmin={isSuperAdmin}
           isDayClosed={isDayClosed}
-          onClose={() => setEditingEntry(null)}
+          onClose={() => { setEditingEntry(null); setEditingMode('edit') }}
           onSaved={onRefresh}
           onReopenDay={onReopenDay}
           onPreviewPhoto={onPreviewPhoto}

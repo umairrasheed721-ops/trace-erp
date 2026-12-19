@@ -41,12 +41,16 @@ export default function WholesaleDayBookAiModal({
 
   const [scanning, setScanning] = useState(false)
   const [savingAll, setSavingAll] = useState(false)
+  const [allowDuplicateSave, setAllowDuplicateSave] = useState(false)
+  const [existingLoadedForDate, setExistingLoadedForDate] = useState('')
+  const attachedSheetDatesRef = useRef(new Set())
   const [photoUrl, setPhotoUrl] = useState(() => initialSheet?.photo_url || initDraft?.photoUrl || '')
   // Strictly lock Entry Date to the currently selected Day Book date (never auto-override from AI or stale draft!)
   const [entryDate, setEntryDate] = useState(() => selectedDate)
   useEffect(() => {
     if (selectedDate) setEntryDate(selectedDate)
   }, [selectedDate])
+  const activeEntryDate = entryDate || selectedDate
   const [writtenIn, setWrittenIn] = useState(() => Number(initDraft?.writtenIn) || 0)
   const [writtenOut, setWrittenOut] = useState(() => Number(initDraft?.writtenOut) || 0)
   const [crossCheckSummary, setCrossCheckSummary] = useState(() => initDraft?.crossCheckSummary || '')
@@ -61,7 +65,7 @@ export default function WholesaleDayBookAiModal({
   const [existingDaybook, setExistingDaybook] = useState([])
   const [existingBills, setExistingBills] = useState([])
 
-  // Live fetch already-saved Day Book entries & Cash Bills for entryDate so duplicates from Bill Scan are spotted BEFORE saving!
+  // Live fetch already-saved Day Book entries & Cash Bills for entryDate so duplicates & cross-date drafts are detected accurately!
   const refreshExistingForDate = async (targetDateStr) => {
     const dt = targetDateStr || entryDate || selectedDate
     if (!token || !dt) return
@@ -70,14 +74,33 @@ export default function WholesaleDayBookAiModal({
         wsFetch(`/daybook?date=${encodeURIComponent(dt)}`, { token }).catch(() => null),
         wsFetch(`/bills?date=${encodeURIComponent(dt)}`, { token }).catch(() => null)
       ])
-      if (Array.isArray(dbRes?.data?.entries)) setExistingDaybook(dbRes.data.entries)
-      if (Array.isArray(billsRes?.data)) setExistingBills(billsRes.data)
+      setExistingDaybook(Array.isArray(dbRes?.data?.entries) ? dbRes.data.entries : [])
+      setExistingBills(Array.isArray(billsRes?.data) ? billsRes.data : [])
+      setExistingLoadedForDate(dt)
     } catch (_) {}
   }
 
   useEffect(() => {
     refreshExistingForDate(entryDate || selectedDate)
   }, [entryDate, selectedDate, token])
+
+  // Smart Date-Aware Saved Check:
+  // A row is ONLY locked as "Saved" if it was actually saved onto the CURRENT activeEntryDate!
+  // Rows from a previous date (e.g. 08/12) or legacy drafts not found on activeEntryDate (e.g. 18/12) auto-unlock for immediate posting.
+  const isRowSavedOnActiveDate = (r) => {
+    if (!r || r.status !== 'saved') return false
+    if (r.saved_date) return r.saved_date === activeEntryDate
+    // Legacy draft without saved_date: verify against actual DB rows on activeEntryDate
+    if (existingLoadedForDate !== activeEntryDate) return false
+    if (!existingDaybook || existingDaybook.length === 0) return false
+    const amt = Number(r.amount) || 0
+    const pid = r.party_id ? Number(r.party_id) : 0
+    return existingDaybook.some((e) => (
+      e.direction === r.direction &&
+      Math.abs((Number(e.amount) || 0) - amt) < 0.01 &&
+      (pid ? Number(e.party_id) === pid : true)
+    ))
+  }
 
   const runScan = async ({ imageBase64 = '', imageUrl = '' }) => {
     setScanning(true)
@@ -245,6 +268,25 @@ export default function WholesaleDayBookAiModal({
     setEntries((prev) => prev.filter((r) => r.uid !== uid))
   }
 
+  const duplicateEntryRow = (row) => {
+    if (!row) return
+    const clone = {
+      ...row,
+      uid: `dbk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      status: 'ready',
+      saved_date: '',
+      saved_count: 0,
+      was_merged: false,
+      error: ''
+    }
+    setEntries((prev) => {
+      const idx = prev.findIndex((x) => x.uid === row.uid)
+      if (idx < 0) return [...prev, clone]
+      return [...prev.slice(0, idx + 1), clone, ...prev.slice(idx + 1)]
+    })
+    addToast('📋 Duplicate row ban gayi — edit ya Post kar dein!', 'info')
+  }
+
   const addBlankRow = () => {
     setEntries((prev) => [
       ...prev,
@@ -259,6 +301,7 @@ export default function WholesaleDayBookAiModal({
         reference_no: '',
         description: '',
         status: 'ready',
+        saved_date: '',
         error: ''
       }
     ])
@@ -269,17 +312,22 @@ export default function WholesaleDayBookAiModal({
     let calcOut = 0
     let readyCount = 0
     let savedCount = 0
+    let unlockedFromOtherDateCount = 0
     for (const r of entries) {
       const amt = Number(r.amount) || 0
       if (r.direction === 'out') calcOut += amt
       else calcIn += amt
-      if (r.status === 'saved') savedCount += 1
-      else readyCount += 1
+      const savedHere = isRowSavedOnActiveDate(r)
+      if (savedHere) savedCount += 1
+      else {
+        readyCount += 1
+        if (r.status === 'saved') unlockedFromOtherDateCount += 1
+      }
     }
     const inMismatch = writtenIn > 0 && Math.abs(calcIn - writtenIn) > 1
     const outMismatch = writtenOut > 0 && Math.abs(calcOut - writtenOut) > 1
-    return { calcIn, calcOut, readyCount, savedCount, inMismatch, outMismatch }
-  }, [entries, writtenIn, writtenOut])
+    return { calcIn, calcOut, readyCount, savedCount, unlockedFromOtherDateCount, inMismatch, outMismatch }
+  }, [entries, writtenIn, writtenOut, activeEntryDate, existingDaybook, existingLoadedForDate])
 
   const aiLineRankMap = useMemo(() => {
     const map = new Map()
@@ -301,9 +349,14 @@ export default function WholesaleDayBookAiModal({
 
   const ensureSheetAttached = async () => {
     if (!attachAsSheet || !photoUrl) return
-    const targetDate = entryDate || selectedDate
+    const targetDate = activeEntryDate
+    const attachKey = `${targetDate}::${photoUrl}`
+    if (attachedSheetDatesRef.current.has(attachKey)) return
     const already = existingSheets.some((s) => s.photo_url === photoUrl && s.sheet_date === targetDate)
-    if (already) return
+    if (already) {
+      attachedSheetDatesRef.current.add(attachKey)
+      return
+    }
     try {
       await wsFetch('/daybook/sheets', {
         method: 'POST',
@@ -314,7 +367,7 @@ export default function WholesaleDayBookAiModal({
           caption: `AI Scanned Page (${fmtDate(targetDate)})`
         }
       })
-      setAttachAsSheet(false)
+      attachedSheetDatesRef.current.add(attachKey)
     } catch (_) { }
   }
 
@@ -325,7 +378,7 @@ export default function WholesaleDayBookAiModal({
     const usedCashBillIds = new Set()
 
     for (const r of entries) {
-      if (r.status === 'saved' || r.direction !== 'in') continue
+      if (isRowSavedOnActiveDate(r) || r.direction !== 'in') continue
       if (r.payment_mode !== 'cash' && r.payment_mode !== 'online') continue
       const amt = Number(r.amount) || 0
       const pid = r.party_id ? Number(r.party_id) : 0
@@ -393,7 +446,7 @@ export default function WholesaleDayBookAiModal({
       }
     }
     return map
-  }, [entries, existingDaybook, existingBills])
+  }, [entries, existingDaybook, existingBills, activeEntryDate, existingLoadedForDate])
 
   const duplicateCount = duplicateInfoByUid.size
 
@@ -413,13 +466,14 @@ export default function WholesaleDayBookAiModal({
       return { ok: false, merged: false }
     }
 
+    const effectiveForceDup = Boolean(forceDuplicate || allowDuplicateSave)
     updateEntry(row.uid, { status: 'saving', error: '' })
     try {
       const saveRes = await wsFetch('/daybook', {
         method: 'POST',
         token,
         body: {
-          entry_date: entryDate || selectedDate,
+          entry_date: activeEntryDate,
           direction: row.direction,
           payment_mode: row.payment_mode,
           amount: amt,
@@ -429,22 +483,29 @@ export default function WholesaleDayBookAiModal({
           reference_no: (row.reference_no || '').trim(),
           description: desc,
           from_ai_scan: true,
-          force_duplicate: Boolean(forceDuplicate)
+          force_duplicate: effectiveForceDup
         }
       })
       const wasMerged = Boolean(saveRes?.data?.merged_duplicate)
       const wasCashBillSkip = Boolean(saveRes?.data?.skipped_cash_bill)
-      updateEntry(row.uid, { status: 'saved', error: '', was_merged: wasMerged })
+      const prevCount = row.saved_date === activeEntryDate ? (Number(row.saved_count) || 1) : 0
+      updateEntry(row.uid, {
+        status: 'saved',
+        saved_date: activeEntryDate,
+        saved_count: prevCount + 1,
+        error: '',
+        was_merged: wasMerged
+      })
       if (!silent) {
         addToast(
           wasCashBillSkip
-            ? `🛡️ ${fmtRs(amt)} Cash Bill #${saveRes?.data?.matched_bill_number || ''} me pehle se settled hai — Ledger double hit block ho gaya!`
+            ? `🛡️ ${fmtRs(amt)} Cash Bill #${saveRes?.data?.matched_bill_number || ''} me pehle se settled hai — Ledger double hit block! (Duplicate Save dabane par force save hoga)`
             : wasMerged
-              ? `🔗 ${fmtRs(amt)} existing Bill / Day Book entry ke sath merge ho gayi (duplicate nahi bana)!`
-              : `✅ ${fmtRs(amt)} Day Book entry save ho gayi!`,
+              ? `🔗 ${fmtRs(amt)} existing entry ke sath merge ho gayi (2nd entry ke liye 🔁 Dup Save dabayein)`
+              : `✅ ${fmtRs(amt)} → ${fmtDate(activeEntryDate)} Day Book mein post ho gayi!`,
           wasMerged ? 'info' : 'success'
         )
-        await refreshExistingForDate(entryDate || selectedDate)
+        await refreshExistingForDate(activeEntryDate)
         if (onSavedAny) onSavedAny()
       }
       return { ok: true, merged: wasMerged }
@@ -455,30 +516,39 @@ export default function WholesaleDayBookAiModal({
     }
   }
 
-  const handleSaveAll = async () => {
-    const pending = entries.filter((r) => r.status !== 'saved')
+  const handleSaveAll = async (forceRePostAll = false) => {
+    const pending = forceRePostAll
+      ? entries
+      : entries.filter((r) => !isRowSavedOnActiveDate(r))
     if (pending.length === 0) return
+    if (forceRePostAll) {
+      const ok = window.confirm(
+        `Kya aap saari ${pending.length} entries ko ${fmtDate(activeEntryDate)} par DUPLICATE / dobara post karna chahte hain?`
+      )
+      if (!ok) return
+    }
     setSavingAll(true)
     await ensureSheetAttached()
     let savedNew = 0
     let mergedCount = 0
+    const useForceDup = Boolean(forceRePostAll || allowDuplicateSave)
     for (const r of pending) {
-      const res = await handleSaveOne(r, true, false)
+      const res = await handleSaveOne(r, true, useForceDup)
       if (res?.ok) {
         if (res.merged) mergedCount += 1
         else savedNew += 1
       }
     }
     setSavingAll(false)
-    await refreshExistingForDate(entryDate || selectedDate)
+    await refreshExistingForDate(activeEntryDate)
     if (savedNew > 0 || mergedCount > 0) {
       const msg = mergedCount > 0
-        ? `✅ ${savedNew} New Save • 🔗 ${mergedCount} Duplicate/Bill Entries Auto-Merged (Zero Double Entry!)`
-        : `✅ ${savedNew} Day Book entries aur register photo save ho gayin!`
+        ? `✅ ${savedNew} Posted (${fmtDate(activeEntryDate)}) • 🔗 ${mergedCount} Auto-Merged`
+        : `✅ ${savedNew} Day Book entries ${fmtDate(activeEntryDate)} par post ho gayin!`
       addToast(msg, 'success')
       if (onSavedAny) onSavedAny()
     } else {
-      addToast('⚠️ Koi entry save nahi ho saki — rows mein red error check karein', 'error')
+      addToast('⚠️ Koi entry post nahi ho saki — rows mein red error check karein (ya date open karein)', 'error')
     }
   }
 
@@ -618,16 +688,29 @@ export default function WholesaleDayBookAiModal({
                   </label>
                 )}
 
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {totals.readyCount > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 8px', borderRadius: 7, background: allowDuplicateSave ? 'rgba(245,158,11,0.18)' : 'rgba(255,255,255,0.04)', border: `1px solid ${allowDuplicateSave ? 'rgba(245,158,11,0.5)' : 'var(--border)'}`, color: allowDuplicateSave ? '#f59e0b' : 'var(--text-secondary)', fontWeight: 700, fontSize: '0.72rem', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={allowDuplicateSave} onChange={(e) => setAllowDuplicateSave(e.target.checked)} />
+                    <span>🔁 Allow Duplicate Save</span>
+                  </label>
+                  {entries.length > 0 && (
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      onClick={() => { setShowMobileTools(false); handleSaveAll() }}
+                      onClick={() => { setShowMobileTools(false); handleSaveAll(totals.readyCount === 0) }}
                       disabled={scanning || savingAll}
-                      style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.72rem' }}
+                      style={{
+                        background: totals.readyCount > 0 ? '#16a34a' : '#d97706',
+                        borderColor: totals.readyCount > 0 ? '#16a34a' : '#d97706',
+                        fontWeight: 800,
+                        fontSize: '0.72rem'
+                      }}
                     >
-                      {savingAll ? 'Saving...' : `✅ Save All (${totals.readyCount})`}
+                      {savingAll
+                        ? 'Posting...'
+                        : totals.readyCount > 0
+                          ? `📤 Post All to ${fmtDate(activeEntryDate)} (${totals.readyCount})`
+                          : `🔁 Duplicate Post All (${entries.length})`}
                     </button>
                   )}
                   {entries.length > 0 && (
@@ -682,15 +765,23 @@ export default function WholesaleDayBookAiModal({
                 >
                   {scanning ? '🤖 Scanning Page...' : '📸 Upload / Scan Another Page'}
                 </button>
-                {totals.readyCount > 0 && (
+                {entries.length > 0 && (
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={handleSaveAll}
+                    onClick={() => handleSaveAll(totals.readyCount === 0)}
                     disabled={scanning || savingAll}
-                    style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                    style={{
+                      background: totals.readyCount > 0 ? '#16a34a' : '#d97706',
+                      borderColor: totals.readyCount > 0 ? '#16a34a' : '#d97706',
+                      fontWeight: 800
+                    }}
                   >
-                    {savingAll ? 'Saving...' : `✅ Save All Entries (${totals.readyCount})`}
+                    {savingAll
+                      ? 'Posting...'
+                      : totals.readyCount > 0
+                        ? `📤 Post All to ${fmtDate(activeEntryDate)} (${totals.readyCount})`
+                        : `🔁 Duplicate Post All (${entries.length})`}
                   </button>
                 )}
                 {(entries.length > 0 || photoUrl) && (
@@ -860,11 +951,42 @@ export default function WholesaleDayBookAiModal({
                   </div>
                 )}
 
+                {!scanning && totals.unlockedFromOtherDateCount > 0 && (
+                  <div style={{
+                    padding: '9px 12px',
+                    marginBottom: 10,
+                    borderRadius: 9,
+                    background: 'rgba(245,158,11,0.12)',
+                    border: '1px solid rgba(245,158,11,0.4)',
+                    color: '#d97706',
+                    fontSize: '0.77rem',
+                    fontWeight: 700,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap'
+                  }}>
+                    <span>
+                      📌 {totals.unlockedFromOtherDateCount} entries abhi <strong>{fmtDate(activeEntryDate)}</strong> par post nahi huin (purane draft se auto-unlock kar di gayi hain).
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={savingAll}
+                      onClick={() => handleSaveAll(false)}
+                      style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.74rem' }}
+                    >
+                      {savingAll ? 'Posting...' : `📤 Post All to ${fmtDate(activeEntryDate)} (${totals.readyCount})`}
+                    </button>
+                  </div>
+                )}
+
                 {!scanning && reviewMode === 'step' && entries.length > 0 && (() => {
                   const safeIdx = Math.min(stepIdx, Math.max(0, entries.length - 1))
                   const row = entries[safeIdx]
                   if (!row) return null
-                  const isSaved = row.status === 'saved'
+                  const isSaved = isRowSavedOnActiveDate(row)
                   const isSaving = row.status === 'saving'
                   return (
                     <div style={{ border: '1px solid var(--border-bright)', borderRadius: 12, padding: 16, background: 'var(--bg-surface)' }}>
@@ -1132,19 +1254,30 @@ export default function WholesaleDayBookAiModal({
                       </div>
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          style={{ color: 'var(--red)' }}
-                          disabled={isSaved || isSaving}
-                          onClick={() => {
-                            removeEntry(row.uid)
-                            setStepIdx((i) => Math.max(0, Math.min(i, entries.length - 2)))
-                          }}
-                        >
-                          🗑️ Remove
-                        </button>
-                        <div style={{ display: 'flex', gap: 8 }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ color: 'var(--red)' }}
+                            disabled={isSaved || isSaving}
+                            onClick={() => {
+                              removeEntry(row.uid)
+                              setStepIdx((i) => Math.max(0, Math.min(i, entries.length - 2)))
+                            }}
+                          >
+                            🗑️ Remove
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={isSaving}
+                            onClick={() => duplicateEntryRow(row)}
+                            title="Is entry ki ek aur editable copy row banayein"
+                          >
+                            📋 Clone Row
+                          </button>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -1153,19 +1286,50 @@ export default function WholesaleDayBookAiModal({
                           >
                             ⏭️ Skip / Next
                           </button>
-                          {!isSaved && (
+                          {isSaved ? (
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
-                              style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                              style={{ background: '#d97706', borderColor: '#d97706', fontWeight: 700 }}
                               disabled={isSaving}
                               onClick={async () => {
-                                await handleSaveOne(row)
-                                if (safeIdx < entries.length - 1) setStepIdx(safeIdx + 1)
+                                await ensureSheetAttached()
+                                await handleSaveOne(row, false, true)
                               }}
                             >
-                              {isSaving ? 'Saving...' : '✅ Approve & Next ➡️'}
+                              {isSaving ? 'Saving...' : '🔁 Duplicate Save Again'}
                             </button>
+                          ) : (
+                            <>
+                              {(duplicateInfoByUid.get(row.uid) || allowDuplicateSave) && (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  style={{ background: '#d97706', borderColor: '#d97706', fontWeight: 700 }}
+                                  disabled={isSaving}
+                                  onClick={async () => {
+                                    await ensureSheetAttached()
+                                    await handleSaveOne(row, false, true)
+                                    if (safeIdx < entries.length - 1) setStepIdx(safeIdx + 1)
+                                  }}
+                                >
+                                  {isSaving ? '...' : '🔁 Force Dup Save'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                                disabled={isSaving}
+                                onClick={async () => {
+                                  await ensureSheetAttached()
+                                  await handleSaveOne(row)
+                                  if (safeIdx < entries.length - 1) setStepIdx(safeIdx + 1)
+                                }}
+                              >
+                                {isSaving ? 'Posting...' : `📤 Post & Next ➡️`}
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -1185,14 +1349,15 @@ export default function WholesaleDayBookAiModal({
                           <th style={{ padding: '8px 8px', minWidth: 185 }}>Party / Walk-in</th>
                           <th style={{ padding: '8px 8px', width: 105, textAlign: 'right' }}>Amount (Rs)</th>
                           <th style={{ padding: '8px 8px', minWidth: 150 }}>Description / Ref</th>
-                          <th style={{ padding: '8px 8px', textAlign: 'right', width: 110 }}>Action</th>
+                          <th style={{ padding: '8px 8px', textAlign: 'right', width: 165 }}>Action</th>
                         </tr>
                       </thead>
                       <tbody>
                         {entries.map((r, rIdx) => {
-                          const isSaved = r.status === 'saved'
+                          const isSaved = isRowSavedOnActiveDate(r)
                           const isSaving = r.status === 'saving'
                           const lr = aiLineRankMap.get(r.uid)
+                          const dupHit = duplicateInfoByUid.get(r.uid)
                           return (
                             <tr
                               key={r.uid}
@@ -1340,25 +1505,78 @@ export default function WholesaleDayBookAiModal({
                               </td>
                               <td style={{ padding: '6px 8px', textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
                                 {isSaved ? (
-                                  <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: '0.74rem' }}>✅ Saved</span>
+                                  <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', alignItems: 'center' }}>
+                                    <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: '0.72rem' }}>
+                                      ✅ Saved{Number(r.saved_count) > 1 ? ` ×${r.saved_count}` : ''}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ padding: '2px 6px', fontSize: '0.67rem', borderColor: 'rgba(245,158,11,0.45)', color: '#d97706', fontWeight: 700 }}
+                                      disabled={isSaving}
+                                      title="Same entry dobara (duplicate) post karein"
+                                      onClick={async () => {
+                                        await ensureSheetAttached()
+                                        await handleSaveOne(r, false, true)
+                                      }}
+                                    >
+                                      {isSaving ? '...' : '🔁 Again'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ padding: '2px 5px', fontSize: '0.67rem' }}
+                                      disabled={isSaving}
+                                      title="Row ki duplicate copy banayein"
+                                      onClick={() => duplicateEntryRow(r)}
+                                    >
+                                      📋
+                                    </button>
+                                  </div>
                                 ) : (
-                                  <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
+                                  <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                                     <button
                                       type="button"
                                       className="btn btn-primary btn-sm"
-                                      style={{ padding: '3px 7px', fontSize: '0.7rem', background: '#16a34a', borderColor: '#16a34a' }}
+                                      style={{ padding: '3px 7px', fontSize: '0.7rem', background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
                                       disabled={isSaving}
+                                      title={`${fmtDate(activeEntryDate)} par Post karein`}
                                       onClick={async () => {
                                         await ensureSheetAttached()
                                         await handleSaveOne(r)
                                       }}
                                     >
-                                      {isSaving ? '...' : '✅'}
+                                      {isSaving ? '...' : '📤 Post'}
+                                    </button>
+                                    {dupHit && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm"
+                                        style={{ padding: '3px 6px', fontSize: '0.67rem', background: '#d97706', borderColor: '#d97706', fontWeight: 700 }}
+                                        disabled={isSaving}
+                                        title="Duplicate guard override kar ke 2nd entry save karein"
+                                        onClick={async () => {
+                                          await ensureSheetAttached()
+                                          await handleSaveOne(r, false, true)
+                                        }}
+                                      >
+                                        🔁 Dup
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ padding: '3px 5px', fontSize: '0.68rem' }}
+                                      disabled={isSaving}
+                                      title="Duplicate row banayein"
+                                      onClick={() => duplicateEntryRow(r)}
+                                    >
+                                      📋
                                     </button>
                                     <button
                                       type="button"
                                       className="btn btn-secondary btn-sm"
-                                      style={{ padding: '3px 7px', fontSize: '0.7rem' }}
+                                      style={{ padding: '3px 6px', fontSize: '0.7rem' }}
                                       disabled={isSaving}
                                       onClick={() => removeEntry(r.uid)}
                                     >
@@ -1373,12 +1591,12 @@ export default function WholesaleDayBookAiModal({
                       </tbody>
                     </table>
                     </div>
-                    <div style={{ padding: '8px 10px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ padding: '8px 10px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={addBlankRow}>
                         ➕ Add Entry Row
                       </button>
                       <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        Saved: <strong style={{ color: 'var(--green)' }}>{totals.savedCount}</strong> / {entries.length}
+                        Posted ({fmtDate(activeEntryDate)}): <strong style={{ color: 'var(--green)' }}>{totals.savedCount}</strong> / {entries.length}
                       </span>
                     </div>
                   </div>
@@ -1388,59 +1606,186 @@ export default function WholesaleDayBookAiModal({
           )}
         </div>
 
-        {/* Sticky Thumb-Friendly Mobile Bottom Bar for 1-by-1 Day Book Entry Review */}
-        {isMobile && !scanning && reviewMode === 'step' && entries.length > 0 && (() => {
-          const safeIdx = Math.min(stepIdx, Math.max(0, entries.length - 1))
-          const row = entries[safeIdx]
-          if (!row) return null
-          const isSaved = row.status === 'saved'
-          const isSaving = row.status === 'saving'
-          return (
-            <div style={{
-              flexShrink: 0,
-              padding: '8px 10px calc(8px + env(safe-area-inset-bottom, 0px))',
-              background: 'var(--bg-elevated)',
-              borderTop: '1px solid var(--border-bright)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6
-            }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ padding: '9px 11px', fontWeight: 800 }}
-                disabled={safeIdx === 0}
-                onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
-              >
-                ◀️
+        {/* Sticky Desktop Action Footer (Always visible in BOTH List & 1-by-1 views) */}
+        {!isMobile && !scanning && entries.length > 0 && (
+          <div style={{
+            flexShrink: 0,
+            padding: '10px 20px',
+            background: 'var(--bg-elevated)',
+            borderTop: '1px solid var(--border-bright)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 10
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={addBlankRow} disabled={savingAll}>
+                ➕ Add Entry Row
               </button>
-              {isSaved ? (
-                <div style={{ flex: 1, textAlign: 'center', fontWeight: 800, fontSize: '0.84rem', color: 'var(--green)' }}>
-                  ✅ Entry {safeIdx + 1}/{entries.length} Saved
-                </div>
+              <label style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '5px 10px',
+                borderRadius: 8,
+                cursor: 'pointer',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                background: allowDuplicateSave ? 'rgba(245,158,11,0.16)' : 'rgba(255,255,255,0.03)',
+                border: `1px solid ${allowDuplicateSave ? 'rgba(245,158,11,0.5)' : 'var(--border)'}`,
+                color: allowDuplicateSave ? '#d97706' : 'var(--text-secondary)'
+              }}>
+                <input
+                  type="checkbox"
+                  checked={allowDuplicateSave}
+                  onChange={(e) => setAllowDuplicateSave(e.target.checked)}
+                />
+                <span>🔁 Allow Duplicate Save</span>
+              </label>
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                Target: <strong style={{ color: 'var(--text-primary)' }}>{fmtDate(activeEntryDate)}</strong> • Posted: <strong style={{ color: 'var(--green)' }}>{totals.savedCount}</strong> / {entries.length}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {totals.readyCount > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleSaveAll(false)}
+                  disabled={savingAll}
+                  style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, padding: '7px 16px', fontSize: '0.82rem' }}
+                >
+                  {savingAll ? 'Posting...' : `📤 Post All to ${fmtDate(activeEntryDate)} (${totals.readyCount})`}
+                </button>
               ) : (
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  style={{ flex: 1, padding: '9px 10px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.84rem', justifyContent: 'center' }}
-                  disabled={isSaving}
-                  onClick={async () => {
-                    await handleSaveOne(row)
-                    if (safeIdx < entries.length - 1) setStepIdx(safeIdx + 1)
-                  }}
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleSaveAll(true)}
+                  disabled={savingAll}
+                  style={{ background: '#d97706', borderColor: '#d97706', fontWeight: 800, padding: '7px 14px', fontSize: '0.8rem' }}
                 >
-                  {isSaving ? 'Saving...' : (safeIdx < entries.length - 1 ? `✅ Approve & Next (${safeIdx + 1}/${entries.length})` : '✅ Approve Entry')}
+                  {savingAll ? 'Posting...' : `🔁 Duplicate Post All to ${fmtDate(activeEntryDate)} (${entries.length})`}
                 </button>
               )}
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ padding: '9px 11px', fontWeight: 800 }}
-                disabled={safeIdx >= entries.length - 1}
-                onClick={() => setStepIdx((i) => Math.min(entries.length - 1, i + 1))}
-              >
-                ▶️
-              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sticky Thumb-Friendly Mobile Bottom Bar (Works in BOTH 1-by-1 AND List View!) */}
+        {isMobile && !scanning && entries.length > 0 && (() => {
+          const safeIdx = Math.min(stepIdx, Math.max(0, entries.length - 1))
+          const row = entries[safeIdx]
+          const isSaved = row ? isRowSavedOnActiveDate(row) : false
+          const isSaving = row?.status === 'saving'
+          return (
+            <div style={{
+              flexShrink: 0,
+              padding: '7px 10px calc(8px + env(safe-area-inset-bottom, 0px))',
+              background: 'var(--bg-elevated)',
+              borderTop: '1px solid var(--border-bright)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6
+            }}>
+              {/* Row 1: Allow Duplicate Toggle + Always-Visible Post All to Target Date */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <label style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '4px 7px',
+                  borderRadius: 7,
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  background: allowDuplicateSave ? 'rgba(245,158,11,0.18)' : 'rgba(255,255,255,0.04)',
+                  border: `1px solid ${allowDuplicateSave ? 'rgba(245,158,11,0.5)' : 'var(--border)'}`,
+                  color: allowDuplicateSave ? '#f59e0b' : 'var(--text-secondary)',
+                  whiteSpace: 'nowrap'
+                }}>
+                  <input
+                    type="checkbox"
+                    checked={allowDuplicateSave}
+                    onChange={(e) => setAllowDuplicateSave(e.target.checked)}
+                  />
+                  <span>🔁 Dup Save</span>
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingAll}
+                  onClick={() => handleSaveAll(totals.readyCount === 0)}
+                  style={{
+                    flex: 1,
+                    justifyContent: 'center',
+                    padding: '6px 8px',
+                    fontSize: '0.75rem',
+                    fontWeight: 800,
+                    background: totals.readyCount > 0 ? '#16a34a' : '#d97706',
+                    borderColor: totals.readyCount > 0 ? '#16a34a' : '#d97706'
+                  }}
+                >
+                  {savingAll
+                    ? 'Posting...'
+                    : totals.readyCount > 0
+                      ? `📤 Post All → ${fmtDate(activeEntryDate)} (${totals.readyCount})`
+                      : `🔁 Duplicate Post All (${entries.length})`}
+                </button>
+              </div>
+
+              {/* Row 2 (1-by-1 mode only): Prev | Post & Next / Duplicate Save Again | Next */}
+              {reviewMode === 'step' && row && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '8px 11px', fontWeight: 800 }}
+                    disabled={safeIdx === 0}
+                    onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
+                  >
+                    ◀️
+                  </button>
+                  {isSaved ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ flex: 1, padding: '8px 10px', background: '#d97706', borderColor: '#d97706', fontWeight: 800, fontSize: '0.8rem', justifyContent: 'center' }}
+                      disabled={isSaving}
+                      onClick={async () => {
+                        await ensureSheetAttached()
+                        await handleSaveOne(row, false, true)
+                      }}
+                    >
+                      {isSaving ? 'Saving...' : `✅ Saved • 🔁 Save Duplicate (${safeIdx + 1}/${entries.length})`}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ flex: 1, padding: '8px 10px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.8rem', justifyContent: 'center' }}
+                      disabled={isSaving}
+                      onClick={async () => {
+                        await ensureSheetAttached()
+                        await handleSaveOne(row)
+                        if (safeIdx < entries.length - 1) setStepIdx(safeIdx + 1)
+                      }}
+                    >
+                      {isSaving ? 'Posting...' : (safeIdx < entries.length - 1 ? `📤 Post & Next (${safeIdx + 1}/${entries.length})` : '📤 Post Entry')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '8px 11px', fontWeight: 800 }}
+                    disabled={safeIdx >= entries.length - 1}
+                    onClick={() => setStepIdx((i) => Math.min(entries.length - 1, i + 1))}
+                  >
+                    ▶️
+                  </button>
+                </div>
+              )}
             </div>
           )
         })()}
