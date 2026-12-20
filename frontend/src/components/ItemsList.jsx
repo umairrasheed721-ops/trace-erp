@@ -2,24 +2,69 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { matchMasterProduct } from '@hooks/useOrderSave';
 
 // Dedicated Sub-Component for Parent Product Card with Color Category Pills & Size Matrix
-function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch, productSearchQuery }) {
-  const colorKeys = Object.keys(g.colors);
-  const [activeColor, setActiveColor] = useState(colorKeys[0] || 'Default');
+function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch, productSearchQuery, stockFilter = 'all' }) {
+  const allColorKeys = useMemo(
+    () => (Array.isArray(g.sorted_color_keys) && g.sorted_color_keys.length ? g.sorted_color_keys : Object.keys(g.colors)),
+    [g]
+  );
 
+  const visibleColorKeys = useMemo(() => {
+    if (stockFilter === 'in_stock') {
+      const inStockColors = allColorKeys.filter(c => (g.colors[c]?.available_variants ?? 0) > 0);
+      if (inStockColors.length > 0) return inStockColors;
+    }
+    return allColorKeys;
+  }, [allColorKeys, g.colors, stockFilter]);
+
+  const [activeColor, setActiveColor] = useState(() => visibleColorKeys[0] || 'Default');
+
+  // Keep activeColor valid & auto-focus first in-stock color when switching filter or searching
   useEffect(() => {
+    if (!visibleColorKeys.length) return;
     if (productSearchQuery.trim()) {
       const q = productSearchQuery.toLowerCase().trim();
-      const matchedColor = colorKeys.find(c => c.toLowerCase().includes(q));
-      if (matchedColor) setActiveColor(matchedColor);
+      const matchedColor = visibleColorKeys.find(c => c.toLowerCase().includes(q));
+      if (matchedColor) {
+        setActiveColor(matchedColor);
+        return;
+      }
     }
-  }, [productSearchQuery, colorKeys]);
+    if (!visibleColorKeys.includes(activeColor)) {
+      setActiveColor(visibleColorKeys[0]);
+    }
+  }, [productSearchQuery, visibleColorKeys, activeColor]);
 
-  const activeColorData = g.colors[activeColor] || g.colors[colorKeys[0]];
+  const activeColorData = g.colors[activeColor] || g.colors[visibleColorKeys[0]] || null;
+
+  const visibleSizes = useMemo(() => {
+    const list = activeColorData?.sizes || [];
+    if (stockFilter === 'in_stock') {
+      return list.filter(sz => Number(sz.inventory_qty ?? sz.stock ?? 0) > 0);
+    }
+    return list;
+  }, [activeColorData, stockFilter]);
+
   if (!activeColorData) return null;
   const cardImg = activeColorData.image_url || g.image_url || '';
 
+  const totalVariants = Number(g.total_variants ?? g.all_skus?.length ?? 0);
+  const availVariants = Number(g.available_variants ?? 0);
+  const totalStock = Number(g.total_stock ?? 0);
+  const isFullyOos = g.is_fully_out_of_stock ?? availVariants === 0;
+
   return (
-    <div className="eom-card" style={{ padding: 12, borderRadius: 12, display: 'flex', flexDirection: 'column', gap: 9 }}>
+    <div
+      className="eom-card"
+      style={{
+        padding: 12,
+        borderRadius: 12,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 9,
+        opacity: isFullyOos && stockFilter === 'all' ? 0.72 : 1,
+        borderColor: isFullyOos ? 'rgba(244,63,94,0.28)' : undefined
+      }}
+    >
       <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <div style={{
           width: 40, height: 40, borderRadius: 9,
@@ -35,16 +80,31 @@ function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch,
           >
             {g.parent_title}
           </h4>
-          <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-            {colorKeys.length} Color{colorKeys.length > 1 ? 's' : ''} • {g.all_skus.length} Variant{g.all_skus.length > 1 ? 's' : ''}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+            <span style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              {visibleColorKeys.length} Color{visibleColorKeys.length > 1 ? 's' : ''} • {totalVariants} Variant{totalVariants > 1 ? 's' : ''}
+            </span>
+            <span style={{
+              fontSize: '0.64rem',
+              fontWeight: 800,
+              padding: '1px 6px',
+              borderRadius: 999,
+              background: isFullyOos ? 'rgba(244,63,94,0.12)' : 'rgba(16,185,129,0.13)',
+              color: isFullyOos ? '#e11d48' : '#059669',
+              border: `1px solid ${isFullyOos ? 'rgba(244,63,94,0.32)' : 'rgba(16,185,129,0.32)'}`
+            }}>
+              {isFullyOos ? '🔴 100% OOS' : `🟢 ${totalStock} Avail (${availVariants}/${totalVariants})`}
+            </span>
+          </div>
         </div>
       </div>
 
-      {colorKeys.length > 0 && (
+      {visibleColorKeys.length > 0 && (
         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)', padding: '7px 0' }}>
-          {colorKeys.map(cName => {
+          {visibleColorKeys.map(cName => {
             const isSelected = activeColor === cName;
+            const cData = g.colors[cName];
+            const cHasStock = (cData?.available_variants ?? 0) > 0;
             return (
               <button
                 key={cName}
@@ -54,14 +114,21 @@ function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch,
                   padding: '3px 9px',
                   borderRadius: 999,
                   background: isSelected ? '#6366f1' : 'var(--bg-elevated)',
-                  color: isSelected ? '#fff' : 'var(--text-secondary)',
-                  border: `1px solid ${isSelected ? '#6366f1' : 'var(--border-bright)'}`,
+                  color: isSelected ? '#fff' : (cHasStock ? 'var(--text-primary)' : 'var(--text-muted)'),
+                  border: `1px solid ${isSelected ? '#6366f1' : (cHasStock ? 'rgba(16,185,129,0.45)' : 'var(--border-bright)')}`,
                   fontSize: '0.7rem',
                   fontWeight: 700,
-                  cursor: 'pointer'
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  opacity: !cHasStock && !isSelected && stockFilter === 'all' ? 0.6 : 1
                 }}
               >
-                {cName}
+                {cHasStock && !isSelected && (
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', flexShrink: 0 }} />
+                )}
+                <span>{cName}</span>
               </button>
             );
           })}
@@ -70,10 +137,10 @@ function ParentProductCard({ g, localItems, setLocalItems, setShowProductSearch,
 
       <div>
         <div className="eom-label" style={{ marginBottom: 6, fontSize: '0.64rem' }}>
-          Select Size for {activeColor}
+          Select Size for {activeColor} {stockFilter === 'in_stock' ? `(${visibleSizes.length} In Stock)` : ''}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(78px, 1fr))', gap: 6 }}>
-          {activeColorData.sizes.map(sz => {
+          {visibleSizes.map(sz => {
             const stockQty = Number(sz.inventory_qty ?? sz.stock ?? 0);
             const isOutOfStock = stockQty <= 0;
             const sellPrice = Number(sz.selling_price || 0);
@@ -143,7 +210,32 @@ const ItemsList = React.memo(({
   setProductSearchQuery,
   filteredGroups
 }) => {
+  const [stockFilter, setStockFilter] = useState('all'); // 'all' | 'in_stock' | 'out_of_stock'
+
+  // Reset to default 'all' (Available TOP -> 100% OOS BOTTOM) whenever selector opens cleanly
+  useEffect(() => {
+    if (showProductSearch) setStockFilter('all');
+  }, [showProductSearch]);
+
+  const stockCounts = useMemo(() => {
+    let inStock = 0;
+    let outOfStock = 0;
+    (filteredGroups || []).forEach(g => {
+      if ((g.available_variants ?? 0) > 0) inStock += 1;
+      else outOfStock += 1;
+    });
+    return { all: (filteredGroups || []).length, inStock, outOfStock };
+  }, [filteredGroups]);
+
+  const displayedGroups = useMemo(() => {
+    const base = filteredGroups || [];
+    if (stockFilter === 'in_stock') return base.filter(g => (g.available_variants ?? 0) > 0);
+    if (stockFilter === 'out_of_stock') return base.filter(g => (g.available_variants ?? 0) === 0);
+    return base;
+  }, [filteredGroups, stockFilter]);
+
   // Index sibling variants by normalized parent_title for instant 1-click inline size/color swaps
+  // Sort available variants FIRST and Out-of-Stock variants LAST!
   const variantsByParent = useMemo(() => {
     const map = {};
     (masterProducts || []).forEach(mp => {
@@ -151,6 +243,17 @@ const ItemsList = React.memo(({
       if (!pKey) return;
       if (!map[pKey]) map[pKey] = [];
       map[pKey].push(mp);
+    });
+    Object.keys(map).forEach(k => {
+      map[k].sort((a, b) => {
+        const qa = Number(a.inventory_qty ?? a.stock ?? 0);
+        const qb = Number(b.inventory_qty ?? b.stock ?? 0);
+        const aIn = qa > 0 ? 1 : 0;
+        const bIn = qb > 0 ? 1 : 0;
+        if (aIn !== bIn) return bIn - aIn;
+        if (qb !== qa) return qb - qa;
+        return String(a.variant_title || a.sku || '').localeCompare(String(b.variant_title || b.sku || ''));
+      });
     });
     return map;
   }, [masterProducts]);
@@ -442,8 +545,8 @@ const ItemsList = React.memo(({
               gap: 10,
               flexShrink: 0
             }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                     🔍 Smart Hierarchical Product Selector
                   </h3>
@@ -455,7 +558,7 @@ const ItemsList = React.memo(({
                     background: 'rgba(99,102,241,0.12)',
                     color: '#6366f1'
                   }}>
-                    {filteredGroups.length} Products
+                    {displayedGroups.length} Product{displayedGroups.length === 1 ? '' : 's'}
                   </span>
                 </div>
                 <button
@@ -471,15 +574,62 @@ const ItemsList = React.memo(({
                 </button>
               </div>
 
-              <input
-                type="text"
-                placeholder="Search by Product Name, Color, Size, or SKU..."
-                value={productSearchQuery}
-                onChange={e => setProductSearchQuery(e.target.value)}
-                className="eom-input"
-                style={{ border: '1.5px solid #6366f1', padding: '8px 12px', fontSize: '0.84rem' }}
-                autoFocus
-              />
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  placeholder="Search by Product Name, Color, Size, or SKU..."
+                  value={productSearchQuery}
+                  onChange={e => setProductSearchQuery(e.target.value)}
+                  className="eom-input"
+                  style={{ flex: '1 1 260px', border: '1.5px solid #6366f1', padding: '8px 12px', fontSize: '0.84rem' }}
+                  autoFocus
+                />
+
+                {/* Stock Filter Segmented Tabs */}
+                <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {[
+                    { id: 'all', label: 'All', count: stockCounts.all, activeBg: '#4f46e5', activeBorder: '#4f46e5', activeText: '#fff', idleText: 'var(--text-primary)' },
+                    { id: 'in_stock', label: '🟢 In Stock', count: stockCounts.inStock, activeBg: '#10b981', activeBorder: '#10b981', activeText: '#fff', idleText: '#059669' },
+                    { id: 'out_of_stock', label: '🔴 Out of Stock', count: stockCounts.outOfStock, activeBg: '#e11d48', activeBorder: '#e11d48', activeText: '#fff', idleText: '#e11d48' }
+                  ].map(tab => {
+                    const active = stockFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setStockFilter(tab.id)}
+                        style={{
+                          padding: '7px 12px',
+                          borderRadius: 999,
+                          fontSize: '0.76rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          border: `1.5px solid ${active ? tab.activeBorder : 'var(--border-bright)'}`,
+                          background: active ? tab.activeBg : 'var(--bg-elevated)',
+                          color: active ? tab.activeText : tab.idleText,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          whiteSpace: 'nowrap',
+                          transition: 'all 0.14s ease'
+                        }}
+                      >
+                        <span>{tab.label}</span>
+                        <span style={{
+                          fontSize: '0.68rem',
+                          fontWeight: 800,
+                          padding: '1px 6px',
+                          borderRadius: 99,
+                          background: active ? 'rgba(255,255,255,0.22)' : 'rgba(148,163,184,0.18)',
+                          color: active ? '#fff' : 'inherit'
+                        }}>
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {/* Unclipped Scrollable Product Grid */}
@@ -494,7 +644,7 @@ const ItemsList = React.memo(({
               alignItems: 'start',
               alignContent: 'start'
             }}>
-              {filteredGroups.map(g => (
+              {displayedGroups.map(g => (
                 <ParentProductCard
                   key={g.parent_title}
                   g={g}
@@ -502,11 +652,18 @@ const ItemsList = React.memo(({
                   setLocalItems={setLocalItems}
                   setShowProductSearch={setShowProductSearch}
                   productSearchQuery={productSearchQuery}
+                  stockFilter={stockFilter}
                 />
               ))}
-              {!filteredGroups.length && (
+              {!displayedGroups.length && (
                 <div style={{ gridColumn: '1/-1', textAlign: 'center', padding: 50, color: 'var(--text-muted)' }}>
-                  <p style={{ margin: 0, fontSize: '0.92rem', fontWeight: 600 }}>No master products match your search criteria.</p>
+                  <p style={{ margin: 0, fontSize: '0.92rem', fontWeight: 600 }}>
+                    {stockFilter === 'in_stock'
+                      ? 'No In-Stock products match your search.'
+                      : stockFilter === 'out_of_stock'
+                        ? 'No 100% Out-of-Stock products match your search.'
+                        : 'No master products match your search criteria.'}
+                  </p>
                 </div>
               )}
             </div>

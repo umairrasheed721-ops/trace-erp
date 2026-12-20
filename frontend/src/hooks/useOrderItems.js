@@ -96,7 +96,94 @@ export default function useOrderItems({ editingOrder, apiBase }) {
       });
     });
 
-    return Object.values(groups);
+    const SIZE_ORDER = {
+      XXS: 1, XS: 2, S: 3, M: 4, L: 5, XL: 6,
+      '2XL': 7, XXL: 7, '3XL': 8, XXXL: 8, '4XL': 9, XXXXL: 9, '5XL': 10
+    };
+    const getSizeRank = (sizeStr) => {
+      const s = String(sizeStr || '').trim().toUpperCase();
+      if (SIZE_ORDER[s]) return SIZE_ORDER[s];
+      const num = parseFloat(s);
+      if (Number.isFinite(num)) return 100 + num;
+      return 1000;
+    };
+
+    const list = Object.values(groups).map(g => {
+      let totalVariants = 0;
+      let availableVariants = 0;
+      let totalStock = 0;
+
+      Object.values(g.colors).forEach(col => {
+        let colAvail = 0;
+        let colStock = 0;
+        col.sizes.forEach(sz => {
+          const qty = Number(sz.inventory_qty ?? sz.stock ?? 0);
+          totalVariants += 1;
+          if (qty > 0) {
+            colAvail += 1;
+            colStock += qty;
+            availableVariants += 1;
+            totalStock += qty;
+          }
+        });
+        // Sort sizes inside each color: available sizes first, then standard size order (XS -> 4XL)
+        col.sizes.sort((a, b) => {
+          const qa = Number(a.inventory_qty ?? a.stock ?? 0);
+          const qb = Number(b.inventory_qty ?? b.stock ?? 0);
+          const aAvail = qa > 0 ? 1 : 0;
+          const bAvail = qb > 0 ? 1 : 0;
+          if (aAvail !== bAvail) return bAvail - aAvail;
+          const ra = getSizeRank(a.clean_size);
+          const rb = getSizeRank(b.clean_size);
+          if (ra !== rb) return ra - rb;
+          return String(a.clean_size || '').localeCompare(String(b.clean_size || ''));
+        });
+        col.available_variants = colAvail;
+        col.total_stock = colStock;
+        col.is_out_of_stock = colAvail === 0;
+      });
+
+      // Sort colors so in-stock colors always appear first and auto-select cleanly
+      const sortedColorKeys = Object.keys(g.colors).sort((ca, cb) => {
+        const a = g.colors[ca];
+        const b = g.colors[cb];
+        const aIn = a.available_variants > 0 ? 1 : 0;
+        const bIn = b.available_variants > 0 ? 1 : 0;
+        if (aIn !== bIn) return bIn - aIn;
+        if (b.available_variants !== a.available_variants) return b.available_variants - a.available_variants;
+        if (b.total_stock !== a.total_stock) return b.total_stock - a.total_stock;
+        return ca.localeCompare(cb);
+      });
+
+      const orderedColors = {};
+      sortedColorKeys.forEach(k => { orderedColors[k] = g.colors[k]; });
+
+      return {
+        ...g,
+        colors: orderedColors,
+        sorted_color_keys: sortedColorKeys,
+        total_variants: totalVariants,
+        available_variants: availableVariants,
+        total_stock: totalStock,
+        is_fully_out_of_stock: availableVariants === 0
+      };
+    });
+
+    // Global Stock-First Sort:
+    // 1) Products with available stock at the VERY TOP (more available sizes & stock higher)
+    // 2) 100% Out of Stock products pushed ALL THE WAY TO THE BOTTOM
+    list.sort((a, b) => {
+      const aHas = a.available_variants > 0 ? 1 : 0;
+      const bHas = b.available_variants > 0 ? 1 : 0;
+      if (aHas !== bHas) return bHas - aHas;
+      if (aHas === 1) {
+        if (b.available_variants !== a.available_variants) return b.available_variants - a.available_variants;
+        if (b.total_stock !== a.total_stock) return b.total_stock - a.total_stock;
+      }
+      return String(a.parent_title || '').localeCompare(String(b.parent_title || ''));
+    });
+
+    return list;
   }, [masterProducts]);
 
   // Helper for Levenshtein Distance
