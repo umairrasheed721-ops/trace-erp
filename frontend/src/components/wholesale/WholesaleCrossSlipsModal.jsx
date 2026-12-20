@@ -11,6 +11,135 @@ import {
 import { useIsCompactViewport } from './useCompactViewport'
 import { UiIcon } from '../UiIcon'
 
+const GENERIC_REF_CODES = new Set([
+  'mr', 'ma', 'm', 'h', 'ibft', 'online', 'cash', 'bank', 'transfer', 'paid', 'payment', 'bill', 'rs', 'pkr', 'ref', 'cross'
+])
+
+function extractSmartTokens(str) {
+  const raw = String(str || '').replace(/\(p-\d+\)/gi, ' ').trim()
+  if (!raw) return { words: [], collapsed: [], initials: '' }
+  // Split CamelCase too (e.g. "ShirtShop" -> "Shirt Shop")
+  const camelSplit = raw.replace(/([a-z])([A-Z])/g, '$1 $2')
+  // Collapse short hyphenated/dotted codes like "A-R" -> "ar", "S-W" -> "sw", "K-Tex" -> "ktex"
+  const collapsed = []
+  const hyphenMatches = raw.match(/[a-zA-Z0-9]+(?:[-.][a-zA-Z0-9]+)+/g) || []
+  for (const hm of hyphenMatches) {
+    const c = hm.toLowerCase().replace(/[-.]/g, '')
+    if (c.length >= 2) collapsed.push(c)
+  }
+  const words = camelSplit
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0600-\u06FF]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 2)
+  const initials = words.map((w) => w[0]).join('')
+  return { words, collapsed, initials }
+}
+
+function matchesAcronymOrInitials(code, candidateWords, candidateInitials) {
+  const c = String(code || '').toLowerCase()
+  if (c.length < 2 || c.length > 6 || !/^[a-z]+$/.test(c)) return false
+  if (candidateInitials && candidateInitials.includes(c)) return true
+  // Subsequence across word starts / early letters (e.g. "tsh" -> "the shirt shop")
+  if (candidateWords.length >= 2) {
+    let wi = 0
+    let ci = 0
+    while (wi < candidateWords.length && ci < c.length) {
+      const w = candidateWords[wi]
+      if (w.startsWith(c[ci])) {
+        ci += 1
+        // Allow second letter of same word (e.g. "sh" in "shirt") if next char matches
+        if (ci < c.length && w.length >= 2 && w[1] === c[ci]) ci += 1
+      }
+      wi += 1
+    }
+    if (ci === c.length) return true
+  }
+  return false
+}
+
+function scoreOppositeCandidate(anchor, candidate) {
+  if (!anchor || !candidate) return { score: 0, badge: '', tone: '' }
+  const aAmt = Number(anchor.amount) || 0
+  const cAmt = Number(candidate.amount) || 0
+  const diff = Math.abs(aAmt - cAmt)
+
+  let score = 0
+  let hasExactAmt = false
+  let hasCloseAmt = false
+  let hasRefMatch = false
+
+  // 1) Amount proximity
+  if (aAmt > 0 && diff <= 1) {
+    score += 100
+    hasExactAmt = true
+  } else if (aAmt > 0 && diff <= Math.max(500, aAmt * 0.05)) {
+    score += 35
+    hasCloseAmt = true
+  } else if (aAmt > 0 && cAmt > 0 && (Math.abs(aAmt - cAmt * 2) <= 1 || Math.abs(cAmt - aAmt * 2) <= 1)) {
+    score += 20
+    hasCloseAmt = true
+  }
+
+  // 2) Cross-reference & Party Name / Collapsed Code / Initials matching
+  const anchorRef = extractSmartTokens(`${anchor.reference_no || ''} ${anchor.party_name ? (anchor.description || '') : ''}`)
+  const anchorName = extractSmartTokens(`${anchor.party_name || ''} ${anchor.description || ''}`)
+  const candName = extractSmartTokens(`${candidate.party_name || ''} ${candidate.description || ''}`)
+  const candRef = extractSmartTokens(`${candidate.reference_no || ''}`)
+
+  const meaningfulAnchorRefs = Array.from(new Set([...anchorRef.words, ...anchorRef.collapsed]))
+    .filter((t) => t.length >= 2 && !GENERIC_REF_CODES.has(t))
+  const candNamePool = new Set([...candName.words, ...candName.collapsed])
+
+  for (const rt of meaningfulAnchorRefs) {
+    if (candNamePool.has(rt) || candName.words.some((w) => (rt.length >= 3 && w.startsWith(rt)) || (w.length >= 3 && rt.startsWith(w)))) {
+      score += 90
+      hasRefMatch = true
+      break
+    }
+    if (matchesAcronymOrInitials(rt, candName.words, candName.initials)) {
+      score += 65
+      hasRefMatch = true
+      break
+    }
+  }
+
+  // Reverse check: Candidate's ref mentions Anchor's party name (e.g. IN ref "Numan" or "S-W")
+  const meaningfulCandRefs = Array.from(new Set([...candRef.words, ...candRef.collapsed]))
+    .filter((t) => t.length >= 2 && !GENERIC_REF_CODES.has(t))
+  const anchorNamePool = new Set([...anchorName.words, ...anchorName.collapsed])
+  for (const crt of meaningfulCandRefs) {
+    if (anchorNamePool.has(crt) || anchorName.words.some((w) => (crt.length >= 3 && w.startsWith(crt)) || (w.length >= 3 && crt.startsWith(w)))) {
+      score += 80
+      hasRefMatch = true
+      break
+    }
+    if (matchesAcronymOrInitials(crt, anchorName.words, anchorName.initials)) {
+      score += 55
+      hasRefMatch = true
+      break
+    }
+  }
+
+  // Shared specific ref code (e.g. both have Bill #4735 or same non-generic ref)
+  if (!hasRefMatch && meaningfulAnchorRefs.some((t) => meaningfulCandRefs.includes(t))) {
+    score += 45
+    hasRefMatch = true
+  }
+
+  // Tiny tie-breaker: prefer online mode slightly when amount matches
+  if (hasExactAmt && candidate.payment_mode === 'online') {
+    score += 5
+  }
+
+  if (hasExactAmt && hasRefMatch) return { score, badge: '★ Best Match', tone: 'green' }
+  if (hasExactAmt) return { score, badge: 'Same Amt', tone: 'amber' }
+  if (hasRefMatch) return { score, badge: 'Ref Match', tone: 'blue' }
+  if (hasCloseAmt) return { score, badge: 'Close Amt', tone: 'muted' }
+  return { score: 0, badge: '', tone: '' }
+}
+
 export default function WholesaleCrossSlipsModal({
   selectedDate,
   token,
@@ -47,6 +176,9 @@ export default function WholesaleCrossSlipsModal({
   const [selectedOutId, setSelectedOutId] = useState(() => (
     initialEntry && !initialEntry.cross_pair_id && initialEntry.direction === 'out' ? Number(initialEntry.id) : null
   ))
+  const [anchorSide, setAnchorSide] = useState(() => (
+    initialEntry && !initialEntry.cross_pair_id ? (initialEntry.direction === 'out' ? 'out' : 'in') : null
+  ))
   const [pairNote, setPairNote] = useState('')
   const [inSearch, setInSearch] = useState('')
   const [outSearch, setOutSearch] = useState('')
@@ -62,11 +194,13 @@ export default function WholesaleCrossSlipsModal({
   const [showOverride, setShowOverride] = useState(false)
   const [overrideReason, setOverrideReason] = useState('')
 
-  // Hidden file inputs for Step 2 upload (Desktop multi-file + Mobile Camera/Gallery)
+  // Hidden file inputs & scroll containers
   const fileInputRef = useRef(null)
   const cameraInputRef = useRef(null)
   const uploadPairIdRef = useRef(null)
   const didInitStepRef = useRef(false)
+  const inListRef = useRef(null)
+  const outListRef = useRef(null)
 
   const cardBg = isDark ? '#19191b' : '#ffffff'
   const surfaceBg = isDark ? '#141415' : '#f8fafc'
@@ -141,19 +275,56 @@ export default function WholesaleCrossSlipsModal({
     [unpairedOut, selectedOutId]
   )
 
+  // Determine which side drives dynamic relevance sorting on the opposite list:
+  // Primary workflow is OUT -> IN (selecting OUT sorts Left IN by most relevant on top!).
+  const effectiveAnchorSide = useMemo(() => {
+    if (anchorSide === 'out' && selectedOutRow) return 'out'
+    if (anchorSide === 'in' && selectedInRow) return 'in'
+    if (selectedOutRow) return 'out'
+    if (selectedInRow) return 'in'
+    return null
+  }, [anchorSide, selectedOutRow, selectedInRow])
+
   const filteredIn = useMemo(() => {
-    if (!inSearch.trim()) return unpairedIn
-    return unpairedIn.filter((r) => matchesSmartSearch([
-      r.display_label, r.party_name, r.party_city, r.description, r.reference_no, String(r.amount || ''), r.payment_mode
-    ], inSearch))
-  }, [unpairedIn, inSearch])
+    const base = !inSearch.trim()
+      ? unpairedIn
+      : unpairedIn.filter((r) => matchesSmartSearch([
+          r.display_label, r.party_name, r.party_city, r.description, r.reference_no, String(r.amount || ''), r.payment_mode
+        ], inSearch))
+    if (effectiveAnchorSide !== 'out' || !selectedOutRow) {
+      return base.map((r) => ({ row: r, match: { score: 0, badge: '', tone: '' } }))
+    }
+    return base
+      .map((r, origIdx) => ({ row: r, origIdx, match: scoreOppositeCandidate(selectedOutRow, r) }))
+      .sort((a, b) => (b.match.score - a.match.score) || (a.origIdx - b.origIdx))
+  }, [unpairedIn, inSearch, effectiveAnchorSide, selectedOutRow])
 
   const filteredOut = useMemo(() => {
-    if (!outSearch.trim()) return unpairedOut
-    return unpairedOut.filter((r) => matchesSmartSearch([
-      r.display_label, r.party_name, r.party_city, r.description, r.reference_no, String(r.amount || ''), r.payment_mode
-    ], outSearch))
-  }, [unpairedOut, outSearch])
+    const base = !outSearch.trim()
+      ? unpairedOut
+      : unpairedOut.filter((r) => matchesSmartSearch([
+          r.display_label, r.party_name, r.party_city, r.description, r.reference_no, String(r.amount || ''), r.payment_mode
+        ], outSearch))
+    if (effectiveAnchorSide !== 'in' || !selectedInRow) {
+      return base.map((r) => ({ row: r, match: { score: 0, badge: '', tone: '' } }))
+    }
+    return base
+      .map((r, origIdx) => ({ row: r, origIdx, match: scoreOppositeCandidate(selectedInRow, r) }))
+      .sort((a, b) => (b.match.score - a.match.score) || (a.origIdx - b.origIdx))
+  }, [unpairedOut, outSearch, effectiveAnchorSide, selectedInRow])
+
+  // Auto-scroll opposite list to top whenever user selects an OUT (or IN) entry so #1 Best Match is immediately visible!
+  useEffect(() => {
+    if (effectiveAnchorSide === 'out' && selectedOutId && inListRef.current) {
+      inListRef.current.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }, [effectiveAnchorSide, selectedOutId])
+
+  useEffect(() => {
+    if (effectiveAnchorSide === 'in' && selectedInId && outListRef.current) {
+      outListRef.current.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }, [effectiveAnchorSide, selectedInId])
 
   const uploadFilesArray = useCallback(async (files, labelHint = 'cross_slip') => {
     const imageFiles = Array.from(files || []).filter((f) => f && (!f.type || f.type.startsWith('image/')))
@@ -205,6 +376,7 @@ export default function WholesaleCrossSlipsModal({
       }
       setSelectedInId(null)
       setSelectedOutId(null)
+      setAnchorSide(null)
       setPairNote('')
       onSaved?.()
       const convertedCash = selectedInRow.payment_mode === 'cash' || selectedOutRow.payment_mode === 'cash'
@@ -454,18 +626,46 @@ export default function WholesaleCrossSlipsModal({
     selectedInRow && selectedOutRow && (selectedInRow.payment_mode === 'cash' || selectedOutRow.payment_mode === 'cash')
   )
 
-  const renderMatchRowCard = (row, side) => {
+  const renderMatchRowCard = (item, side) => {
+    const row = item.row || item
+    const match = item.match || { score: 0, badge: '', tone: '' }
     const isInSide = side === 'in'
     const isSelected = isInSide
       ? Number(selectedInId) === Number(row.id)
       : Number(selectedOutId) === Number(row.id)
-    const oppositeSelected = isInSide ? selectedOutRow : selectedInRow
-    const isSameAmtHint = Boolean(
-      oppositeSelected &&
-      !isSelected &&
-      Math.abs((Number(row.amount) || 0) - (Number(oppositeSelected.amount) || 0)) <= 1
-    )
+    const isBestMatch = !isSelected && match.tone === 'green'
+    const isSameAmtHint = !isSelected && match.tone === 'amber'
+    const isRefHint = !isSelected && match.tone === 'blue'
+    const isCloseHint = !isSelected && match.tone === 'muted'
     const isCashMode = row.payment_mode === 'cash'
+
+    const cardBorder = isSelected
+      ? `2px solid ${accentBlue}`
+      : isBestMatch
+        ? `2px solid ${semGreen}`
+        : isSameAmtHint
+          ? `1.5px solid ${semAmber}`
+          : isRefHint
+            ? `1.5px solid ${accentBlue}`
+            : `1px solid ${borderCol}`
+    const cardLeftBorder = isSelected
+      ? `4px solid ${accentBlue}`
+      : isBestMatch
+        ? `4px solid ${semGreen}`
+        : isSameAmtHint
+          ? `4px solid ${semAmber}`
+          : isRefHint
+            ? `4px solid ${accentBlue}`
+            : `3px solid ${isInSide ? semGreen : semRed}`
+    const cardBackground = isSelected
+      ? (isDark ? 'rgba(96,165,250,0.16)' : '#eff6ff')
+      : isBestMatch
+        ? (isDark ? 'rgba(76,195,138,0.14)' : '#f0fdf4')
+        : isSameAmtHint
+          ? (isDark ? 'rgba(245,158,11,0.11)' : '#fffbeb')
+          : isRefHint
+            ? (isDark ? 'rgba(96,165,250,0.1)' : '#eff6ff')
+            : cardBg
 
     return (
       <button
@@ -475,9 +675,15 @@ export default function WholesaleCrossSlipsModal({
         onClick={() => {
           if (isClosed) return
           if (isInSide) {
-            setSelectedInId((prev) => (Number(prev) === Number(row.id) ? null : Number(row.id)))
+            const nextId = Number(selectedInId) === Number(row.id) ? null : Number(row.id)
+            setSelectedInId(nextId)
+            if (nextId && !selectedOutId) setAnchorSide('in')
+            else if (!nextId && anchorSide === 'in') setAnchorSide(selectedOutId ? 'out' : null)
           } else {
-            setSelectedOutId((prev) => (Number(prev) === Number(row.id) ? null : Number(row.id)))
+            const nextId = Number(selectedOutId) === Number(row.id) ? null : Number(row.id)
+            setSelectedOutId(nextId)
+            if (nextId) setAnchorSide('out')
+            else if (anchorSide === 'out') setAnchorSide(selectedInId ? 'in' : null)
           }
         }}
         style={{
@@ -485,21 +691,9 @@ export default function WholesaleCrossSlipsModal({
           textAlign: 'left',
           padding: isMobile ? '8px 8px' : '9px 11px',
           borderRadius: 9,
-          background: isSelected
-            ? (isDark ? 'rgba(96,165,250,0.16)' : '#eff6ff')
-            : isSameAmtHint
-              ? (isDark ? 'rgba(245,158,11,0.11)' : '#fffbeb')
-              : cardBg,
-          border: isSelected
-            ? `2px solid ${accentBlue}`
-            : isSameAmtHint
-              ? `1.5px solid ${semAmber}`
-              : `1px solid ${borderCol}`,
-          borderLeft: isSelected
-            ? `4px solid ${accentBlue}`
-            : isSameAmtHint
-              ? `4px solid ${semAmber}`
-              : `3px solid ${isInSide ? semGreen : semRed}`,
+          background: cardBackground,
+          border: cardBorder,
+          borderLeft: cardLeftBorder,
           color: inkPrimary,
           cursor: isClosed ? 'default' : 'pointer',
           display: 'flex',
@@ -551,17 +745,29 @@ export default function WholesaleCrossSlipsModal({
               Ref: {row.reference_no}
             </span>
           )}
-          {isSameAmtHint && (
+          {!isSelected && match.badge && (
             <span style={{
               marginLeft: 'auto',
               fontSize: 9.5,
               fontWeight: 800,
-              padding: '1px 5px',
+              padding: '1px 6px',
               borderRadius: 4,
-              background: `${semAmber}24`,
-              color: semAmber
+              background: isBestMatch
+                ? `${semGreen}26`
+                : isSameAmtHint
+                  ? `${semAmber}24`
+                  : isRefHint
+                    ? `${accentBlue}22`
+                    : elevBg,
+              color: isBestMatch
+                ? semGreen
+                : isSameAmtHint
+                  ? semAmber
+                  : isRefHint
+                    ? accentBlue
+                    : inkSecondary
             }}>
-              Same Amt
+              {match.badge}
             </span>
           )}
         </div>
@@ -797,7 +1003,7 @@ export default function WholesaleCrossSlipsModal({
               flexWrap: 'wrap'
             }}>
               <span>
-                <strong>Manual Match:</strong> Left se <strong>1 IN</strong> aur Right se <strong>1 OUT</strong> click karein (Cash + Online sab entries shamil hain). Same amount rows halka highlight hongi.
+                <strong>Manual Match (OUT → IN):</strong> Right se <strong>OUT</strong> entry click karein — sabse qareebi &amp; matching <strong>IN</strong> entries khud top par sort ho kar aa jayengi!
               </span>
               {pairs.length > 0 && (
                 <span style={{ fontWeight: 800, color: semGreen, fontFamily: fontMono }}>
@@ -834,10 +1040,20 @@ export default function WholesaleCrossSlipsModal({
                   flexDirection: 'column',
                   gap: 6
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                    <span style={{ fontSize: isMobile ? 11.5 : 12.5, fontWeight: 800, color: semGreen }}>
-                      IN • Customer / Bill ({filteredIn.length})
-                    </span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: isMobile ? 11.5 : 12.5, fontWeight: 800, color: semGreen }}>
+                        IN • Customer / Bill ({filteredIn.length})
+                      </span>
+                      {effectiveAnchorSide === 'out' && selectedOutRow && (
+                        <span style={{
+                          fontSize: 10, fontWeight: 800, padding: '1px 6px', borderRadius: 99,
+                          background: `${semGreen}22`, color: semGreen
+                        }}>
+                          ↑ Sorted for {selectedOutRow.display_label.slice(0, 16)} ({fmtRs(selectedOutRow.amount)})
+                        </span>
+                      )}
+                    </div>
                     {selectedInRow && (
                       <button
                         type="button"
@@ -865,7 +1081,9 @@ export default function WholesaleCrossSlipsModal({
                     }}
                   />
                 </div>
-                <div style={{
+                <div
+                  ref={inListRef}
+                  style={{
                   flex: 1,
                   minHeight: 0,
                   overflowY: 'auto',
@@ -879,7 +1097,7 @@ export default function WholesaleCrossSlipsModal({
                       {unpairedIn.length === 0 ? 'Tamam IN entries match ho chuki hain ya koi IN entry nahi.' : 'Search se koi IN entry nahi mili.'}
                     </div>
                   ) : (
-                    filteredIn.map((r) => renderMatchRowCard(r, 'in'))
+                    filteredIn.map((item) => renderMatchRowCard(item, 'in'))
                   )}
                 </div>
               </div>
@@ -902,14 +1120,24 @@ export default function WholesaleCrossSlipsModal({
                   flexDirection: 'column',
                   gap: 6
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                    <span style={{ fontSize: isMobile ? 11.5 : 12.5, fontWeight: 800, color: semRed }}>
-                      OUT • Vendor / Paid ({filteredOut.length})
-                    </span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: isMobile ? 11.5 : 12.5, fontWeight: 800, color: semRed }}>
+                        OUT • Vendor / Paid ({filteredOut.length})
+                      </span>
+                      {effectiveAnchorSide === 'in' && selectedInRow && (
+                        <span style={{
+                          fontSize: 10, fontWeight: 800, padding: '1px 6px', borderRadius: 99,
+                          background: `${semRed}20`, color: semRed
+                        }}>
+                          ↑ Sorted for {selectedInRow.display_label.slice(0, 16)} ({fmtRs(selectedInRow.amount)})
+                        </span>
+                      )}
+                    </div>
                     {selectedOutRow && (
                       <button
                         type="button"
-                        onClick={() => setSelectedOutId(null)}
+                        onClick={() => { setSelectedOutId(null); if (anchorSide === 'out') setAnchorSide(selectedInId ? 'in' : null) }}
                         style={{ border: 'none', background: 'transparent', color: accentBlue, fontSize: 10.5, fontWeight: 800, cursor: 'pointer', padding: 0 }}
                       >
                         Clear
@@ -933,7 +1161,9 @@ export default function WholesaleCrossSlipsModal({
                     }}
                   />
                 </div>
-                <div style={{
+                <div
+                  ref={outListRef}
+                  style={{
                   flex: 1,
                   minHeight: 0,
                   overflowY: 'auto',
@@ -947,7 +1177,7 @@ export default function WholesaleCrossSlipsModal({
                       {unpairedOut.length === 0 ? 'Tamam OUT entries match ho chuki hain ya koi OUT entry nahi.' : 'Search se koi OUT entry nahi mili.'}
                     </div>
                   ) : (
-                    filteredOut.map((r) => renderMatchRowCard(r, 'out'))
+                    filteredOut.map((item) => renderMatchRowCard(item, 'out'))
                   )}
                 </div>
               </div>
