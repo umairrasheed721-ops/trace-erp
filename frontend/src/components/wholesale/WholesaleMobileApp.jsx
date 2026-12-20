@@ -343,15 +343,50 @@ export default function WholesaleMobileApp({
   const daybookEntries = useMemo(() => {
     const list = Array.isArray(daybookData?.entries) ? daybookData.entries : []
     return list.filter((e) => {
+      if (e.cross_pair_id) return false // Cross-marked entries show in dedicated bottom Cross section!
       if (dbDirFilter === 'in' && e.direction !== 'in') return false
       if (dbDirFilter === 'out' && e.direction !== 'out') return false
       if (dbDirFilter === 'cash' && e.payment_mode !== 'cash') return false
       if (dbDirFilter === 'online' && e.payment_mode !== 'online' && e.payment_mode !== 'cross') return false
       if (dbSearch.trim()) {
-        return matchesSmartSearch([e.party_name, e.party_city, e.description, e.reference_no], dbSearch)
+        return matchesSmartSearch([e.party_name, e.party_city, e.description, e.reference_no, String(e.amount || '')], dbSearch)
       }
       return true
     })
+  }, [daybookData, dbDirFilter, dbSearch])
+
+  const mobileCrossPairs = useMemo(() => {
+    if (dbDirFilter === 'cash') return []
+    const list = Array.isArray(daybookData?.entries) ? daybookData.entries : []
+    const byPair = new Map()
+    for (const e of list) {
+      if (!e.cross_pair_id) continue
+      const pid = Number(e.cross_pair_id)
+      if (!byPair.has(pid)) byPair.set(pid, { pairId: pid, inEntry: null, outEntry: null })
+      const grp = byPair.get(pid)
+      if (e.direction === 'out') grp.outEntry = e
+      else grp.inEntry = e
+    }
+    const out = []
+    for (const grp of byPair.values()) {
+      const members = [grp.inEntry, grp.outEntry].filter(Boolean)
+      if (dbSearch.trim()) {
+        const fields = members.flatMap((m) => [m.party_name, m.party_city, m.description, m.reference_no, String(m.amount || '')])
+        if (!matchesSmartSearch(fields, dbSearch)) continue
+      }
+      const primary = grp.inEntry || grp.outEntry
+      const slipPhotos = Array.isArray(primary?.all_photos) && primary.all_photos.length > 0
+        ? primary.all_photos
+        : (primary?.photo_url ? [primary.photo_url] : [])
+      out.push({
+        pairId: grp.pairId,
+        inEntry: grp.inEntry,
+        outEntry: grp.outEntry,
+        amount: Number(grp.inEntry?.amount || grp.outEntry?.amount || 0),
+        slipPhotos
+      })
+    }
+    return out
   }, [daybookData, dbDirFilter, dbSearch])
 
   const filteredParties = useMemo(() => {
@@ -2212,8 +2247,10 @@ export default function WholesaleMobileApp({
             )}
 
             {daybookEntries.length === 0 ? (
-              <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 14, padding: '28px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
-                Is filter mein koi Day Book entry nahi hai.
+              <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 14, padding: '22px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                {mobileCrossPairs.length > 0
+                  ? 'Baaqi tamam entries neeche Cross Entries section mein move ho chuki hain.'
+                  : 'Is filter mein koi Day Book entry nahi hai.'}
               </div>
             ) : (
               daybookEntries.map((e, idx) => {
@@ -2408,6 +2445,117 @@ export default function WholesaleMobileApp({
                   </div>
                 )
               })
+            )}
+
+            {/* Mobile Dedicated Bottom Section: 🔁 Cross Entries */}
+            {mobileCrossPairs.length > 0 && (
+              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{
+                  padding: '8px 12px',
+                  borderRadius: 11,
+                  background: 'rgba(99,102,241,0.12)',
+                  border: '1px solid rgba(99,102,241,0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8
+                }}>
+                  <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#6366f1' }}>
+                    🔁 Cross Entries ({mobileCrossPairs.length} {mobileCrossPairs.length === 1 ? 'Pair' : 'Pairs'})
+                  </span>
+                  <span className="tabular-nums" style={{ fontSize: '0.78rem', fontWeight: 800, color: inkPrimary }}>
+                    {fmtRs(mobileCrossPairs.reduce((s, p) => s + p.amount, 0))}
+                  </span>
+                </div>
+
+                {mobileCrossPairs.map((pair, pIdx) => {
+                  const inE = pair.inEntry
+                  const outE = pair.outEntry
+                  return (
+                    <div
+                      key={pair.pairId}
+                      style={{
+                        background: cardBg,
+                        border: '1px solid rgba(99,102,241,0.35)',
+                        borderLeft: '4px solid #6366f1',
+                        borderRadius: 13,
+                        padding: 11,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--green)' }}>
+                            #{pIdx + 1} IN: {inE?.party_name || inE?.description || 'Cash Bill'}
+                          </div>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--red)', marginTop: 2 }}>
+                            → OUT: {outE?.party_name || outE?.description || 'Vendor'}
+                          </div>
+                          {(inE?.reference_no || outE?.reference_no) && (
+                            <div style={{ fontSize: '0.68rem', color: inkMuted, fontFamily: 'monospace', marginTop: 2 }}>
+                              Ref: {[inE?.reference_no, outE?.reference_no].filter(Boolean).join(' / ')}
+                            </div>
+                          )}
+                        </div>
+                        <div className="tabular-nums" style={{ fontSize: '0.96rem', fontWeight: 900, color: '#6366f1', flexShrink: 0 }}>
+                          {fmtRs(pair.amount)}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 5, borderTop: `1px solid ${borderCol}` }}>
+                        {pair.slipPhotos.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => onPreviewPhoto(
+                              pair.slipPhotos[0],
+                              `🔁 Cross Slip — ${inE?.party_name || inE?.description} → ${outE?.party_name || outE?.description}`,
+                              pair.slipPhotos
+                            )}
+                            style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: 'var(--green)', fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer' }}
+                          >
+                            🖼️ {pair.slipPhotos.length > 1 ? `Slips (${pair.slipPhotos.length})` : 'View Slip'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setMobileCrossSlips({ prompt: '', initialEntry: inE || outE, initialStep: 2 })}
+                            style={{ padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(245,158,11,0.45)', background: 'rgba(245,158,11,0.1)', color: semAmber, fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer' }}
+                          >
+                            📎 Attach Slip
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setMobileCrossSlips({ prompt: '', initialEntry: inE || outE, initialStep: 2 })}
+                          style={{ padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(99,102,241,0.4)', background: 'rgba(99,102,241,0.1)', color: '#6366f1', fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer' }}
+                        >
+                          🔁 Manage
+                        </button>
+                        {(!isDayClosed || isSuperAdmin) && inE && (
+                          <button
+                            type="button"
+                            onClick={() => { setEditingDbMode('edit'); setEditingDbEntry(inE) }}
+                            style={{ padding: '5px 8px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: inkPrimary, fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            ✏️ IN
+                          </button>
+                        )}
+                        {(!isDayClosed || isSuperAdmin) && outE && (
+                          <button
+                            type="button"
+                            onClick={() => { setEditingDbMode('edit'); setEditingDbEntry(outE) }}
+                            style={{ padding: '5px 8px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: inkPrimary, fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            ✏️ OUT
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             )}
           </div>
         )}
@@ -3361,6 +3509,7 @@ export default function WholesaleMobileApp({
           isSuperAdmin={isSuperAdmin}
           promptBanner={mobileCrossSlips.prompt || ''}
           initialEntry={mobileCrossSlips.initialEntry || null}
+          initialStep={mobileCrossSlips.initialStep || null}
           onClose={() => setMobileCrossSlips(null)}
           onSaved={handleRefreshEverything}
           onVerified={() => {
