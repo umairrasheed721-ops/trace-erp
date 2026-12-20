@@ -12,7 +12,8 @@ import { useIsCompactViewport } from './useCompactViewport'
 import { UiIcon } from '../UiIcon'
 
 const GENERIC_REF_CODES = new Set([
-  'mr', 'ma', 'm', 'h', 'ibft', 'online', 'cash', 'bank', 'transfer', 'paid', 'payment', 'bill', 'rs', 'pkr', 'ref', 'cross'
+  'mr', 'ma', 'm', 'h', 'mi', 'via', 'from', 'to', 'by', 'for', 'the', 'and', 'of',
+  'ibft', 'online', 'cash', 'bank', 'transfer', 'paid', 'payment', 'bill', 'rs', 'pkr', 'ref', 'cross'
 ])
 
 function extractSmartTokens(str) {
@@ -60,7 +61,9 @@ function matchesAcronymOrInitials(code, candidateWords, candidateInitials) {
 }
 
 function scoreOppositeCandidate(anchor, candidate) {
-  if (!anchor || !candidate) return { score: 0, badge: '', tone: '' }
+  if (!anchor || !candidate) {
+    return { score: 0, badge: '', tone: '', hasExactAmt: false, hasDirectAnchorHint: false, hasReverseRef: false }
+  }
   const aAmt = Number(anchor.amount) || 0
   const cAmt = Number(candidate.amount) || 0
   const diff = Math.abs(aAmt - cAmt)
@@ -68,7 +71,8 @@ function scoreOppositeCandidate(anchor, candidate) {
   let score = 0
   let hasExactAmt = false
   let hasCloseAmt = false
-  let hasRefMatch = false
+  let hasDirectAnchorHint = false
+  let hasReverseRef = false
 
   // 1) Amount proximity
   if (aAmt > 0 && diff <= 1) {
@@ -82,50 +86,54 @@ function scoreOppositeCandidate(anchor, candidate) {
     hasCloseAmt = true
   }
 
-  // 2) Cross-reference & Party Name / Collapsed Code / Initials matching
-  const anchorRef = extractSmartTokens(`${anchor.reference_no || ''} ${anchor.party_name ? (anchor.description || '') : ''}`)
+  // 2) Direction A: Explicit hint written on the Anchor entry (e.g. OUT "VIA NEW LOOK KHANPUR" or "Ref: AR") -> Candidate Party Name
+  const anchorHintSource = extractSmartTokens(`${anchor.reference_no || ''} ${anchor.party_name ? (anchor.description || '') : ''}`)
   const anchorName = extractSmartTokens(`${anchor.party_name || ''} ${anchor.description || ''}`)
   const candName = extractSmartTokens(`${candidate.party_name || ''} ${candidate.description || ''}`)
   const candRef = extractSmartTokens(`${candidate.reference_no || ''}`)
 
-  const meaningfulAnchorRefs = Array.from(new Set([...anchorRef.words, ...anchorRef.collapsed]))
+  const meaningfulAnchorHints = Array.from(new Set([...anchorHintSource.words, ...anchorHintSource.collapsed]))
     .filter((t) => t.length >= 2 && !GENERIC_REF_CODES.has(t))
   const candNamePool = new Set([...candName.words, ...candName.collapsed])
 
-  for (const rt of meaningfulAnchorRefs) {
+  let directTokenHits = 0
+  let directAcronymHit = false
+  for (const rt of meaningfulAnchorHints) {
     if (candNamePool.has(rt) || candName.words.some((w) => (rt.length >= 3 && w.startsWith(rt)) || (w.length >= 3 && rt.startsWith(w)))) {
-      score += 90
-      hasRefMatch = true
-      break
-    }
-    if (matchesAcronymOrInitials(rt, candName.words, candName.initials)) {
-      score += 65
-      hasRefMatch = true
-      break
+      directTokenHits += 1
+    } else if (!directAcronymHit && matchesAcronymOrInitials(rt, candName.words, candName.initials)) {
+      directAcronymHit = true
     }
   }
+  if (directTokenHits > 0) {
+    score += 110 + (directTokenHits * 25)
+    hasDirectAnchorHint = true
+  } else if (directAcronymHit) {
+    score += 75
+    hasDirectAnchorHint = true
+  }
 
-  // Reverse check: Candidate's ref mentions Anchor's party name (e.g. IN ref "Numan" or "S-W")
+  // 3) Direction B: Candidate's ref mentions Anchor's party name (e.g. IN "Ref: RDF" -> OUT "RDF (P-434)")
   const meaningfulCandRefs = Array.from(new Set([...candRef.words, ...candRef.collapsed]))
     .filter((t) => t.length >= 2 && !GENERIC_REF_CODES.has(t))
   const anchorNamePool = new Set([...anchorName.words, ...anchorName.collapsed])
   for (const crt of meaningfulCandRefs) {
     if (anchorNamePool.has(crt) || anchorName.words.some((w) => (crt.length >= 3 && w.startsWith(crt)) || (w.length >= 3 && crt.startsWith(w)))) {
-      score += 80
-      hasRefMatch = true
+      score += 60
+      hasReverseRef = true
       break
     }
     if (matchesAcronymOrInitials(crt, anchorName.words, anchorName.initials)) {
-      score += 55
-      hasRefMatch = true
+      score += 45
+      hasReverseRef = true
       break
     }
   }
 
-  // Shared specific ref code (e.g. both have Bill #4735 or same non-generic ref)
-  if (!hasRefMatch && meaningfulAnchorRefs.some((t) => meaningfulCandRefs.includes(t))) {
-    score += 45
-    hasRefMatch = true
+  // Shared non-generic ref code (e.g. same Bill #4735 written on both sides)
+  if (!hasDirectAnchorHint && !hasReverseRef && meaningfulAnchorHints.some((t) => meaningfulCandRefs.includes(t))) {
+    score += 50
+    hasDirectAnchorHint = true
   }
 
   // Tiny tie-breaker: prefer online mode slightly when amount matches
@@ -133,11 +141,67 @@ function scoreOppositeCandidate(anchor, candidate) {
     score += 5
   }
 
-  if (hasExactAmt && hasRefMatch) return { score, badge: '★ Best Match', tone: 'green' }
-  if (hasExactAmt) return { score, badge: 'Same Amt', tone: 'amber' }
-  if (hasRefMatch) return { score, badge: 'Ref Match', tone: 'blue' }
-  if (hasCloseAmt) return { score, badge: 'Close Amt', tone: 'muted' }
-  return { score: 0, badge: '', tone: '' }
+  const hasAnyRef = hasDirectAnchorHint || hasReverseRef
+  if (hasExactAmt && hasAnyRef) {
+    return { score, badge: '★ Best Match', tone: 'green', hasExactAmt, hasDirectAnchorHint, hasReverseRef }
+  }
+  if (hasExactAmt) {
+    return { score, badge: 'Same Amt', tone: 'amber', hasExactAmt, hasDirectAnchorHint, hasReverseRef }
+  }
+  if (hasAnyRef) {
+    return { score, badge: 'Ref Match', tone: 'blue', hasExactAmt, hasDirectAnchorHint, hasReverseRef }
+  }
+  if (hasCloseAmt) {
+    return { score, badge: 'Close Amt', tone: 'muted', hasExactAmt, hasDirectAnchorHint, hasReverseRef }
+  }
+  return { score: 0, badge: '', tone: '', hasExactAmt, hasDirectAnchorHint, hasReverseRef }
+}
+
+// Anti-confusion list ranking: ALWAYS sorts most relevant on top, but ONLY highlights the strongest decisive tier
+// so secondary rows (like Mashallah Garments when OUT explicitly says "VIA NEW LOOK KHANPUR") stay sorted below WITHOUT confusing highlights!
+function rankOppositeCandidates(anchor, candidates) {
+  const scored = candidates
+    .map((r, origIdx) => ({ row: r, origIdx, match: scoreOppositeCandidate(anchor, r) }))
+    .sort((a, b) => (b.match.score - a.match.score) || (a.origIdx - b.origIdx))
+
+  if (scored.length === 0) return scored
+
+  const top = scored[0].match
+  const second = scored[1]?.match || null
+
+  // Tier 1: Clear Direct Anchor Hint + Exact Amount winner (e.g. "VIA NEW LOOK KHANPUR" -> New Look Khanpur)
+  if (top.hasDirectAnchorHint && top.hasExactAmt) {
+    const clearSoloWinner = !second || !second.hasDirectAnchorHint || (top.score >= second.score + 35)
+    return scored.map((item, idx) => {
+      if (clearSoloWinner) {
+        return idx === 0 ? item : { ...item, match: { ...item.match, badge: '', tone: '' } }
+      }
+      // Multiple rows equally matched the explicit hint -> highlight only those explicit-hint + exact-amt rows
+      const keep = item.match.hasDirectAnchorHint && item.match.hasExactAmt && item.match.score >= top.score - 25
+      return keep ? item : { ...item, match: { ...item.match, badge: '', tone: '' } }
+    })
+  }
+
+  // Tier 2: Direct Anchor Hint (different/split amount) -> highlight only direct-hint rows, keep others sorted plain
+  if (top.hasDirectAnchorHint) {
+    return scored.map((item) => (
+      item.match.hasDirectAnchorHint
+        ? item
+        : { ...item, match: { ...item.match, badge: '', tone: '' } }
+    ))
+  }
+
+  // Tier 3: Reverse Ref + Exact Amount (when Anchor itself had no explicit hint) -> highlight only those ref+amount rows, keep plain same-amount rows unhighlighted below
+  if (top.hasReverseRef && top.hasExactAmt) {
+    return scored.map((item) => (
+      (item.match.hasReverseRef && item.match.hasExactAmt)
+        ? item
+        : { ...item, match: { ...item.match, badge: '', tone: '' } }
+    ))
+  }
+
+  // Tier 4: No ref hints at all -> keep standard Same Amt / Close Amt highlights
+  return scored
 }
 
 export default function WholesaleCrossSlipsModal({
@@ -294,9 +358,7 @@ export default function WholesaleCrossSlipsModal({
     if (effectiveAnchorSide !== 'out' || !selectedOutRow) {
       return base.map((r) => ({ row: r, match: { score: 0, badge: '', tone: '' } }))
     }
-    return base
-      .map((r, origIdx) => ({ row: r, origIdx, match: scoreOppositeCandidate(selectedOutRow, r) }))
-      .sort((a, b) => (b.match.score - a.match.score) || (a.origIdx - b.origIdx))
+    return rankOppositeCandidates(selectedOutRow, base)
   }, [unpairedIn, inSearch, effectiveAnchorSide, selectedOutRow])
 
   const filteredOut = useMemo(() => {
@@ -308,9 +370,7 @@ export default function WholesaleCrossSlipsModal({
     if (effectiveAnchorSide !== 'in' || !selectedInRow) {
       return base.map((r) => ({ row: r, match: { score: 0, badge: '', tone: '' } }))
     }
-    return base
-      .map((r, origIdx) => ({ row: r, origIdx, match: scoreOppositeCandidate(selectedInRow, r) }))
-      .sort((a, b) => (b.match.score - a.match.score) || (a.origIdx - b.origIdx))
+    return rankOppositeCandidates(selectedInRow, base)
   }, [unpairedOut, outSearch, effectiveAnchorSide, selectedInRow])
 
   // Auto-scroll opposite list to top whenever user selects an OUT (or IN) entry so #1 Best Match is immediately visible!
