@@ -15,7 +15,7 @@ import BookingDispatchModal from '../components/BookingDispatchModal'
 import PickListModal from '../components/PickListModal'
 import ShippingLabelsModal from '../components/ShippingLabelsModal'
 import AdvanceVerifyModal from '../components/AdvanceVerifyModal'
-import PowerDialerModal, { MobileDialerCompanionModal } from '../components/CommandCenter/PowerDialerModal'
+import PowerDialerModal from '../components/CommandCenter/PowerDialerModal'
 import ApiStatusBanner from '../components/ApiStatusBanner'
 import ErrorBoundary from '../components/ErrorBoundary'
 import CommandCenterHeader from '../components/CommandCenter/Layout/CommandCenterHeader'
@@ -59,14 +59,6 @@ export default function SearchTool() {
   const [advanceVerifyOrder, setAdvanceVerifyOrder] = useState(null)
   const [callQueueState, setCallQueueState] = useState({ show: false, orders: [] })
   const [activeCallLocks, setActiveCallLocks] = useState({})
-  const [showMobileCompanion, setShowMobileCompanion] = useState(() => {
-    try {
-      return new URLSearchParams(window.location.search).get('phone_mode') === '1'
-    } catch (_) {
-      return false
-    }
-  })
-  const [pushedDialOrder, setPushedDialOrder] = useState(null)
   const [scanningAdvances, setScanningAdvances] = useState(false)
   const userRef = useRef(user)
   userRef.current = user
@@ -1757,24 +1749,6 @@ export default function SearchTool() {
       } catch (_) {}
     });
 
-    source.addEventListener('cs_dial_push', (e) => {
-      try {
-        const data = JSON.parse(e.data);
-        const me = userRef.current;
-        const matchUser =
-          (data.targetUserId && me?.id && String(data.targetUserId) === String(me.id)) ||
-          (data.agent && me?.username && String(data.agent).toLowerCase() === String(me.username).toLowerCase());
-        if (matchUser && data.order) {
-          setPushedDialOrder(data.order);
-          if (typeof window !== 'undefined' && window.innerWidth <= 820) {
-            setShowMobileCompanion(true);
-            try { navigator.vibrate?.([120, 60, 120]); } catch (_) {}
-          }
-          addToastRef.current?.(`📱 Call pushed: ${data.order.ref_number || ''} (${data.order.phone || ''})`, 'info', 3500);
-        }
-      } catch (_) {}
-    });
-
     return () => {
       source.close();
       if (flushTimeout) clearTimeout(flushTimeout);
@@ -1935,6 +1909,12 @@ export default function SearchTool() {
     if (!updatedOrder?.id) return;
     markOrderSelfSaved(updatedOrder.id, updatedOrder.shopify_order_id);
     setAllOrders(prev => prev.map(o => o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o));
+    // Live-sync active CS Power Dialer queue so item swaps / EditOrderModal saves appear immediately without losing call position
+    setCallQueueState(prev => (
+      prev.show && Array.isArray(prev.orders) && prev.orders.some(o => o.id === updatedOrder.id)
+        ? { ...prev, orders: prev.orders.map(o => o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o) }
+        : prev
+    ));
   }, [markOrderSelfSaved]);
 
   const handleBulkCallQueue = useCallback(() => {
@@ -2075,7 +2055,6 @@ export default function SearchTool() {
             setShowColPicker={setShowColPicker}
             setShowNameDialog={setShowNameDialog}
             onOpenReadyTagCleanup={() => setShowReadyTagCleanup(true)}
-            onOpenMobileCompanion={() => setShowMobileCompanion(true)}
             isAdmin={user?.role === 'admin'}
             sortMode={sortMode}
             setSortMode={setSortMode}
@@ -2578,20 +2557,10 @@ export default function SearchTool() {
             fetchBacklogDates()
           }
         }}
-        onOpenMobileCompanion={() => setShowMobileCompanion(true)}
-      />
-
-      <MobileDialerCompanionModal
-        show={showMobileCompanion}
-        onClose={() => setShowMobileCompanion(false)}
-        pushedOrder={pushedDialOrder}
-        onPushedOrder={setPushedDialOrder}
-        onOrderUpdated={(updatedOrder) => {
-          if (updatedOrder?.id) {
-            handleLocalOrderUpdate(updatedOrder)
-            fetchBacklogDates()
-          }
+        onEditOrder={(orderId) => {
+          if (orderId) fetchOrderDetails(orderId)
         }}
+        isEditOrderOpen={Boolean(editingOrder)}
       />
 
       {historyOrder && (

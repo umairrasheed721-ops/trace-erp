@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useApp } from '../../context/AppContext'
 import { copyOrderPhotoCard } from '../../utils/orderSummaryCard'
+import { matchMasterProduct } from '../../hooks/useOrderSave'
 
 function toLocalPkPhone(raw) {
   const digits = String(raw || '').replace(/\D/g, '')
@@ -37,6 +38,19 @@ function parseLineItemsSafe(order) {
   return []
 }
 
+function extractDiscountSafe(order) {
+  if (!order) return 0
+  if (order.notes) {
+    try {
+      const parsedNotes = JSON.parse(order.notes)
+      if (parsedNotes && parsedNotes.cs_discount !== undefined) {
+        return Number(parsedNotes.cs_discount) || 0
+      }
+    } catch (_) {}
+  }
+  return Number(order.discount_amount) || 0
+}
+
 const OUTCOME_BADGE = {
   confirmed: { label: 'Confirmed', color: '#059669', bg: 'rgba(16,185,129,0.12)' },
   no_answer: { label: 'No Answer', color: '#d97706', bg: 'rgba(245,158,11,0.12)' },
@@ -53,7 +67,8 @@ export default function PowerDialerModal({
   activeStore,
   activeCallLocks = {},
   onOrderUpdated,
-  onOpenMobileCompanion,
+  onEditOrder,
+  isEditOrderOpen = false,
 }) {
   const { user, addToast, token } = useApp()
   const authToken = token || localStorage.getItem('trace_token') || ''
@@ -84,15 +99,19 @@ export default function PowerDialerModal({
   const [timerRunning, setTimerRunning] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
 
-  // Customer Intelligence & Team Stats
+  // Customer Intelligence, Master Inventory & Team Stats
   const [custIntel, setCustIntel] = useState(null)
   const [lockConflict, setLockConflict] = useState(null)
   const [teamStats, setTeamStats] = useState(null)
+  const [masterProducts, setMasterProducts] = useState([])
+  const [swappingIdx, setSwappingIdx] = useState(null)
   const [sessionStats, setSessionStats] = useState({
     called: 0, confirmed: 0, no_answer: 0, phone_off: 0, callback: 0, cancelled: 0, totalSec: 0,
   })
 
   const lockedOrderIdRef = useRef(null)
+  const kdeCallLinkRef = useRef(null)
+  const loadedInventoryStoreRef = useRef(null)
 
   const filteredQueue = useMemo(() => {
     if (queueFilter === 'never') return orders.filter(o => (Number(o.call_attempts) || 0) === 0)
@@ -104,6 +123,72 @@ export default function PowerDialerModal({
   const localPhone = currentOrder ? toLocalPkPhone(currentOrder.phone) : ''
   const waPhone = currentOrder ? toWaPkPhone(currentOrder.phone) : ''
   const lineItems = useMemo(() => parseLineItemsSafe(currentOrder), [currentOrder])
+
+  // Load master product inventory ONCE per store when dialer opens (zero per-order spam)
+  useEffect(() => {
+    if (!show) return
+    const sid = activeStoreId || currentOrder?.store_id || 1
+    if (loadedInventoryStoreRef.current === sid && masterProducts.length > 0) return
+    let cancelled = false
+    fetch(`/api/cost-manager?store_id=${encodeURIComponent(sid)}`, { headers: authHeaders })
+      .then(r => r.ok ? r.json() : [])
+      .then(data => {
+        if (!cancelled && Array.isArray(data)) {
+          setMasterProducts(data)
+          loadedInventoryStoreRef.current = sid
+        }
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [show, activeStoreId, currentOrder?.store_id, authHeaders, masterProducts.length])
+
+  // Index sibling variants by parent_title — Available sizes TOP, OOS sizes BOTTOM
+  const variantsByParent = useMemo(() => {
+    const map = {}
+    ;(masterProducts || []).forEach(mp => {
+      const pKey = String(mp.parent_title || '').split(' - ')[0].trim().toLowerCase()
+      if (!pKey) return
+      if (!map[pKey]) map[pKey] = []
+      map[pKey].push(mp)
+    })
+    Object.keys(map).forEach(k => {
+      map[k].sort((a, b) => {
+        const qa = Number(a.inventory_qty ?? a.stock ?? 0)
+        const qb = Number(b.inventory_qty ?? b.stock ?? 0)
+        const aIn = qa > 0 ? 1 : 0
+        const bIn = qb > 0 ? 1 : 0
+        if (aIn !== bIn) return bIn - aIn
+        if (qb !== qa) return qb - qa
+        return String(a.variant_title || a.sku || '').localeCompare(String(b.variant_title || b.sku || ''))
+      })
+    })
+    return map
+  }, [masterProducts])
+
+  // Match each line item against live inventory for badges, inline swap, and OOS soft warning guard
+  const lineItemStockRows = useMemo(() => {
+    return lineItems.map((it) => {
+      const matched = matchMasterProduct(it, masterProducts)
+      const hasStockData = Boolean(matched)
+      const stockQty = hasStockData ? Number(matched.inventory_qty ?? matched.stock ?? 0) : null
+      const parentKey = String(matched?.parent_title || it.title || it.name || '').split(' - ')[0].trim().toLowerCase()
+      const siblingVariants = variantsByParent[parentKey] || []
+      const currentVarVal = String(matched?.shopify_variant_id || it.variant_id || '')
+      return {
+        item: it,
+        matched,
+        hasStockData,
+        stockQty,
+        isOos: hasStockData && stockQty <= 0,
+        isLow: hasStockData && stockQty > 0 && stockQty <= 5,
+        siblingVariants,
+        canSwap: siblingVariants.length > 1,
+        currentVarVal,
+      }
+    })
+  }, [lineItems, masterProducts, variantsByParent])
+
+  const oosStockRows = useMemo(() => lineItemStockRows.filter(r => r.isOos), [lineItemStockRows])
 
   useEffect(() => {
     localStorage.setItem('trace_dialer_wa_mode', waMode)
@@ -202,6 +287,14 @@ export default function PowerDialerModal({
     }
   }, [show, currentOrder?.id, doneView, activeStoreId, authHeaders, releaseLock])
 
+  // Keep address/city synced if updated from EditOrderModal on the same order
+  useEffect(() => {
+    if (currentOrder?.id) {
+      setEditAddress(currentOrder.address || '')
+      setEditCity(currentOrder.city || '')
+    }
+  }, [currentOrder?.id, currentOrder?.address, currentOrder?.city])
+
   // Fetch offline ISO SVG QR code for instant phone camera scanning
   useEffect(() => {
     if (!show || !currentOrder || doneView) return
@@ -225,17 +318,81 @@ export default function PowerDialerModal({
     if (show && doneView) fetchTeamStats()
   }, [show, doneView, fetchTeamStats])
 
-  const triggerSimCall = useCallback(() => {
+  const handleKdeCallClick = useCallback((e) => {
+    if (!localPhone) {
+      if (e) e.preventDefault()
+      addToast('No valid phone number on this order', 'warning')
+      return
+    }
+    setLastChannel('sim')
+    setTimerRunning(true)
+  }, [localPhone, addToast])
+
+  // Hotkey C triggers the real native DOM <a href="tel:..."> link so KDE Connect picks it up cleanly
+  const triggerKdeCallHotkey = useCallback(() => {
     if (!localPhone) {
       addToast('No valid phone number on this order', 'warning')
       return
     }
     setLastChannel('sim')
     setTimerRunning(true)
-    const a = document.createElement('a')
-    a.href = `tel:${localPhone}`
-    a.click()
+    if (kdeCallLinkRef.current) {
+      kdeCallLinkRef.current.click()
+    } else {
+      window.location.href = `tel:${localPhone}`
+    }
   }, [localPhone, addToast])
+
+  const handleInlineVariantSwap = useCallback(async (idx, newVariantId) => {
+    if (!currentOrder?.id || !newVariantId || swappingIdx !== null) return
+    const target = masterProducts.find(mp => String(mp.shopify_variant_id || mp.id) === String(newVariantId))
+    if (!target) return
+
+    const updatedItems = lineItems.map((it, i) => (
+      i === idx
+        ? {
+            ...it,
+            variant_id: target.shopify_variant_id,
+            sku: target.sku || it.sku,
+            variant_title: target.variant_title || it.variant_title,
+            image_url: target.variant_image_url || target.image_url || it.image_url,
+            price: Number(target.selling_price) > 0 ? target.selling_price : (Number(it.price) || 0),
+          }
+        : it
+    ))
+
+    const discount = extractDiscountSafe(currentOrder)
+    const shippingFee = Number(currentOrder.shipping_fee) || 0
+    const subtotal = updatedItems.reduce((acc, it) => acc + ((parseFloat(it.price) || 0) * (parseInt(it.quantity, 10) || 1)), 0)
+    const newPrice = Math.max(0, subtotal - discount + shippingFee)
+
+    setSwappingIdx(idx)
+    try {
+      const res = await fetch(`/api/orders/${currentOrder.id}/cs-update`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          line_items: updatedItems,
+          price: newPrice,
+          discount_amount: discount,
+          shipping_fee: shippingFee,
+          cs_notes: currentOrder.cs_notes || '',
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.success) {
+        const merged = { ...currentOrder, ...(data.order || {}), line_items: JSON.stringify(updatedItems), price: newPrice }
+        if (typeof onOrderUpdated === 'function') onOrderUpdated(merged)
+        addToast(`✅ Swapped to ${target.variant_title || target.sku} (Shopify + ERP updated!)`, 'success', 2200)
+      } else {
+        addToast(data.error || data.message || 'Variant swap failed', 'error')
+      }
+    } catch (err) {
+      addToast(err.message || 'Variant swap failed', 'error')
+    } finally {
+      setSwappingIdx(null)
+    }
+  }, [currentOrder, swappingIdx, masterProducts, lineItems, authHeaders, onOrderUpdated, addToast])
 
   const triggerWhatsApp = useCallback(async (customMessage = '', withCollage = false) => {
     if (!waPhone || !currentOrder) {
@@ -267,27 +424,6 @@ export default function PowerDialerModal({
     }
   }, [waPhone, currentOrder, activeStore, waMode, addToast])
 
-  const triggerPushToPhone = useCallback(async () => {
-    if (!currentOrder) return
-    setLastChannel('sim')
-    setTimerRunning(true)
-    try {
-      const res = await fetch('/api/orders/call-push-phone', {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify({ store_id: activeStoreId, order_id: currentOrder.id }),
-      })
-      const j = await res.json().catch(() => ({}))
-      if (res.ok && j.success) {
-        addToast(`📱 Sent ${currentOrder.ref_number || '#' + currentOrder.id} to your Mobile Companion!`, 'success', 2200)
-      } else {
-        addToast(j.error || 'Failed to push to phone', 'error')
-      }
-    } catch (err) {
-      addToast(err.message, 'error')
-    }
-  }, [currentOrder, activeStoreId, authHeaders, addToast])
-
   const advanceNext = useCallback(() => {
     setTimerRunning(false)
     if (index + 1 < filteredQueue.length) {
@@ -299,6 +435,15 @@ export default function PowerDialerModal({
 
   const submitOutcome = useCallback(async (outcome, extra = {}) => {
     if (!currentOrder || submitting) return
+    if (outcome === 'confirmed' && oosStockRows.length > 0 && !extra.bypassOosWarn) {
+      const names = oosStockRows
+        .map(r => `• ${r.item.title || r.item.name}${r.item.variant_title && r.item.variant_title !== 'Default Title' ? ` (${r.item.variant_title})` : ''}`)
+        .join('\n')
+      const proceed = window.confirm(
+        `⚠️ Out of Stock Warning!\n\nIs order mein yeh item(s) Out of Stock (0) hain:\n${names}\n\nKya aap phir bhi is order ko CONFIRM karna chahte hain?`
+      )
+      if (!proceed) return
+    }
     setSubmitting(true)
     setTimerRunning(false)
     try {
@@ -356,19 +501,19 @@ export default function PowerDialerModal({
     } finally {
       setSubmitting(false)
     }
-  }, [currentOrder, submitting, lastChannel, callNote, elapsedSec, editAddress, editCity, authHeaders, onOrderUpdated, autoWaOnNoAnswer, waPhone, activeStore, triggerWhatsApp, addToast, advanceNext])
+  }, [currentOrder, submitting, oosStockRows, lastChannel, callNote, elapsedSec, editAddress, editCity, authHeaders, onOrderUpdated, autoWaOnNoAnswer, waPhone, activeStore, triggerWhatsApp, addToast, advanceNext])
 
-  // Keyboard-Only Speed Mode Hotkeys (auto-disabled when typing inside inputs/textareas)
+  // Keyboard-Only Speed Mode Hotkeys (auto-paused when typing inside inputs OR when Edit Order Modal is open on top)
   useEffect(() => {
-    if (!show || doneView) return
+    if (!show || doneView || isEditOrderOpen) return
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase()
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return
       const key = e.key.toLowerCase()
       if (key === 'escape') { e.preventDefault(); onClose(); return }
-      if (key === 'c') { e.preventDefault(); triggerSimCall(); return }
+      if (key === 'c') { e.preventDefault(); triggerKdeCallHotkey(); return }
       if (key === 'w') { e.preventDefault(); triggerWhatsApp('', false); return }
-      if (key === 'p') { e.preventDefault(); triggerPushToPhone(); return }
+      if (key === 'e' && currentOrder?.id && typeof onEditOrder === 'function') { e.preventDefault(); onEditOrder(currentOrder.id); return }
       if (key === '1') { e.preventDefault(); submitOutcome('confirmed'); return }
       if (key === '2') { e.preventDefault(); submitOutcome('no_answer'); return }
       if (key === '3') { e.preventDefault(); submitOutcome('phone_off'); return }
@@ -379,7 +524,7 @@ export default function PowerDialerModal({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [show, doneView, index, onClose, triggerSimCall, triggerWhatsApp, triggerPushToPhone, submitOutcome, advanceNext])
+  }, [show, doneView, isEditOrderOpen, index, currentOrder?.id, onClose, onEditOrder, triggerKdeCallHotkey, triggerWhatsApp, submitOutcome, advanceNext])
 
   if (!show) return null
 
@@ -449,17 +594,6 @@ export default function PowerDialerModal({
             <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
               ✅ {sessionStats.confirmed} · 📵 {sessionStats.no_answer} · ❌ {sessionStats.cancelled}
             </span>
-            {typeof onOpenMobileCompanion === 'function' && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => { onClose(); onOpenMobileCompanion(); }}
-                title="Switch to full-screen Mobile Companion SIM Dialer (open this on your phone!)"
-                style={{ fontSize: '0.72rem', fontWeight: 700 }}
-              >
-                📱 Phone Mode
-              </button>
-            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -582,9 +716,33 @@ export default function PowerDialerModal({
                         </span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5, flexWrap: 'wrap', fontSize: '0.74rem' }}>
-                        <span style={{ fontWeight: 800, fontFamily: 'monospace', color: 'var(--text-primary)', fontSize: '0.84rem' }}>
-                          📞 {localPhone || 'No Phone'}
-                        </span>
+                        {localPhone ? (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <a
+                              href={`tel:${localPhone}`}
+                              onClick={handleKdeCallClick}
+                              title="Click to dial directly via KDE Connect"
+                              style={{ fontWeight: 800, fontFamily: 'monospace', color: '#2563eb', fontSize: '0.84rem', textDecoration: 'none' }}
+                            >
+                              📞 {localPhone}
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                try { navigator.clipboard?.writeText(localPhone) } catch (_) {}
+                                addToast(`Copied ${localPhone}`, 'success', 1400)
+                              }}
+                              title="Copy phone number"
+                              style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: '0.72rem', color: 'var(--text-muted)' }}
+                            >
+                              📋
+                            </button>
+                          </span>
+                        ) : (
+                          <span style={{ fontWeight: 800, fontFamily: 'monospace', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+                            📞 No Phone
+                          </span>
+                        )}
                         {/* Past History / Risk Badge */}
                         {custIntel ? (
                           custIntel.isBlacklisted ? (
@@ -630,21 +788,150 @@ export default function PowerDialerModal({
                     </div>
                   </div>
 
-                  {/* Line Items Strip */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-                    {lineItems.map((it, idx) => (
-                      <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem' }}>
-                        {it.image_url ? (
-                          <img src={it.image_url} alt="" style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', border: '1px solid var(--border)', flexShrink: 0 }} />
-                        ) : (
-                          <span style={{ width: 28, height: 28, borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.75rem', flexShrink: 0 }}>🛍️</span>
-                        )}
-                        <span style={{ fontWeight: 700, color: 'var(--text-primary)', flex: 1 }}>
-                          {it.title || it.name}{it.variant_title && it.variant_title !== 'Default Title' ? ` — ${it.variant_title}` : ''}
-                        </span>
-                        <span style={{ fontWeight: 800, color: 'var(--brand)', whiteSpace: 'nowrap' }}>×{it.quantity || 1}</span>
-                      </div>
-                    ))}
+                  {/* Out-of-Stock Alert Banner (Soft Warning) */}
+                  {oosStockRows.length > 0 && (
+                    <div style={{
+                      marginBottom: 8,
+                      padding: '7px 10px',
+                      borderRadius: 9,
+                      background: 'rgba(239,68,68,0.1)',
+                      border: '1px solid rgba(239,68,68,0.35)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}>
+                      <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#dc2626' }}>
+                        ⚠️ {oosStockRows.length} item Out of Stock — call par swap ya replace karein
+                      </span>
+                      {typeof onEditOrder === 'function' && (
+                        <button
+                          type="button"
+                          onClick={() => onEditOrder(currentOrder.id)}
+                          style={{
+                            padding: '3px 9px', borderRadius: 7, border: '1px solid rgba(239,68,68,0.45)',
+                            background: '#dc2626', color: '#fff', fontSize: '0.7rem', fontWeight: 800, cursor: 'pointer',
+                          }}
+                        >
+                          ✏️ Replace / Edit
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Line Items Header + Full Order Edit Button */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border)', marginBottom: 6 }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      🛍️ Order Items ({lineItems.length})
+                    </span>
+                    {typeof onEditOrder === 'function' && (
+                      <button
+                        type="button"
+                        onClick={() => onEditOrder(currentOrder.id)}
+                        title="Open full Edit Order Modal (Add/Remove items, In-Stock selector, Discount & Shipping) — Hotkey: E"
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 8,
+                          border: '1px solid rgba(99,102,241,0.45)',
+                          background: 'rgba(99,102,241,0.12)',
+                          color: '#4f46e5',
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                        }}
+                      >
+                        <span>✏️ Edit Order / + Add Item</span>
+                        <kbd style={{ fontSize: '0.64rem', padding: '0 4px', borderRadius: 4, background: 'rgba(99,102,241,0.16)' }}>E</kbd>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Line Items Strip with Live Stock Badges & 1-Click Inline Size/Color Swap */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {lineItemStockRows.map((row, idx) => {
+                      const it = row.item
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            fontSize: '0.78rem',
+                            padding: row.isOos ? '5px 7px' : '2px 0',
+                            borderRadius: 8,
+                            background: row.isOos ? 'rgba(239,68,68,0.06)' : 'transparent',
+                            border: row.isOos ? '1px solid rgba(239,68,68,0.22)' : '1px solid transparent',
+                          }}
+                        >
+                          {it.image_url ? (
+                            <img src={it.image_url} alt="" style={{ width: 30, height: 30, borderRadius: 6, objectFit: 'cover', border: '1px solid var(--border)', flexShrink: 0 }} />
+                          ) : (
+                            <span style={{ width: 30, height: 30, borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.75rem', flexShrink: 0 }}>🛍️</span>
+                          )}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                                {it.title || it.name}{it.variant_title && it.variant_title !== 'Default Title' ? ` — ${it.variant_title}` : ''}
+                              </span>
+                              {row.hasStockData && (
+                                <span style={{
+                                  fontSize: '0.64rem',
+                                  fontWeight: 800,
+                                  padding: '1px 6px',
+                                  borderRadius: 99,
+                                  whiteSpace: 'nowrap',
+                                  background: row.isOos ? 'rgba(239,68,68,0.14)' : row.isLow ? 'rgba(245,158,11,0.14)' : 'rgba(16,185,129,0.14)',
+                                  color: row.isOos ? '#dc2626' : row.isLow ? '#b45309' : '#059669',
+                                  border: `1px solid ${row.isOos ? 'rgba(239,68,68,0.35)' : row.isLow ? 'rgba(245,158,11,0.35)' : 'rgba(16,185,129,0.32)'}`,
+                                }}>
+                                  {row.isOos ? '🔴 OOS (0)' : row.isLow ? `⚠️ Low: ${row.stockQty}` : `🟢 Avail: ${row.stockQty}`}
+                                </span>
+                              )}
+                            </div>
+                            {row.canSwap && (
+                              <div style={{ marginTop: 4 }}>
+                                <select
+                                  aria-label="Swap size or color"
+                                  value={row.currentVarVal}
+                                  disabled={swappingIdx !== null}
+                                  onChange={(e) => handleInlineVariantSwap(idx, e.target.value)}
+                                  style={{
+                                    background: 'var(--bg-surface)',
+                                    color: 'var(--text-primary)',
+                                    border: '1px solid var(--border-bright)',
+                                    borderRadius: 7,
+                                    padding: '2px 7px',
+                                    fontSize: '0.69rem',
+                                    fontWeight: 700,
+                                    cursor: swappingIdx !== null ? 'wait' : 'pointer',
+                                    maxWidth: '100%',
+                                  }}
+                                >
+                                  <option value="" disabled>🔄 Swap Size / Color...</option>
+                                  {row.siblingVariants.map(sv => {
+                                    const sQty = Number(sv.inventory_qty ?? sv.stock ?? 0)
+                                    return (
+                                      <option key={sv.shopify_variant_id || sv.id} value={String(sv.shopify_variant_id || sv.id)}>
+                                        🔄 {sv.variant_title || sv.sku} ({sQty > 0 ? `${sQty} avail` : 'OOS'})
+                                      </option>
+                                    )
+                                  })}
+                                </select>
+                                {swappingIdx === idx && (
+                                  <span style={{ marginLeft: 6, fontSize: '0.67rem', color: '#4f46e5', fontWeight: 700 }}>Saving...</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <span style={{ fontWeight: 800, color: 'var(--brand)', whiteSpace: 'nowrap' }}>×{it.quantity || 1}</span>
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
 
@@ -720,18 +1007,20 @@ export default function PowerDialerModal({
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={triggerSimCall}
+                    <a
+                      ref={kdeCallLinkRef}
+                      href={localPhone ? `tel:${localPhone}` : '#'}
+                      onClick={handleKdeCallClick}
+                      title="Direct native tel: call via KDE Connect (same as Command Center)"
                       style={{
-                        width: '100%', padding: '9px 12px', borderRadius: 9, border: 'none', cursor: 'pointer',
-                        background: '#2563eb', color: '#fff', fontWeight: 800, fontSize: '0.84rem',
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                        width: '100%', padding: '10px 12px', borderRadius: 9, border: 'none', cursor: 'pointer',
+                        background: '#2563eb', color: '#fff', fontWeight: 800, fontSize: '0.84rem', textDecoration: 'none',
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxSizing: 'border-box',
                       }}
                     >
-                      <span>📞 SIM Call ({localPhone || '—'})</span>
+                      <span>📞 KDE Connect Call ({localPhone || '—'})</span>
                       <kbd style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(255,255,255,0.2)' }}>C</kbd>
-                    </button>
+                    </a>
 
                     <div style={{ display: 'flex', gap: 6 }}>
                       <button
@@ -757,18 +1046,10 @@ export default function PowerDialerModal({
                       </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={triggerPushToPhone}
-                      style={{
-                        width: '100%', padding: '7px 10px', borderRadius: 8, cursor: 'pointer',
-                        background: 'var(--brand-glow)', color: 'var(--brand)', border: '1px solid var(--brand)',
-                        fontWeight: 700, fontSize: '0.76rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                      }}
-                    >
-                      <span>📱 Push to Mobile SIM Companion</span>
-                      <kbd style={{ fontSize: '0.66rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(124,58,237,0.16)' }}>P</kbd>
-                    </button>
+                    <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5, paddingTop: 1 }}>
+                      <span>⚡</span>
+                      <span>Direct <code style={{ fontSize: '0.68rem' }}>tel:</code> handoff to <b>KDE Connect</b> (1-click SIM dial)</span>
+                    </div>
                   </div>
 
                   {/* Instant Offline QR-to-SIM / WA Box */}
@@ -965,7 +1246,7 @@ export default function PowerDialerModal({
                     ← Prev
                   </button>
                   <span style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
-                    ⌨️ C=Call · W=WA · P=Phone · 1–5=Outcome · →=Skip
+                    ⌨️ C=KDE Call · W=WA · E=Edit Order · 1–5=Outcome · →=Skip
                   </span>
                   <button
                     type="button"
@@ -980,174 +1261,6 @@ export default function PowerDialerModal({
           </div>
         )}
       </div>
-    </div>
-  )
-}
-
-/**
- * MobileDialerCompanionModal — Full-screen thumb-friendly Mobile SIM Dialer Companion.
- * Open this on your mobile browser (same TRACE ERP login) and click "📱 Push to Phone" on laptop!
- */
-export function MobileDialerCompanionModal({
-  show,
-  onClose,
-  pushedOrder,
-  onPushedOrder,
-  onOrderUpdated,
-}) {
-  const { addToast, token, user } = useApp()
-  const [busy, setBusy] = useState(false)
-  const [checking, setChecking] = useState(false)
-  const lastPushedAtRef = useRef(0)
-  const authToken = token || localStorage.getItem('trace_token') || ''
-
-  const fetchLatestPush = useCallback(async (manual = false) => {
-    if (!authToken) return
-    if (manual) setChecking(true)
-    try {
-      const res = await fetch(`/api/orders/call-push-latest?since=${lastPushedAtRef.current}`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      })
-      if (!res.ok) return
-      const data = await res.json().catch(() => ({}))
-      if (data?.success && data.push?.order) {
-        lastPushedAtRef.current = Number(data.push.pushedAt) || Date.now()
-        if (typeof onPushedOrder === 'function') onPushedOrder(data.push.order)
-        try { navigator.vibrate?.([120, 60, 120]) } catch (_) {}
-      } else if (manual) {
-        addToast('No new push found yet — click 📱 Push to Phone on laptop', 'info', 2200)
-      }
-    } catch (_) {
-      // silent retry on next tick
-    } finally {
-      if (manual) setChecking(false)
-    }
-  }, [authToken, onPushedOrder, addToast])
-
-  // Instant + 2.5s backup sync ONLY while Mobile Companion modal is open (zero background load when closed)
-  useEffect(() => {
-    if (!show || !authToken) return
-    fetchLatestPush(false)
-    const timer = setInterval(() => fetchLatestPush(false), 2500)
-    return () => clearInterval(timer)
-  }, [show, authToken, fetchLatestPush])
-
-  if (!show) return null
-
-  const localPhone = pushedOrder ? toLocalPkPhone(pushedOrder.phone) : ''
-  const waPhone = pushedOrder ? toWaPkPhone(pushedOrder.phone) : ''
-
-  const logMobileOutcome = async (outcome, extra = {}) => {
-    if (!pushedOrder || busy) return
-    setBusy(true)
-    try {
-      const res = await fetch(`/api/orders/${pushedOrder.id}/call-outcome`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-        },
-        body: JSON.stringify({ outcome, channel: 'mobile_companion', ...extra }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (res.ok && data.success) {
-        if (data.order && typeof onOrderUpdated === 'function') onOrderUpdated(data.order)
-        addToast(`✅ Saved: ${outcome.replace('_', ' ')}`, 'success', 2000)
-      } else {
-        addToast(data.error || 'Failed to save', 'error')
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 10050, background: 'var(--bg-surface)',
-      display: 'flex', flexDirection: 'column', padding: 18, overflowY: 'auto',
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 8px #10b981' }} />
-          <strong style={{ fontSize: '1.05rem', color: 'var(--text-primary)' }}>📱 Mobile SIM Companion</strong>
-          {user?.username && (
-            <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
-              👤 {user.username}
-            </span>
-          )}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={checking} onClick={() => fetchLatestPush(true)}>
-            {checking ? '⏳...' : '🔄 Check'}
-          </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>✕ Exit</button>
-        </div>
-      </div>
-
-      {!pushedOrder ? (
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 10, padding: 24 }}>
-          <div style={{ fontSize: '3rem' }}>📡</div>
-          <h3 style={{ margin: 0, color: 'var(--text-primary)' }}>Listening for Laptop Pushes...</h3>
-          <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: 320 }}>
-            Keep this open on your phone. Click <b>📱 Push to Phone</b> inside the laptop Power Dialer and the order will pop up here instantly for 1-tap SIM calling!
-          </p>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 460, width: '100%', margin: '0 auto' }}>
-          <div style={{ padding: 16, borderRadius: 14, background: 'var(--bg-elevated)', border: '1.5px solid var(--brand)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontWeight: 900, fontSize: '1.1rem', color: 'var(--text-primary)' }}>{pushedOrder.customer_name}</span>
-              <span style={{ fontWeight: 900, fontSize: '1.05rem', color: '#059669' }}>Rs {Math.round(pushedOrder.price || 0).toLocaleString()}</span>
-            </div>
-            <div style={{ fontSize: '0.82rem', color: 'var(--brand)', fontWeight: 800, marginBottom: 8 }}>
-              {pushedOrder.ref_number} · {pushedOrder.city} · 📞 {localPhone}
-            </div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-primary)', marginBottom: 6 }}>
-              <b>Items:</b> {pushedOrder.product_titles || '—'}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-              <b>Address:</b> {pushedOrder.address || '—'}
-            </div>
-          </div>
-
-          <a
-            href={`tel:${localPhone}`}
-            style={{
-              display: 'block', textAlign: 'center', padding: '16px', borderRadius: 12,
-              background: '#2563eb', color: '#fff', fontWeight: 900, fontSize: '1.05rem', textDecoration: 'none',
-            }}
-          >
-            📞 DIAL SIM NOW ({localPhone})
-          </a>
-
-          <a
-            href={`https://wa.me/${waPhone}`}
-            target="_blank"
-            rel="noreferrer"
-            style={{
-              display: 'block', textAlign: 'center', padding: '14px', borderRadius: 12,
-              background: '#059669', color: '#fff', fontWeight: 900, fontSize: '1rem', textDecoration: 'none',
-            }}
-          >
-            💚 OPEN WHATSAPP
-          </a>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 4 }}>
-            <button type="button" disabled={busy} onClick={() => logMobileOutcome('confirmed')} style={{ padding: 14, borderRadius: 10, border: 'none', background: '#059669', color: '#fff', fontWeight: 800, fontSize: '0.9rem' }}>
-              ✅ Confirm
-            </button>
-            <button type="button" disabled={busy} onClick={() => logMobileOutcome('no_answer')} style={{ padding: 14, borderRadius: 10, border: '1px solid rgba(245,158,11,0.4)', background: 'rgba(245,158,11,0.14)', color: '#b45309', fontWeight: 800, fontSize: '0.9rem' }}>
-              📵 No Answer
-            </button>
-            <button type="button" disabled={busy} onClick={() => logMobileOutcome('phone_off')} style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg-elevated)', color: 'var(--text-primary)', fontWeight: 800, fontSize: '0.9rem' }}>
-              🔇 Phone Off
-            </button>
-            <button type="button" disabled={busy} onClick={() => logMobileOutcome('cancelled', { cancel_reason: 'Mobile CS Call' })} style={{ padding: 14, borderRadius: 10, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: '#dc2626', fontWeight: 800, fontSize: '0.9rem' }}>
-              ❌ Cancel
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

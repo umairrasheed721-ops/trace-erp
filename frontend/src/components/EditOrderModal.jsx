@@ -516,6 +516,7 @@ export default function EditOrderModal({
   return (
     <div
       className="eom-backdrop"
+      style={{ zIndex: 10050 }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) requestClose();
       }}
