@@ -639,16 +639,22 @@ export default function WholesaleCrossSlipsModal({
 
   const attachedCount = Number(check.attached_slip_count || 0)
   const missingCount = Number(check.missing_slip_count || 0)
+  const pendingPairsCount = check.pending_pairs_count !== undefined
+    ? Number(check.pending_pairs_count)
+    : pairs.filter((p) => (p.slip_photos || []).length === 0 && !p.slip_missing).length
+  const allPairsAccounted = pairs.length > 0 && pendingPairsCount === 0
   const parsedWaCount = waCountInput === '' ? null : Number(waCountInput)
   const isCountValidInt = parsedWaCount !== null && Number.isInteger(parsedWaCount) && parsedWaCount >= 0
   const isCountMatched = isCountValidInt && (
     parsedWaCount === attachedCount ||
     (missingCount > 0 && parsedWaCount === attachedCount + missingCount)
   )
+  const canConfirmVerify = isCountMatched || (allPairsAccounted && waCountInput === '')
 
   const handleVerifyCount = async (useOverride = false) => {
     if (isClosed) return
-    if (!isCountValidInt) {
+    const effectiveWaCount = isCountValidInt ? parsedWaCount : (allPairsAccounted ? attachedCount : null)
+    if (effectiveWaCount === null) {
       addToast?.('WhatsApp group ki total cross slips count enter karein (0 ya zyada)', 'warning')
       return
     }
@@ -663,7 +669,7 @@ export default function WholesaleCrossSlipsModal({
         token,
         body: {
           entry_date: selectedDate,
-          expected_wa_slip_count: parsedWaCount,
+          expected_wa_slip_count: effectiveWaCount,
           override_reason: useOverride ? overrideReason.trim() : ''
         }
       })
@@ -1743,18 +1749,19 @@ export default function WholesaleCrossSlipsModal({
                     fontFamily: fontMono,
                     padding: '4px 9px',
                     borderRadius: 8,
-                    background: isCountMatched
+                    background: canConfirmVerify
                       ? `${semGreen}1f`
                       : isCountValidInt
                         ? `${semRed}1f`
                         : elevBg,
-                    color: isCountMatched ? semGreen : (isCountValidInt ? semRed : inkSecondary)
+                    color: canConfirmVerify ? semGreen : (isCountValidInt ? semRed : inkSecondary)
                   }}>
                     Attached: {attachedCount}
                     {missingCount > 0 ? ` • Missing: ${missingCount}` : ''}
-                    {isCountValidInt && (isCountMatched
-                      ? ' • MATCH ✓'
-                      : ` • Farq: ${Math.abs(parsedWaCount - attachedCount)}`)}
+                    {pendingPairsCount > 0 ? ` • Pending: ${pendingPairsCount}` : ''}
+                    {isCountValidInt
+                      ? (isCountMatched ? ' • MATCH ✓' : ` • Farq: ${Math.abs(parsedWaCount - attachedCount)}`)
+                      : (allPairsAccounted ? ' • Ready ✓' : '')}
                   </span>
                 </div>
 
@@ -1772,13 +1779,13 @@ export default function WholesaleCrossSlipsModal({
                   {!isClosed && (
                     <button
                       type="button"
-                      disabled={verifying || !isCountValidInt || (!isCountMatched && !showOverride)}
+                      disabled={verifying || (!canConfirmVerify && !showOverride)}
                       onClick={() => handleVerifyCount(false)}
                       style={{
                         ...btnStyle('green'),
                         flex: isMobile ? 1 : 'none',
-                        opacity: (verifying || !isCountValidInt || !isCountMatched) ? 0.55 : 1,
-                        cursor: (verifying || !isCountValidInt || !isCountMatched) ? 'not-allowed' : 'pointer'
+                        opacity: (verifying || !canConfirmVerify) ? 0.55 : 1,
+                        cursor: (verifying || !canConfirmVerify) ? 'not-allowed' : 'pointer'
                       }}
                     >
                       <UiIcon name="check" size={14} />

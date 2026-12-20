@@ -224,7 +224,7 @@ export default function WholesaleDayCloseModal({
               {/* Cross Slips Verification Gate Banner */}
               {(() => {
                 const cs = info?.cross_slips
-                const isOk = Boolean(cs?.is_verified)
+                const isOk = Boolean(cs?.is_verified || cs?.ready_to_close)
                 const isOv = Boolean(cs?.is_override)
                 return (
                   <div
@@ -243,10 +243,14 @@ export default function WholesaleDayCloseModal({
                         {isOk
                           ? (isOv
                               ? `⚠️ Cross Slips Override: ${cs.attached_slip_count}/${cs.expected_wa_slip_count ?? '?'} (${cs.override_reason})`
-                              : `✅ Cross Slips Verified: ${cs.attached_slip_count}/${cs.expected_wa_slip_count} slips matched${(cs.missing_slip_count || 0) > 0 ? ` (⚠️ ${cs.missing_slip_count} Slip Missing in WA)` : ''}`)
-                          : cs?.status === 'mismatch'
-                            ? `🔒 Cross Slips Mismatch: WhatsApp ${cs.expected_wa_slip_count} vs Attached ${cs.attached_slip_count} — Close Day se pehle match karein`
-                            : `🔒 Cross Slips Pending (${cs?.attached_slip_count || 0} attached) — Close Day se pehle WhatsApp slips count confirm karein`}
+                              : cs?.is_verified
+                                ? `✅ Cross Slips Verified: ${cs.attached_slip_count}/${cs.expected_wa_slip_count} slips matched${(cs.missing_slip_count || 0) > 0 ? ` (⚠️ ${cs.missing_slip_count} Slip Missing in WA)` : ''}`
+                                : `✅ Cross Slips Ready: ${cs.attached_slip_count} Slips Attached${(cs.missing_slip_count || 0) > 0 ? ` + ${cs.missing_slip_count} Marked Missing` : ''} (All ${cs.paired_count} Pairs Accounted)`)
+                          : (cs?.pending_pairs_count || 0) > 0
+                            ? `🔒 ${cs.pending_pairs_count} Cross Pair(s) abhi pending hain — slip attach ya 'Slip Missing' mark karein`
+                            : cs?.status === 'mismatch'
+                              ? `🔒 Cross Slips Mismatch: WhatsApp ${cs.expected_wa_slip_count} vs Attached ${cs.attached_slip_count} — Close Day se pehle match karein`
+                              : `🔒 Cross Slips Pending (${cs?.attached_slip_count || 0} attached) — Close Day se pehle WhatsApp slips count confirm karein`}
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button

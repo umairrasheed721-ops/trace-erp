@@ -2602,6 +2602,7 @@ function getCrossSlipCheckSummary(dateStr) {
 
   let attachedCount = 0;
   let missingCount = 0;
+  let pendingPairsCount = 0;
   const missingPairs = [];
   for (const pr of pairRows) {
     const cnt = parsePhotoList('', pr.slip_photos).length;
@@ -2615,6 +2616,8 @@ function getCrossSlipCheckSummary(dateStr) {
         amount: Number(pr.amount) || 0,
         reason: pr.slip_missing_reason || 'Slip missing in WA group'
       });
+    } else if (cnt === 0) {
+      pendingPairsCount += 1;
     }
   }
 
@@ -2629,12 +2632,17 @@ function getCrossSlipCheckSummary(dateStr) {
   } else if (hasExpected && !accounted) {
     status = 'mismatch';
   }
+  const allPairsAccounted = pairRows.length > 0 && pendingPairsCount === 0;
+  const readyToClose = status === 'verified' || status === 'override' || (allPairsAccounted && status !== 'mismatch');
 
   return {
     entry_date: d,
     expected_wa_slip_count: expectedCount,
     attached_slip_count: attachedCount,
     missing_slip_count: missingCount,
+    pending_pairs_count: pendingPairsCount,
+    all_pairs_accounted: allPairsAccounted,
+    ready_to_close: readyToClose,
     missing_pairs: missingPairs,
     paired_count: pairRows.length,
     online_in_count: Number(onlineStats?.in_cnt) || 0,
@@ -2885,22 +2893,24 @@ function verifyDayBookCrossSlips(payload = {}, actor = '', { isSuperAdmin = fals
   const d = sanitizeDate(payload.entry_date || payload.date);
   assertDateOpen(d);
 
-  const rawExpected = payload.expected_wa_slip_count;
-  if (rawExpected === '' || rawExpected === null || rawExpected === undefined) {
-    throw new Error('WhatsApp group ki total cross slips count (0 ya zyada) enter karein');
-  }
-  const expectedCount = Number(rawExpected);
-  if (!Number.isInteger(expectedCount) || expectedCount < 0) {
-    throw new Error('Valid non-negative number enter karein (maslan 0, 1, 2...)');
-  }
-
   const pairs = db.prepare('SELECT slip_photos, COALESCE(slip_missing, 0) AS slip_missing FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
   let attachedCount = 0;
   let missingCount = 0;
+  let pendingPairsCount = 0;
   for (const pr of pairs) {
     const cnt = parsePhotoList('', pr.slip_photos).length;
     attachedCount += cnt;
     if (cnt === 0 && Number(pr.slip_missing) === 1) missingCount += 1;
+    else if (cnt === 0) pendingPairsCount += 1;
+  }
+
+  const rawExpected = payload.expected_wa_slip_count;
+  const allPairsAccounted = pairs.length > 0 && pendingPairsCount === 0;
+  const expectedCount = (rawExpected === '' || rawExpected === null || rawExpected === undefined)
+    ? (allPairsAccounted ? attachedCount : NaN)
+    : Number(rawExpected);
+  if (!Number.isInteger(expectedCount) || expectedCount < 0) {
+    throw new Error('WhatsApp group ki total cross slips count (0 ya zyada) enter karein');
   }
 
   const overrideReason = String(payload.override_reason || '').trim();
@@ -2965,6 +2975,42 @@ function assertCrossSlipsReadyForAction(dateStr, { isSuperAdmin = false, overrid
     return summary;
   }
 
+  // If ALL marked Cross Pairs are 100% resolved (every pair has slip(s) attached OR explicitly marked 'Slip Missing in WA', 0 pending, no mismatch),
+  // auto-finalize verification cleanly so Close Day & End Session never stay stuck!
+  if (summary.all_pairs_accounted && summary.status !== 'mismatch') {
+    db.prepare(`
+      INSERT INTO wholesale_daybook_slip_checks (
+        entry_date, expected_wa_slip_count, attached_slip_count, status,
+        override_reason, verified_by, verified_at, updated_at
+      )
+      VALUES (?, ?, ?, 'verified', '', ?, datetime('now', '+5 hours'), datetime('now', '+5 hours'))
+      ON CONFLICT(entry_date) DO UPDATE SET
+        expected_wa_slip_count = excluded.expected_wa_slip_count,
+        attached_slip_count = excluded.attached_slip_count,
+        status = 'verified',
+        override_reason = '',
+        verified_by = excluded.verified_by,
+        verified_at = datetime('now', '+5 hours'),
+        updated_at = datetime('now', '+5 hours')
+    `).run(d, summary.attached_slip_count, summary.attached_slip_count, actor || 'Auto');
+
+    writeAuditLog({
+      entity_type: 'cross_slip_check',
+      entity_id: 0,
+      action: 'VERIFY',
+      summary: `Cross Slips auto-verified on Close/End (${d}): ${summary.attached_slip_count} attached${summary.missing_slip_count > 0 ? ` + ${summary.missing_slip_count} marked missing in WA` : ''} (all ${summary.paired_count} pairs accounted)`,
+      new_snapshot: {
+        entry_date: d,
+        expected_wa_slip_count: summary.attached_slip_count,
+        attached_slip_count: summary.attached_slip_count,
+        missing_slip_count: summary.missing_slip_count,
+        status: 'verified'
+      },
+      actor
+    });
+    return getCrossSlipCheckSummary(d);
+  }
+
   const cleanReason = String(overrideReason || '').trim();
   if (isSuperAdmin && cleanReason.length >= 3) {
     const expectedVal = summary.expected_wa_slip_count !== null ? summary.expected_wa_slip_count : summary.attached_slip_count;
@@ -2994,9 +3040,11 @@ function assertCrossSlipsReadyForAction(dateStr, { isSuperAdmin = false, overrid
     return getCrossSlipCheckSummary(d);
   }
 
-  const msg = summary.expected_wa_slip_count === null
-    ? `📎 Cross Slips Verification baaqi hai (${d})! Pehle WhatsApp group ki Cross Slips attach aur count confirm karein (0 slips hon to 0 confirm karein).`
-    : `📎 Cross Slips count match nahi ho raha (${d}): WhatsApp ${summary.expected_wa_slip_count} vs Attached ${summary.attached_slip_count}. Pehle slips poori attach karein${isSuperAdmin ? ' ya Override Reason likhein' : ''}.`;
+  const msg = summary.pending_pairs_count > 0
+    ? `📎 ${summary.pending_pairs_count} Cross Pair(s) ki slip abhi pending hai (${d})! Har pair par slip attach karein ya 'Slip Missing in Group' mark karein.`
+    : summary.expected_wa_slip_count === null
+      ? `📎 Cross Slips Verification baaqi hai (${d})! Pehle WhatsApp group ki Cross Slips attach aur count confirm karein (0 slips hon to 0 confirm karein).`
+      : `📎 Cross Slips count match nahi ho raha (${d}): WhatsApp ${summary.expected_wa_slip_count} vs Attached ${summary.attached_slip_count}. Pehle slips poori attach karein${isSuperAdmin ? ' ya Override Reason likhein' : ''}.`;
   const err = new Error(msg);
   err.code = 'CROSS_SLIPS_REQUIRED';
   err.cross_slips = summary;
