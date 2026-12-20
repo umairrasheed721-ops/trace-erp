@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useApp } from '../../context/AppContext'
 import {
   fmtDate,
   fmtRs,
   todayPktDate,
   wsFetch,
-  uploadCompressedPhoto
+  uploadCompressedPhoto,
+  matchesSmartSearch
 } from './wholesaleHelpers'
 import { useIsCompactViewport } from './useCompactViewport'
 import { UiIcon } from '../UiIcon'
@@ -16,6 +17,8 @@ export default function WholesaleCrossSlipsModal({
   addToast,
   isSuperAdmin = false,
   promptBanner = '',
+  initialEntry = null,
+  initialStep = null,
   onClose,
   onSaved = null,
   onVerified = null,
@@ -28,28 +31,42 @@ export default function WholesaleCrossSlipsModal({
 
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState(null)
+  const [step, setStep] = useState(() => {
+    if (initialStep === 2) return 2
+    if (initialEntry?.cross_pair_id) return 2
+    return 1
+  })
   const [busyKey, setBusyKey] = useState('')
   const [reopening, setReopening] = useState(false)
   const [verifying, setVerifying] = useState(false)
 
-  // Active target for Ctrl+V paste: { type: 'pair', pairId } | { type: 'suggested', idx } | null
-  const [pasteTarget, setPasteTarget] = useState(null)
-  const [dragHoverKey, setDragHoverKey] = useState('')
+  // Step 1: Manual Side-by-Side selection & search
+  const [selectedInId, setSelectedInId] = useState(() => (
+    initialEntry && !initialEntry.cross_pair_id && initialEntry.direction === 'in' ? Number(initialEntry.id) : null
+  ))
+  const [selectedOutId, setSelectedOutId] = useState(() => (
+    initialEntry && !initialEntry.cross_pair_id && initialEntry.direction === 'out' ? Number(initialEntry.id) : null
+  ))
+  const [pairNote, setPairNote] = useState('')
+  const [inSearch, setInSearch] = useState('')
+  const [outSearch, setOutSearch] = useState('')
 
-  // Manual pair builder state
-  const [manualInId, setManualInId] = useState('')
-  const [manualOutId, setManualOutId] = useState('')
-  const [manualNotes, setManualNotes] = useState('')
+  // Step 2: Active target for Ctrl+V paste & Drag/Drop
+  const [pasteTargetPairId, setPasteTargetPairId] = useState(() => (
+    initialEntry?.cross_pair_id ? Number(initialEntry.cross_pair_id) : null
+  ))
+  const [dragHoverPairId, setDragHoverPairId] = useState(null)
 
   // WhatsApp count verification state
   const [waCountInput, setWaCountInput] = useState('')
   const [showOverride, setShowOverride] = useState(false)
   const [overrideReason, setOverrideReason] = useState('')
 
-  // Hidden file inputs for per-card upload (Desktop multi-file + Mobile Camera/Gallery)
+  // Hidden file inputs for Step 2 upload (Desktop multi-file + Mobile Camera/Gallery)
   const fileInputRef = useRef(null)
   const cameraInputRef = useRef(null)
-  const uploadTargetRef = useRef(null)
+  const uploadPairIdRef = useRef(null)
+  const didInitStepRef = useRef(false)
 
   const cardBg = isDark ? '#19191b' : '#ffffff'
   const surfaceBg = isDark ? '#141415' : '#f8fafc'
@@ -77,13 +94,18 @@ export default function WholesaleCrossSlipsModal({
       if (payload?.check?.override_reason) {
         setOverrideReason(payload.check.override_reason)
       }
-      // Auto-select first sensible paste target on desktop
+      if (!didInitStepRef.current && payload) {
+        didInitStepRef.current = true
+        if (!initialStep && !initialEntry && payload.is_closed) {
+          setStep(2)
+        }
+      }
       if (payload && !payload.is_closed) {
-        const pairMissingSlip = (payload.pairs || []).find((p) => (p.slip_photos || []).length === 0)
-        if (pairMissingSlip) {
-          setPasteTarget((prev) => prev || { type: 'pair', pairId: pairMissingSlip.id })
-        } else if ((payload.suggested_pairs || []).length > 0) {
-          setPasteTarget((prev) => prev || { type: 'suggested', key: `${payload.suggested_pairs[0].in_entry.id}-${payload.suggested_pairs[0].out_entry.id}` })
+        const missingSlip = (payload.pairs || []).find((p) => (p.slip_photos || []).length === 0)
+        if (missingSlip) {
+          setPasteTargetPairId((prev) => prev || missingSlip.id)
+        } else if ((payload.pairs || []).length > 0) {
+          setPasteTargetPairId((prev) => prev || payload.pairs[0].id)
         }
       }
     } catch (err) {
@@ -91,7 +113,7 @@ export default function WholesaleCrossSlipsModal({
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [selectedDate, token, addToast])
+  }, [selectedDate, token, addToast, initialEntry, initialStep])
 
   useEffect(() => {
     loadData()
@@ -100,7 +122,6 @@ export default function WholesaleCrossSlipsModal({
   const isClosed = Boolean(data?.is_closed)
   const canReopen = isSuperAdmin || selectedDate >= todayPktDate()
   const pairs = data?.pairs || []
-  const suggestedPairs = data?.suggested_pairs || []
   const unpairedIn = data?.unpaired_in || []
   const unpairedOut = data?.unpaired_out || []
   const check = data?.check || {
@@ -110,6 +131,29 @@ export default function WholesaleCrossSlipsModal({
     status: 'pending',
     is_verified: false
   }
+
+  const selectedInRow = useMemo(
+    () => unpairedIn.find((r) => Number(r.id) === Number(selectedInId)) || null,
+    [unpairedIn, selectedInId]
+  )
+  const selectedOutRow = useMemo(
+    () => unpairedOut.find((r) => Number(r.id) === Number(selectedOutId)) || null,
+    [unpairedOut, selectedOutId]
+  )
+
+  const filteredIn = useMemo(() => {
+    if (!inSearch.trim()) return unpairedIn
+    return unpairedIn.filter((r) => matchesSmartSearch([
+      r.display_label, r.party_name, r.party_city, r.description, r.reference_no, String(r.amount || ''), r.payment_mode
+    ], inSearch))
+  }, [unpairedIn, inSearch])
+
+  const filteredOut = useMemo(() => {
+    if (!outSearch.trim()) return unpairedOut
+    return unpairedOut.filter((r) => matchesSmartSearch([
+      r.display_label, r.party_name, r.party_city, r.description, r.reference_no, String(r.amount || ''), r.payment_mode
+    ], outSearch))
+  }, [unpairedOut, outSearch])
 
   const uploadFilesArray = useCallback(async (files, labelHint = 'cross_slip') => {
     const imageFiles = Array.from(files || []).filter((f) => f && (!f.type || f.type.startsWith('image/')))
@@ -132,55 +176,92 @@ export default function WholesaleCrossSlipsModal({
     return urls
   }, [token, selectedDate, addToast])
 
-  const handleSavePairWithPhotos = useCallback(async ({ pairId = null, inEntryId, outEntryId, existingPhotos = [], files = [], notes = '', labelHint = '' }) => {
+  // Step 1: Confirm & Mark Manual Cross Pair (Cash auto-converts to Online + Cross)
+  const handleConfirmManualCross = async () => {
     if (isClosed) {
       addToast?.('Date closed hai — pehle Reopen karein', 'warning')
       return
     }
-    const key = pairId ? `pair-${pairId}` : `sug-${inEntryId}-${outEntryId}`
-    setBusyKey(key)
+    if (!selectedInRow || !selectedOutRow) {
+      addToast?.('Left se 1 IN entry aur Right se 1 OUT entry select karein', 'warning')
+      return
+    }
+    setBusyKey('confirm-pair')
     try {
-      let addedUrls = []
-      if (files && files.length > 0) {
-        addedUrls = await uploadFilesArray(files, labelHint)
-        if (addedUrls.length === 0) {
-          setBusyKey('')
-          return
-        }
-      }
-      const nextPhotos = Array.from(new Set([...(existingPhotos || []), ...addedUrls]))
-      const endpoint = pairId ? `/daybook/cross-slips/pair/${pairId}` : '/daybook/cross-slips/pair'
-      const method = pairId ? 'PUT' : 'POST'
-      const res = await wsFetch(endpoint, {
-        method,
+      const res = await wsFetch('/daybook/cross-slips/pair', {
+        method: 'POST',
         token,
         body: {
           entry_date: selectedDate,
-          in_entry_id: inEntryId,
-          out_entry_id: outEntryId,
-          slip_photos: nextPhotos,
-          notes
+          in_entry_id: selectedInRow.id,
+          out_entry_id: selectedOutRow.id,
+          slip_photos: [],
+          notes: pairNote.trim()
         }
       })
       if (res.data) {
         setData(res.data)
-        if (res.data.pair_id && !pairId) {
-          setPasteTarget({ type: 'pair', pairId: res.data.pair_id })
-        }
+        if (res.data.pair_id) setPasteTargetPairId(res.data.pair_id)
       }
+      setSelectedInId(null)
+      setSelectedOutId(null)
+      setPairNote('')
       onSaved?.()
+      const convertedCash = selectedInRow.payment_mode === 'cash' || selectedOutRow.payment_mode === 'cash'
       addToast?.(
-        addedUrls.length > 0
-          ? `✅ ${addedUrls.length} slip${addedUrls.length > 1 ? 's' : ''} attach aur Customer + Vendor dono ledgers par sync ho gayi!`
-          : '🔗 Cross Pair link ho gaya — ab slip paste ya upload karein!',
+        convertedCash
+          ? '✅ Cross Pair mark ho gaya (Cash → Online auto-updated)! Agla pair select karein ya Step 2 par slips lagayein.'
+          : '✅ Cross Pair mark ho gaya! Agla pair select karein ya Step 2 par slips lagayein.',
         'success'
       )
     } catch (err) {
-      addToast?.(err.message || 'Cross pair save nahi ho saka', 'error')
+      addToast?.(err.message || 'Cross pair mark nahi ho saka', 'error')
     } finally {
       setBusyKey('')
     }
-  }, [isClosed, uploadFilesArray, token, selectedDate, onSaved, addToast])
+  }
+
+  // Step 2: Attach Slips to a Marked Cross Pair
+  const handleAttachSlipsToPair = useCallback(async (pair, files) => {
+    if (isClosed) {
+      addToast?.('Date closed hai — pehle Reopen karein', 'warning')
+      return
+    }
+    if (!pair || !files || files.length === 0) return
+    setBusyKey(`pair-${pair.id}`)
+    try {
+      const hint = `${pair.in_entry?.display_label || 'IN'}_to_${pair.out_entry?.display_label || 'OUT'}`
+      const addedUrls = await uploadFilesArray(files, hint)
+      if (addedUrls.length === 0) {
+        setBusyKey('')
+        return
+      }
+      const nextPhotos = Array.from(new Set([...(pair.slip_photos || []), ...addedUrls]))
+      const res = await wsFetch(`/daybook/cross-slips/pair/${pair.id}`, {
+        method: 'PUT',
+        token,
+        body: {
+          slip_photos: nextPhotos,
+          notes: pair.notes || ''
+        }
+      })
+      if (res.data) {
+        setData(res.data)
+        // Auto-advance paste target to next pair that still needs a slip
+        const nextMissing = (res.data.pairs || []).find((p) => (p.slip_photos || []).length === 0)
+        if (nextMissing) setPasteTargetPairId(nextMissing.id)
+      }
+      onSaved?.()
+      addToast?.(
+        `✅ ${addedUrls.length} slip${addedUrls.length > 1 ? 's' : ''} attach aur Customer + Vendor dono ledgers par sync ho gayi!`,
+        'success'
+      )
+    } catch (err) {
+      addToast?.(err.message || 'Slip upload nahi ho saki', 'error')
+    } finally {
+      setBusyKey('')
+    }
+  }, [isClosed, uploadFilesArray, token, onSaved, addToast])
 
   const handleRemoveSingleSlip = async (pair, urlToRemove) => {
     if (isClosed) return
@@ -207,7 +288,10 @@ export default function WholesaleCrossSlipsModal({
 
   const handleUnpair = async (pair) => {
     if (isClosed) return
-    if (!window.confirm(`Kya aap "${pair.in_entry?.display_label}" ↔ "${pair.out_entry?.display_label}" ko unpair karna chahte hain? Is se dono ledgers se synced slip hat jaye gi.`)) {
+    const revertHint = (pair.prev_in_mode === 'cash' || pair.prev_out_mode === 'cash')
+      ? ' (Purana Cash mode bhi safely wapas aa jaye ga.)'
+      : ''
+    if (!window.confirm(`Kya aap "${pair.in_entry?.display_label}" ↔ "${pair.out_entry?.display_label}" ko unpair karna chahte hain?${revertHint}`)) {
       return
     }
     setBusyKey(`pair-${pair.id}`)
@@ -217,11 +301,9 @@ export default function WholesaleCrossSlipsModal({
         token
       })
       if (res.data) setData(res.data)
-      if (pasteTarget?.type === 'pair' && pasteTarget.pairId === pair.id) {
-        setPasteTarget(null)
-      }
+      if (pasteTargetPairId === pair.id) setPasteTargetPairId(null)
       onSaved?.()
-      addToast?.('🔓 Cross pair unpair ho gaya', 'info')
+      addToast?.('🔓 Cross pair unpair ho gaya aur entries wapas Side-by-Side list mein aa gayin', 'info')
     } catch (err) {
       addToast?.(err.message || 'Unpair nahi ho saka', 'error')
     } finally {
@@ -229,27 +311,9 @@ export default function WholesaleCrossSlipsModal({
     }
   }
 
-  const handleManualPairSubmit = async (e) => {
-    e.preventDefault()
-    if (!manualInId || !manualOutId) {
-      addToast?.('Pehle Online IN (Customer/Bill) aur Online OUT (Vendor) dono select karein', 'warning')
-      return
-    }
-    await handleSavePairWithPhotos({
-      inEntryId: Number(manualInId),
-      outEntryId: Number(manualOutId),
-      existingPhotos: [],
-      files: [],
-      notes: manualNotes.trim()
-    })
-    setManualInId('')
-    setManualOutId('')
-    setManualNotes('')
-  }
-
-  // Global Ctrl+V / Cmd+V listener while modal is open (paste slip straight from WhatsApp Desktop/Web!)
+  // Global Ctrl+V / Cmd+V listener while on Step 2 (paste slip straight from WhatsApp Desktop/Web!)
   useEffect(() => {
-    if (isClosed) return undefined
+    if (isClosed || step !== 2) return undefined
     const onPaste = (e) => {
       const items = e.clipboardData?.items
       if (!items || items.length === 0) return
@@ -263,58 +327,23 @@ export default function WholesaleCrossSlipsModal({
       if (pastedImages.length === 0) return
       e.preventDefault()
 
-      // Resolve target: explicit pasteTarget -> first pair without slip -> first suggested pair -> first pair
-      let resolved = pasteTarget
-      if (resolved?.type === 'pair' && !pairs.some((p) => p.id === resolved.pairId)) {
-        resolved = null
+      let targetPair = pairs.find((p) => p.id === pasteTargetPairId)
+      if (!targetPair) {
+        targetPair = pairs.find((p) => (p.slip_photos || []).length === 0) || pairs[0] || null
       }
-      if (resolved?.type === 'suggested' && !suggestedPairs.some((s) => `${s.in_entry.id}-${s.out_entry.id}` === resolved.key)) {
-        resolved = null
-      }
-      if (!resolved) {
-        const emptyPair = pairs.find((p) => (p.slip_photos || []).length === 0)
-        if (emptyPair) resolved = { type: 'pair', pairId: emptyPair.id }
-        else if (suggestedPairs.length > 0) resolved = { type: 'suggested', key: `${suggestedPairs[0].in_entry.id}-${suggestedPairs[0].out_entry.id}` }
-        else if (pairs.length > 0) resolved = { type: 'pair', pairId: pairs[0].id }
-      }
-
-      if (!resolved) {
-        addToast?.('Pehle neeche Manual Pair ya Suggested Pair select karein, phir Ctrl+V se slip paste karein', 'warning')
+      if (!targetPair) {
+        addToast?.('Pehle Step 1 mein Cross Pair mark karein, phir Step 2 par Ctrl+V se slip paste karein', 'warning')
         return
       }
-
-      if (resolved.type === 'pair') {
-        const targetPair = pairs.find((p) => p.id === resolved.pairId)
-        if (!targetPair) return
-        handleSavePairWithPhotos({
-          pairId: targetPair.id,
-          inEntryId: targetPair.in_entry_id,
-          outEntryId: targetPair.out_entry_id,
-          existingPhotos: targetPair.slip_photos || [],
-          files: pastedImages,
-          notes: targetPair.notes || '',
-          labelHint: `${targetPair.in_entry?.display_label || 'IN'}_to_${targetPair.out_entry?.display_label || 'OUT'}`
-        })
-      } else if (resolved.type === 'suggested') {
-        const targetSug = suggestedPairs.find((s) => `${s.in_entry.id}-${s.out_entry.id}` === resolved.key)
-        if (!targetSug) return
-        handleSavePairWithPhotos({
-          inEntryId: targetSug.in_entry.id,
-          outEntryId: targetSug.out_entry.id,
-          existingPhotos: [],
-          files: pastedImages,
-          notes: '',
-          labelHint: `${targetSug.in_entry?.display_label || 'IN'}_to_${targetSug.out_entry?.display_label || 'OUT'}`
-        })
-      }
+      handleAttachSlipsToPair(targetPair, pastedImages)
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [isClosed, pasteTarget, pairs, suggestedPairs, handleSavePairWithPhotos, addToast])
+  }, [isClosed, step, pairs, pasteTargetPairId, handleAttachSlipsToPair, addToast])
 
-  const triggerFilePicker = (target, useCamera = false) => {
+  const triggerFilePicker = (pairId, useCamera = false) => {
     if (isClosed) return
-    uploadTargetRef.current = target
+    uploadPairIdRef.current = pairId
     const ref = useCamera ? cameraInputRef : fileInputRef
     if (ref.current) {
       ref.current.value = ''
@@ -324,60 +353,9 @@ export default function WholesaleCrossSlipsModal({
 
   const handleHiddenFileChange = (e) => {
     const files = e.target.files
-    const target = uploadTargetRef.current
-    if (!files || files.length === 0 || !target) return
-    if (target.type === 'pair') {
-      const pair = pairs.find((p) => p.id === target.pairId)
-      if (!pair) return
-      handleSavePairWithPhotos({
-        pairId: pair.id,
-        inEntryId: pair.in_entry_id,
-        outEntryId: pair.out_entry_id,
-        existingPhotos: pair.slip_photos || [],
-        files,
-        notes: pair.notes || '',
-        labelHint: `${pair.in_entry?.display_label || 'IN'}_to_${pair.out_entry?.display_label || 'OUT'}`
-      })
-    } else if (target.type === 'suggested') {
-      handleSavePairWithPhotos({
-        inEntryId: target.inEntryId,
-        outEntryId: target.outEntryId,
-        existingPhotos: [],
-        files,
-        notes: '',
-        labelHint: target.labelHint || 'cross_slip'
-      })
-    }
-  }
-
-  const handleDropOnCard = (e, target) => {
-    e.preventDefault()
-    setDragHoverKey('')
-    if (isClosed) return
-    const files = e.dataTransfer?.files
-    if (!files || files.length === 0) return
-    if (target.type === 'pair') {
-      const pair = pairs.find((p) => p.id === target.pairId)
-      if (!pair) return
-      handleSavePairWithPhotos({
-        pairId: pair.id,
-        inEntryId: pair.in_entry_id,
-        outEntryId: pair.out_entry_id,
-        existingPhotos: pair.slip_photos || [],
-        files,
-        notes: pair.notes || '',
-        labelHint: `${pair.in_entry?.display_label || 'IN'}_to_${pair.out_entry?.display_label || 'OUT'}`
-      })
-    } else if (target.type === 'suggested') {
-      handleSavePairWithPhotos({
-        inEntryId: target.inEntryId,
-        outEntryId: target.outEntryId,
-        existingPhotos: [],
-        files,
-        notes: '',
-        labelHint: target.labelHint || 'cross_slip'
-      })
-    }
+    const pair = pairs.find((p) => p.id === uploadPairIdRef.current)
+    if (!files || files.length === 0 || !pair) return
+    handleAttachSlipsToPair(pair, files)
   }
 
   const handleReopen = async () => {
@@ -437,24 +415,18 @@ export default function WholesaleCrossSlipsModal({
     }
   }
 
-  const selectedManualIn = unpairedIn.find((r) => String(r.id) === String(manualInId))
-  const selectedManualOut = unpairedOut.find((r) => String(r.id) === String(manualOutId))
-  const manualAmountDiff = selectedManualIn && selectedManualOut
-    ? Math.abs((Number(selectedManualIn.amount) || 0) - (Number(selectedManualOut.amount) || 0))
-    : 0
-
   const statusMeta = check.status === 'verified'
     ? { label: `Verified (${check.attached_slip_count}/${check.expected_wa_slip_count})`, color: semGreen, bg: isDark ? 'rgba(76,195,138,0.14)' : 'rgba(22,163,74,0.1)' }
     : check.status === 'override'
       ? { label: `Override (${check.attached_slip_count}/${check.expected_wa_slip_count ?? '?'})`, color: semAmber, bg: isDark ? 'rgba(245,158,11,0.14)' : 'rgba(180,83,9,0.1)' }
       : check.status === 'mismatch'
         ? { label: `Mismatch (${check.attached_slip_count}/${check.expected_wa_slip_count})`, color: semRed, bg: isDark ? 'rgba(242,107,107,0.14)' : 'rgba(220,38,38,0.1)' }
-        : { label: `Pending (${check.attached_slip_count} attached)`, color: semAmber, bg: isDark ? 'rgba(245,158,11,0.14)' : 'rgba(180,83,9,0.1)' }
+        : { label: `Pending (${check.attached_slip_count} slips)`, color: semAmber, bg: isDark ? 'rgba(245,158,11,0.14)' : 'rgba(180,83,9,0.1)' }
 
   const btnStyle = (variant = 'default') => {
     const base = {
-      height: isMobile ? 36 : 32,
-      padding: isMobile ? '0 12px' : '0 11px',
+      height: isMobile ? 35 : 32,
+      padding: isMobile ? '0 10px' : '0 11px',
       borderRadius: 8,
       fontSize: 12,
       fontWeight: 700,
@@ -475,6 +447,134 @@ export default function WholesaleCrossSlipsModal({
     return base
   }
 
+  const pairAmountDiff = selectedInRow && selectedOutRow
+    ? Math.abs((Number(selectedInRow.amount) || 0) - (Number(selectedOutRow.amount) || 0))
+    : 0
+  const willConvertCash = Boolean(
+    selectedInRow && selectedOutRow && (selectedInRow.payment_mode === 'cash' || selectedOutRow.payment_mode === 'cash')
+  )
+
+  const renderMatchRowCard = (row, side) => {
+    const isInSide = side === 'in'
+    const isSelected = isInSide
+      ? Number(selectedInId) === Number(row.id)
+      : Number(selectedOutId) === Number(row.id)
+    const oppositeSelected = isInSide ? selectedOutRow : selectedInRow
+    const isSameAmtHint = Boolean(
+      oppositeSelected &&
+      !isSelected &&
+      Math.abs((Number(row.amount) || 0) - (Number(oppositeSelected.amount) || 0)) <= 1
+    )
+    const isCashMode = row.payment_mode === 'cash'
+
+    return (
+      <button
+        key={row.id}
+        type="button"
+        disabled={isClosed}
+        onClick={() => {
+          if (isClosed) return
+          if (isInSide) {
+            setSelectedInId((prev) => (Number(prev) === Number(row.id) ? null : Number(row.id)))
+          } else {
+            setSelectedOutId((prev) => (Number(prev) === Number(row.id) ? null : Number(row.id)))
+          }
+        }}
+        style={{
+          width: '100%',
+          textAlign: 'left',
+          padding: isMobile ? '8px 8px' : '9px 11px',
+          borderRadius: 9,
+          background: isSelected
+            ? (isDark ? 'rgba(96,165,250,0.16)' : '#eff6ff')
+            : isSameAmtHint
+              ? (isDark ? 'rgba(245,158,11,0.11)' : '#fffbeb')
+              : cardBg,
+          border: isSelected
+            ? `2px solid ${accentBlue}`
+            : isSameAmtHint
+              ? `1.5px solid ${semAmber}`
+              : `1px solid ${borderCol}`,
+          borderLeft: isSelected
+            ? `4px solid ${accentBlue}`
+            : isSameAmtHint
+              ? `4px solid ${semAmber}`
+              : `3px solid ${isInSide ? semGreen : semRed}`,
+          color: inkPrimary,
+          cursor: isClosed ? 'default' : 'pointer',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 3,
+          transition: 'border-color 0.12s ease, background 0.12s ease'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6 }}>
+          <div style={{
+            fontSize: isMobile ? 11.5 : 12.5,
+            fontWeight: 800,
+            lineHeight: 1.25,
+            minWidth: 0,
+            wordBreak: 'break-word'
+          }}>
+            {row.display_label}
+          </div>
+          <div style={{
+            fontSize: isMobile ? 11.5 : 13,
+            fontWeight: 800,
+            fontFamily: fontMono,
+            color: isInSide ? semGreen : semRed,
+            flexShrink: 0
+          }}>
+            {fmtRs(row.amount)}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+          <span style={{
+            fontSize: 9.5,
+            fontWeight: 800,
+            padding: '1px 5px',
+            borderRadius: 4,
+            background: isCashMode
+              ? (isDark ? 'rgba(161,161,166,0.16)' : '#e2e8f0')
+              : (isDark ? 'rgba(96,165,250,0.18)' : '#dbeafe'),
+            color: isCashMode ? inkSecondary : accentBlue,
+            textTransform: 'uppercase'
+          }}>
+            {row.payment_mode || 'cash'}
+          </span>
+          {row.is_cash_bill_ref && (
+            <span style={{ fontSize: 9.5, fontWeight: 700, color: semAmber }}>Bill #</span>
+          )}
+          {row.reference_no && (
+            <span style={{ fontSize: 10.5, fontFamily: fontMono, fontWeight: 700, color: accentBlue }}>
+              Ref: {row.reference_no}
+            </span>
+          )}
+          {isSameAmtHint && (
+            <span style={{
+              marginLeft: 'auto',
+              fontSize: 9.5,
+              fontWeight: 800,
+              padding: '1px 5px',
+              borderRadius: 4,
+              background: `${semAmber}24`,
+              color: semAmber
+            }}>
+              Same Amt
+            </span>
+          )}
+        </div>
+
+        {row.party_name && row.description && row.description !== row.reference_no && (
+          <div style={{ fontSize: 10.5, color: inkMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {row.description}
+          </div>
+        )}
+      </button>
+    )
+  }
+
   return (
     <div
       onClick={(e) => { if (e.target === e.currentTarget) onClose?.() }}
@@ -482,15 +582,15 @@ export default function WholesaleCrossSlipsModal({
         position: 'fixed',
         inset: 0,
         zIndex: 1200,
-        background: 'rgba(2, 6, 23, 0.68)',
+        background: 'rgba(2, 6, 23, 0.72)',
         backdropFilter: 'blur(3px)',
         display: 'flex',
         alignItems: isMobile ? 'flex-end' : 'center',
         justifyContent: 'center',
-        padding: isMobile ? 0 : 16
+        padding: isMobile ? 0 : 14
       }}
     >
-      {/* Hidden multi-file & mobile camera inputs */}
+      {/* Hidden multi-file & mobile camera inputs for Step 2 */}
       <input
         ref={fileInputRef}
         type="file"
@@ -511,14 +611,14 @@ export default function WholesaleCrossSlipsModal({
       <div
         style={{
           width: '100%',
-          maxWidth: isMobile ? '100%' : 940,
-          height: isMobile ? '94dvh' : 'auto',
-          maxHeight: isMobile ? '94dvh' : '90vh',
+          maxWidth: isMobile ? '100%' : 1080,
+          height: isMobile ? '95dvh' : '90vh',
+          maxHeight: isMobile ? '95dvh' : '92vh',
           background: cardBg,
           color: inkPrimary,
           borderRadius: isMobile ? '16px 16px 0 0' : 14,
           border: `1px solid ${borderCol}`,
-          boxShadow: '0 24px 64px rgba(0,0,0,0.42)',
+          boxShadow: '0 24px 64px rgba(0,0,0,0.45)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden'
@@ -527,44 +627,36 @@ export default function WholesaleCrossSlipsModal({
         {/* Header */}
         <div
           style={{
-            padding: isMobile ? '14px 14px 12px' : '15px 20px',
+            padding: isMobile ? '12px 12px 10px' : '13px 18px',
             borderBottom: `1px solid ${borderCol}`,
             display: 'flex',
-            alignItems: 'flex-start',
+            alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 12,
+            gap: 10,
             flexWrap: 'wrap'
           }}
         >
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <UiIcon name="link" size={18} color={accentBlue} />
-              <span style={{ fontSize: isMobile ? 15 : 17, fontWeight: 800 }}>
+              <UiIcon name="link" size={17} color={accentBlue} />
+              <span style={{ fontSize: isMobile ? 14.5 : 16.5, fontWeight: 800 }}>
                 Cross Slips Verification
               </span>
               <span style={{
-                fontSize: 12, fontWeight: 700, fontFamily: fontMono,
-                padding: '2px 8px', borderRadius: 6,
+                fontSize: 11.5, fontWeight: 700, fontFamily: fontMono,
+                padding: '2px 7px', borderRadius: 6,
                 background: elevBg, border: `1px solid ${borderCol}`, color: inkSecondary
               }}>
                 {fmtDate(selectedDate)}
               </span>
               <span style={{
-                fontSize: 11.5, fontWeight: 800,
-                padding: '3px 9px', borderRadius: 999,
+                fontSize: 11, fontWeight: 800,
+                padding: '2px 8px', borderRadius: 999,
                 background: statusMeta.bg, color: statusMeta.color,
                 border: `1px solid ${statusMeta.color}44`
               }}>
                 {statusMeta.label}
               </span>
-            </div>
-            <div style={{ fontSize: 12, color: inkSecondary, marginTop: 4 }}>
-              Customer Online IN ↔ Vendor Online OUT ko link karein aur WhatsApp slips attach karein — dono Khata ledgers par auto-sync hoga.
-              {!isMobile && !isClosed && (
-                <span style={{ marginLeft: 6, color: accentBlue, fontWeight: 600 }}>
-                  Tip: Kisi bhi card par click karein aur WhatsApp se Ctrl+V paste karein!
-                </span>
-              )}
             </div>
           </div>
 
@@ -573,20 +665,88 @@ export default function WholesaleCrossSlipsModal({
           </button>
         </div>
 
-        {/* Optional Gate Prompt Banner (when opened from End Session / Close Day block) */}
+        {/* 2-Step Switcher Bar */}
+        <div style={{
+          padding: isMobile ? '8px 10px' : '9px 18px',
+          background: surfaceBg,
+          borderBottom: `1px solid ${borderCol}`,
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 8
+        }}>
+          <button
+            type="button"
+            onClick={() => setStep(1)}
+            style={{
+              height: isMobile ? 38 : 36,
+              padding: '0 10px',
+              borderRadius: 9,
+              border: step === 1 ? `1.5px solid ${accentBlue}` : `1px solid ${borderCol}`,
+              background: step === 1 ? (isDark ? 'rgba(96,165,250,0.16)' : '#eff6ff') : cardBg,
+              color: step === 1 ? accentBlue : inkSecondary,
+              fontSize: isMobile ? 11.5 : 12.5,
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6
+            }}
+          >
+            <span>1. Match Cross (IN | OUT)</span>
+            <span style={{
+              fontSize: 10.5, fontFamily: fontMono,
+              padding: '1px 6px', borderRadius: 99,
+              background: elevBg, color: inkPrimary
+            }}>
+              {unpairedIn.length}/{unpairedOut.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStep(2)}
+            style={{
+              height: isMobile ? 38 : 36,
+              padding: '0 10px',
+              borderRadius: 9,
+              border: step === 2 ? `1.5px solid ${semGreen}` : `1px solid ${borderCol}`,
+              background: step === 2 ? (isDark ? 'rgba(76,195,138,0.15)' : '#f0fdf4') : cardBg,
+              color: step === 2 ? semGreen : inkSecondary,
+              fontSize: isMobile ? 11.5 : 12.5,
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6
+            }}
+          >
+            <span>2. Upload Slips &amp; WA Count</span>
+            <span style={{
+              fontSize: 10.5, fontFamily: fontMono,
+              padding: '1px 6px', borderRadius: 99,
+              background: elevBg, color: inkPrimary
+            }}>
+              {pairs.length} Pairs • {check.attached_slip_count || 0} Slips
+            </span>
+          </button>
+        </div>
+
+        {/* Optional Gate Prompt Banner */}
         {promptBanner && (
           <div style={{
-            padding: '10px 18px',
+            padding: '8px 16px',
             background: isDark ? 'rgba(245,158,11,0.14)' : '#fffbeb',
             borderBottom: `1px solid ${isDark ? 'rgba(245,158,11,0.35)' : '#fde68a'}`,
             color: isDark ? '#fcd34d' : '#92400e',
-            fontSize: 12.5,
+            fontSize: 12,
             fontWeight: 700,
             display: 'flex',
             alignItems: 'center',
             gap: 8
           }}>
-            <UiIcon name="alert" size={16} />
+            <UiIcon name="alert" size={15} />
             <span>{promptBanner}</span>
           </div>
         )}
@@ -594,666 +754,731 @@ export default function WholesaleCrossSlipsModal({
         {/* Closed Date Banner + Inline Reopen */}
         {isClosed && (
           <div style={{
-            padding: '11px 18px',
+            padding: '9px 16px',
             background: isDark ? 'rgba(239,68,68,0.12)' : '#fef2f2',
             borderBottom: `1px solid ${isDark ? 'rgba(239,68,68,0.3)' : '#fecaca'}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 10,
+            gap: 8,
             flexWrap: 'wrap'
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 700, color: semRed }}>
-              <UiIcon name="lock" size={15} />
-              <span>Yeh date CLOSED hai — View Mode active hai. Slip add/edit karne ke liye pehle Day Reopen karein.</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700, color: semRed }}>
+              <UiIcon name="lock" size={14} />
+              <span>Yeh date CLOSED hai — View Mode active hai. Cross mark ya slip edit karne ke liye Reopen karein.</span>
             </div>
             {canReopen && (
-              <button
-                type="button"
-                disabled={reopening}
-                onClick={handleReopen}
-                style={btnStyle('amber')}
-              >
-                <UiIcon name="unlock" size={14} />
+              <button type="button" disabled={reopening} onClick={handleReopen} style={btnStyle('amber')}>
+                <UiIcon name="unlock" size={13} />
                 {reopening ? 'Reopening...' : 'Reopen Day to Edit Slips'}
               </button>
             )}
           </div>
         )}
 
-        {/* Scrollable Body */}
-        <div style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: isMobile ? 12 : 18,
-          background: surfaceBg,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14
-        }}>
-          {loading ? (
-            <div style={{ padding: 36, textAlign: 'center', color: inkMuted, fontSize: 13 }}>
-              Cross Slips data load ho raha hai...
+        {/* ═══════════════ BODY: STEP 1 (SIDE-BY-SIDE MANUAL MATCH) OR STEP 2 (SLIPS & WA COUNT) ═══════════════ */}
+        {loading ? (
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: inkMuted, fontSize: 13 }}>
+            Day Book entries load ho rahi hain...
+          </div>
+        ) : step === 1 ? (
+          /* ─── STEP 1: SIDE-BY-SIDE ALL IN | ALL OUT MANUAL MATCHING ─── */
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: surfaceBg }}>
+            {/* Helper bar */}
+            <div style={{
+              padding: isMobile ? '7px 10px' : '8px 16px',
+              borderBottom: `1px solid ${borderCol}`,
+              fontSize: 11.5,
+              color: inkSecondary,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap'
+            }}>
+              <span>
+                <strong>Manual Match:</strong> Left se <strong>1 IN</strong> aur Right se <strong>1 OUT</strong> click karein (Cash + Online sab entries shamil hain). Same amount rows halka highlight hongi.
+              </span>
+              {pairs.length > 0 && (
+                <span style={{ fontWeight: 800, color: semGreen, fontFamily: fontMono }}>
+                  ✓ {pairs.length} Cross Marked
+                </span>
+              )}
             </div>
-          ) : (
-            <>
-              {/* Compact Summary Strip */}
+
+            {/* Side-by-Side 2 Columns (Desktop AND Mobile!) */}
+            <div style={{
+              flex: 1,
+              minHeight: 0,
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: isMobile ? 6 : 12,
+              padding: isMobile ? '8px 6px' : '10px 16px',
+              overflow: 'hidden'
+            }}>
+              {/* LEFT COLUMN: ALL IN ENTRIES */}
               <div style={{
-                display: 'grid',
-                gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)',
-                gap: 8
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                background: cardBg,
+                border: `1px solid ${borderCol}`,
+                borderRadius: 10,
+                overflow: 'hidden'
               }}>
-                {[
-                  { label: 'Linked Pairs', val: pairs.length, color: accentBlue },
-                  { label: 'Attached Slips', val: check.attached_slip_count || 0, color: semGreen },
-                  { label: 'Auto-Suggested', val: suggestedPairs.length, color: semAmber },
-                  { label: 'Unpaired Online', val: `${unpairedIn.length} IN / ${unpairedOut.length} OUT`, color: inkSecondary }
-                ].map((k) => (
-                  <div key={k.label} style={{
-                    padding: '9px 12px',
-                    borderRadius: 10,
-                    background: cardBg,
-                    border: `1px solid ${borderCol}`
-                  }}>
-                    <div style={{ fontSize: 10.5, fontWeight: 700, color: inkMuted, textTransform: 'uppercase' }}>{k.label}</div>
-                    <div style={{ fontSize: 16, fontWeight: 800, color: k.color, fontFamily: fontMono, marginTop: 2 }}>{k.val}</div>
+                <div style={{
+                  padding: isMobile ? '7px 8px' : '8px 10px',
+                  borderBottom: `1px solid ${borderCol}`,
+                  background: isDark ? 'rgba(76,195,138,0.08)' : '#f0fdf4',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ fontSize: isMobile ? 11.5 : 12.5, fontWeight: 800, color: semGreen }}>
+                      IN • Customer / Bill ({filteredIn.length})
+                    </span>
+                    {selectedInRow && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInId(null)}
+                        style={{ border: 'none', background: 'transparent', color: accentBlue, fontSize: 10.5, fontWeight: 800, cursor: 'pointer', padding: 0 }}
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
-                ))}
+                  <input
+                    type="search"
+                    value={inSearch}
+                    onChange={(e) => setInSearch(e.target.value)}
+                    placeholder={isMobile ? 'Search IN / Amt...' : 'Search IN party, Bill #, Ref, Amount...'}
+                    style={{
+                      width: '100%',
+                      height: 30,
+                      borderRadius: 7,
+                      border: `1px solid ${borderCol}`,
+                      background: cardBg,
+                      color: inkPrimary,
+                      padding: '0 8px',
+                      fontSize: 11.5
+                    }}
+                  />
+                </div>
+                <div style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: 'auto',
+                  padding: isMobile ? 6 : 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6
+                }}>
+                  {filteredIn.length === 0 ? (
+                    <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: inkMuted }}>
+                      {unpairedIn.length === 0 ? 'Tamam IN entries match ho chuki hain ya koi IN entry nahi.' : 'Search se koi IN entry nahi mili.'}
+                    </div>
+                  ) : (
+                    filteredIn.map((r) => renderMatchRowCard(r, 'in'))
+                  )}
+                </div>
               </div>
 
-              {/* Section 1: Auto-Suggested Cross Pairs */}
-              {suggestedPairs.length > 0 && !isClosed && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ fontSize: 12.5, fontWeight: 800, color: semAmber, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <UiIcon name="sparkles" size={14} />
-                      Auto-Suggested Cross Pairs ({suggestedPairs.length})
+              {/* RIGHT COLUMN: ALL OUT ENTRIES */}
+              <div style={{
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                background: cardBg,
+                border: `1px solid ${borderCol}`,
+                borderRadius: 10,
+                overflow: 'hidden'
+              }}>
+                <div style={{
+                  padding: isMobile ? '7px 8px' : '8px 10px',
+                  borderBottom: `1px solid ${borderCol}`,
+                  background: isDark ? 'rgba(242,107,107,0.08)' : '#fef2f2',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ fontSize: isMobile ? 11.5 : 12.5, fontWeight: 800, color: semRed }}>
+                      OUT • Vendor / Paid ({filteredOut.length})
                     </span>
-                    <span style={{ fontSize: 11, color: inkMuted }}>Amount + Reference match par suggest kiye gaye</span>
+                    {selectedOutRow && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOutId(null)}
+                        style={{ border: 'none', background: 'transparent', color: accentBlue, fontSize: 10.5, fontWeight: 800, cursor: 'pointer', padding: 0 }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="search"
+                    value={outSearch}
+                    onChange={(e) => setOutSearch(e.target.value)}
+                    placeholder={isMobile ? 'Search OUT / Amt...' : 'Search OUT vendor, Ref, Amount...'}
+                    style={{
+                      width: '100%',
+                      height: 30,
+                      borderRadius: 7,
+                      border: `1px solid ${borderCol}`,
+                      background: cardBg,
+                      color: inkPrimary,
+                      padding: '0 8px',
+                      fontSize: 11.5
+                    }}
+                  />
+                </div>
+                <div style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: 'auto',
+                  padding: isMobile ? 6 : 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6
+                }}>
+                  {filteredOut.length === 0 ? (
+                    <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: inkMuted }}>
+                      {unpairedOut.length === 0 ? 'Tamam OUT entries match ho chuki hain ya koi OUT entry nahi.' : 'Search se koi OUT entry nahi mili.'}
+                    </div>
+                  ) : (
+                    filteredOut.map((r) => renderMatchRowCard(r, 'out'))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Step 1 Sticky Confirmation Bar (when 1 IN + 1 OUT selected) OR Marked Tray + Next Button */}
+            <div style={{
+              borderTop: `1px solid ${borderCol}`,
+              background: cardBg,
+              padding: isMobile ? '10px 10px 14px' : '11px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8
+            }}>
+              {selectedInRow && selectedOutRow && !isClosed ? (
+                <div style={{
+                  padding: isMobile ? '9px 10px' : '10px 12px',
+                  borderRadius: 10,
+                  background: isDark ? 'rgba(96,165,250,0.12)' : '#eff6ff',
+                  border: `1.5px solid ${accentBlue}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: isMobile ? 12 : 13, fontWeight: 800 }}>
+                      <span style={{ color: semGreen }}>{selectedInRow.display_label} ({fmtRs(selectedInRow.amount)})</span>
+                      <span style={{ color: accentBlue }}>→</span>
+                      <span style={{ color: semRed }}>{selectedOutRow.display_label} ({fmtRs(selectedOutRow.amount)})</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {willConvertCash && (
+                        <span style={{
+                          fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6,
+                          background: isDark ? 'rgba(96,165,250,0.2)' : '#dbeafe', color: accentBlue
+                        }}>
+                          Cash → Online (Cross)
+                        </span>
+                      )}
+                      {pairAmountDiff > 1 && (
+                        <span style={{
+                          fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6,
+                          background: `${semAmber}24`, color: semAmber
+                        }}>
+                          ⚠️ Amt Diff: {fmtRs(pairAmountDiff)}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  {suggestedPairs.map((sug) => {
-                    const sugKey = `${sug.in_entry.id}-${sug.out_entry.id}`
-                    const isPasteActive = pasteTarget?.type === 'suggested' && pasteTarget.key === sugKey
-                    const isHover = dragHoverKey === `sug-${sugKey}`
-                    const isBusy = busyKey === `sug-${sugKey}`
-                    const hint = `${sug.in_entry.display_label}_to_${sug.out_entry.display_label}`
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      type="text"
+                      value={pairNote}
+                      onChange={(e) => setPairNote(e.target.value)}
+                      placeholder="Optional note (e.g. 2 slips split)"
+                      style={{
+                        flex: '1 1 160px',
+                        height: 32,
+                        borderRadius: 7,
+                        border: `1px solid ${borderCol}`,
+                        background: cardBg,
+                        color: inkPrimary,
+                        padding: '0 9px',
+                        fontSize: 12
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedInId(null); setSelectedOutId(null); setPairNote('') }}
+                      style={btnStyle('default')}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyKey === 'confirm-pair'}
+                      onClick={handleConfirmManualCross}
+                      style={btnStyle('green')}
+                    >
+                      <UiIcon name="check" size={14} />
+                      {busyKey === 'confirm-pair' ? 'Marking...' : 'Confirm & Mark as Cross'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{
+                  display: 'flex',
+                  alignItems: isMobile ? 'stretch' : 'center',
+                  justifyContent: 'space-between',
+                  flexDirection: isMobile ? 'column' : 'row',
+                  gap: 8
+                }}>
+                  {/* Compact Marked Cross Pairs Strip */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+                    {pairs.length === 0 ? (
+                      <span style={{ fontSize: 12, color: inkMuted }}>
+                        {selectedInRow
+                          ? `Selected IN: ${selectedInRow.display_label} (${fmtRs(selectedInRow.amount)}) — ab Right se OUT entry click karein.`
+                          : selectedOutRow
+                            ? `Selected OUT: ${selectedOutRow.display_label} (${fmtRs(selectedOutRow.amount)}) — ab Left se IN entry click karein.`
+                            : 'Abhi koi Cross pair mark nahi hua — Left IN + Right OUT click kar ke match karein.'}
+                      </span>
+                    ) : (
+                      <>
+                        <span style={{ fontSize: 11.5, fontWeight: 800, color: semGreen }}>Marked ({pairs.length}):</span>
+                        {pairs.map((p) => (
+                          <span
+                            key={p.id}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              padding: '3px 7px',
+                              borderRadius: 99,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              background: elevBg,
+                              border: `1px solid ${borderCol}`,
+                              color: inkPrimary
+                            }}
+                          >
+                            <span>{p.in_entry?.display_label?.slice(0, 14)} → {p.out_entry?.display_label?.slice(0, 14)} ({fmtRs(p.in_entry?.amount)})</span>
+                            {!isClosed && (
+                              <button
+                                type="button"
+                                onClick={() => handleUnpair(p)}
+                                title="Unpair"
+                                style={{ border: 'none', background: 'transparent', color: semRed, fontWeight: 900, cursor: 'pointer', padding: 0, lineHeight: 1 }}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                      </>
+                    )}
+                  </div>
 
-                    return (
-                      <div
-                        key={sugKey}
-                        onClick={() => setPasteTarget({ type: 'suggested', key: sugKey })}
-                        onDragOver={(e) => { e.preventDefault(); setDragHoverKey(`sug-${sugKey}`) }}
-                        onDragLeave={() => setDragHoverKey('')}
-                        onDrop={(e) => handleDropOnCard(e, { type: 'suggested', inEntryId: sug.in_entry.id, outEntryId: sug.out_entry.id, labelHint: hint })}
-                        style={{
-                          padding: isMobile ? 12 : 14,
-                          borderRadius: 11,
-                          background: cardBg,
-                          border: isHover
-                            ? `2px dashed ${accentBlue}`
-                            : isPasteActive
-                              ? `2px solid ${accentBlue}`
-                              : `1px solid ${isDark ? 'rgba(245,158,11,0.35)' : '#fcd34d'}`,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span style={{
-                              fontSize: 11, fontWeight: 800, padding: '2px 7px', borderRadius: 6,
-                              background: sug.confidence === 'high' ? `${semGreen}20` : `${semAmber}20`,
-                              color: sug.confidence === 'high' ? semGreen : semAmber
-                            }}>
-                              {sug.reasons?.join(' • ') || 'Suggested Match'}
-                            </span>
-                            <span style={{ fontSize: 14, fontWeight: 800, fontFamily: fontMono, color: inkPrimary }}>
-                              {fmtRs(sug.in_entry.amount)}
-                            </span>
-                          </div>
-                          {!isMobile && isPasteActive && (
-                            <span style={{ fontSize: 11, fontWeight: 700, color: accentBlue }}>
-                              Ctrl+V Ready (Slip Paste Karein)
-                            </span>
-                          )}
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    style={{ ...btnStyle(pairs.length > 0 ? 'primary' : 'default'), flexShrink: 0 }}
+                  >
+                    <span>
+                      {pairs.length > 0
+                        ? `Next: Upload Cross Slips (${pairs.length})`
+                        : '0 Cross Today? Go to Step 2'}
+                    </span>
+                    <UiIcon name="arrowRight" size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* ─── STEP 2: UPLOAD PAYMENT SLIPS FOR MARKED CROSS PAIRS & VERIFY WA COUNT ─── */
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: surfaceBg }}>
+            <div style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              padding: isMobile ? 10 : 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {!isClosed && (
+                    <button type="button" onClick={() => setStep(1)} style={btnStyle('default')}>
+                      <UiIcon name="arrowLeft" size={13} />
+                      Back to Step 1 (Match More)
+                    </button>
+                  )}
+                  <span style={{ fontSize: 12.5, fontWeight: 800, color: inkPrimary }}>
+                    Marked Cross Pairs ({pairs.length})
+                  </span>
+                </div>
+                {!isMobile && !isClosed && pairs.length > 0 && (
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: accentBlue }}>
+                    Tip: Kisi bhi pair par click karein aur WhatsApp se direct Ctrl+V paste karein!
+                  </span>
+                )}
+              </div>
+
+              {pairs.length === 0 ? (
+                <div style={{
+                  padding: '28px 18px',
+                  borderRadius: 12,
+                  background: cardBg,
+                  border: `1px dashed ${borderCol}`,
+                  textAlign: 'center',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 10
+                }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: inkPrimary }}>
+                    Koi Cross Pair mark nahi hua.
+                  </div>
+                  <div style={{ fontSize: 12, color: inkMuted, maxWidth: 460 }}>
+                    Agar aaj koi Cross payment hui thi to Step 1 mein ja kar manually match karein. Agar aaj WhatsApp group mein 0 Cross slips thin, to neeche <strong>&ldquo;0 Slips Today&rdquo;</strong> click kar ke confirm kar dein.
+                  </div>
+                  {!isClosed && (
+                    <button type="button" onClick={() => setStep(1)} style={btnStyle('primary')}>
+                      <UiIcon name="arrowLeft" size={13} />
+                      Step 1: Match Cross Entries (IN | OUT)
+                    </button>
+                  )}
+                </div>
+              ) : (
+                pairs.map((pair, idx) => {
+                  const isPasteActive = !isClosed && Number(pasteTargetPairId) === Number(pair.id)
+                  const isHover = Number(dragHoverPairId) === Number(pair.id)
+                  const isBusy = busyKey === `pair-${pair.id}`
+                  const slipList = pair.slip_photos || []
+
+                  return (
+                    <div
+                      key={pair.id}
+                      onClick={() => { if (!isClosed) setPasteTargetPairId(pair.id) }}
+                      onDragOver={(e) => { if (!isClosed) { e.preventDefault(); setDragHoverPairId(pair.id) } }}
+                      onDragLeave={() => setDragHoverPairId(null)}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        setDragHoverPairId(null)
+                        if (!isClosed && e.dataTransfer?.files?.length) {
+                          handleAttachSlipsToPair(pair, e.dataTransfer.files)
+                        }
+                      }}
+                      style={{
+                        padding: isMobile ? 12 : 14,
+                        borderRadius: 11,
+                        background: cardBg,
+                        border: isHover
+                          ? `2px dashed ${accentBlue}`
+                          : isPasteActive
+                            ? `2px solid ${accentBlue}`
+                            : `1px solid ${slipList.length > 0 ? `${semGreen}55` : borderCol}`,
+                        cursor: isClosed ? 'default' : 'pointer'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                          <span style={{
+                            fontSize: 11, fontWeight: 800, fontFamily: fontMono,
+                            padding: '2px 7px', borderRadius: 6, background: elevBg, color: inkSecondary
+                          }}>
+                            #{idx + 1}
+                          </span>
+                          <span style={{ fontSize: 13.5, fontWeight: 800, color: semGreen }}>
+                            {pair.in_entry?.display_label}
+                          </span>
+                          <span style={{ color: accentBlue, fontWeight: 900 }}>→</span>
+                          <span style={{ fontSize: 13.5, fontWeight: 800, color: semRed }}>
+                            {pair.out_entry?.display_label}
+                          </span>
+                          <span style={{ fontSize: 13, fontWeight: 800, fontFamily: fontMono, color: inkPrimary }}>
+                            {fmtRs(pair.in_entry?.amount || pair.out_entry?.amount)}
+                          </span>
                         </div>
 
-                        {/* Pair Flow Visual */}
-                        <div style={{
-                          display: 'grid',
-                          gridTemplateColumns: isMobile ? '1fr' : '1fr auto 1fr',
-                          gap: 8,
-                          alignItems: 'center',
-                          marginBottom: 10
-                        }}>
-                          <div style={{ padding: '8px 10px', borderRadius: 8, background: elevBg, border: `1px solid ${borderCol}` }}>
-                            <div style={{ fontSize: 10, fontWeight: 800, color: semGreen, textTransform: 'uppercase' }}>
-                              IN • {sug.in_entry.is_cash_bill_ref ? 'Cash Bill #' : 'Customer'}
-                            </div>
-                            <div style={{ fontSize: 13, fontWeight: 700, marginTop: 2 }}>{sug.in_entry.display_label}</div>
-                            {(sug.in_entry.reference_no || sug.in_entry.description) && (
-                              <div style={{ fontSize: 11, color: inkMuted, marginTop: 2 }}>
-                                {[sug.in_entry.reference_no && `Ref: ${sug.in_entry.reference_no}`, sug.in_entry.party_name && sug.in_entry.description].filter(Boolean).join(' • ')}
-                              </div>
-                            )}
-                          </div>
-
-                          <div style={{ textAlign: 'center', color: accentBlue, fontWeight: 800, fontSize: 14 }}>
-                            {isMobile ? '↓ Direct Transfer ↓' : '→'}
-                          </div>
-
-                          <div style={{ padding: '8px 10px', borderRadius: 8, background: elevBg, border: `1px solid ${borderCol}` }}>
-                            <div style={{ fontSize: 10, fontWeight: 800, color: semRed, textTransform: 'uppercase' }}>
-                              OUT • Vendor / Party
-                            </div>
-                            <div style={{ fontSize: 13, fontWeight: 700, marginTop: 2 }}>{sug.out_entry.display_label}</div>
-                            {(sug.out_entry.reference_no || sug.out_entry.description) && (
-                              <div style={{ fontSize: 11, color: inkMuted, marginTop: 2 }}>
-                                {[sug.out_entry.reference_no && `Ref: ${sug.out_entry.reference_no}`, sug.out_entry.party_name && sug.out_entry.description].filter(Boolean).join(' • ')}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Quick Attach / Link Actions */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          {isMobile && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{
+                            fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
+                            background: slipList.length > 0 ? `${semGreen}1f` : `${semAmber}1f`,
+                            color: slipList.length > 0 ? semGreen : semAmber
+                          }}>
+                            {slipList.length > 0 ? `${slipList.length} Slip${slipList.length > 1 ? 's' : ''} Synced` : 'Slip Pending'}
+                          </span>
+                          {!isClosed && (
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={(e) => { e.stopPropagation(); triggerFilePicker({ type: 'suggested', inEntryId: sug.in_entry.id, outEntryId: sug.out_entry.id, labelHint: hint }, true) }}
-                              style={btnStyle('primary')}
+                              onClick={(e) => { e.stopPropagation(); handleUnpair(pair) }}
+                              style={{ ...btnStyle('danger'), height: 26, padding: '0 8px', fontSize: 11 }}
+                              title="Unpair (reverts to original Cash/Online mode)"
                             >
-                              <UiIcon name="camera" size={14} />
-                              Camera & Link
+                              Unpair
                             </button>
                           )}
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={(e) => { e.stopPropagation(); triggerFilePicker({ type: 'suggested', inEntryId: sug.in_entry.id, outEntryId: sug.out_entry.id, labelHint: hint }, false) }}
-                            style={btnStyle('primary')}
-                          >
-                            <UiIcon name="upload" size={14} />
-                            {isBusy ? 'Uploading...' : (isMobile ? 'Gallery & Link' : 'Attach Slip(s) & Link')}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              handleSavePairWithPhotos({
-                                inEntryId: sug.in_entry.id,
-                                outEntryId: sug.out_entry.id,
-                                existingPhotos: [],
-                                files: [],
-                                labelHint: hint
-                              })
-                            }}
-                            style={btnStyle('default')}
-                          >
-                            <UiIcon name="link" size={13} />
-                            Link First
-                          </button>
                         </div>
                       </div>
-                    )
-                  })}
-                </div>
-              )}
 
-              {/* Section 2: Linked Cross Pairs */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontSize: 12.5, fontWeight: 800, color: inkPrimary, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <UiIcon name="checkCircle" size={14} color={semGreen} />
-                    Linked Cross Pairs ({pairs.length})
-                  </span>
-                  <span style={{ fontSize: 11, color: inkMuted }}>
-                    1 pair par multiple slips (e.g. 2 × 100k) attach ho sakti hain
-                  </span>
-                </div>
+                      <div style={{ fontSize: 11, color: inkMuted, marginBottom: 9, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                        <span>IN: {pair.in_entry?.is_cash_bill_ref ? 'Cash Bill #' : 'Customer Ledger'}{pair.in_entry?.reference_no ? ` (${pair.in_entry.reference_no})` : ''}</span>
+                        <span>OUT: Vendor Ledger{pair.out_entry?.reference_no ? ` (${pair.out_entry.reference_no})` : ''}</span>
+                        {pair.notes && <span>Note: {pair.notes}</span>}
+                        {!isMobile && isPasteActive && (
+                          <span style={{ color: accentBlue, fontWeight: 700 }}>• Active for Ctrl+V Paste</span>
+                        )}
+                      </div>
 
-                {pairs.length === 0 ? (
-                  <div style={{
-                    padding: '18px 16px',
-                    borderRadius: 10,
-                    background: cardBg,
-                    border: `1px dashed ${borderCol}`,
-                    textAlign: 'center',
-                    fontSize: 12.5,
-                    color: inkMuted
-                  }}>
-                    Abhi koi Cross Pair link nahi hua.
-                    {suggestedPairs.length > 0
-                      ? ' Upar Auto-Suggested pair par slip attach karein ya neeche Manual Pair banayein.'
-                      : unpairedIn.length > 0 && unpairedOut.length > 0
-                        ? ' Neeche Manual Pair Builder se Customer IN ↔ Vendor OUT link karein.'
-                        : ' Agar aaj WhatsApp group mein koi Cross Slip nahi thi, to neeche "0 Slips Today" select kar ke confirm kar dein.'}
-                  </div>
-                ) : (
-                  pairs.map((pair, idx) => {
-                    const isPasteActive = !isClosed && pasteTarget?.type === 'pair' && pasteTarget.pairId === pair.id
-                    const isHover = dragHoverKey === `pair-${pair.id}`
-                    const isBusy = busyKey === `pair-${pair.id}`
-                    const slipList = pair.slip_photos || []
-
-                    return (
-                      <div
-                        key={pair.id}
-                        onClick={() => { if (!isClosed) setPasteTarget({ type: 'pair', pairId: pair.id }) }}
-                        onDragOver={(e) => { if (!isClosed) { e.preventDefault(); setDragHoverKey(`pair-${pair.id}`) } }}
-                        onDragLeave={() => setDragHoverKey('')}
-                        onDrop={(e) => handleDropOnCard(e, { type: 'pair', pairId: pair.id })}
-                        style={{
-                          padding: isMobile ? 12 : 14,
-                          borderRadius: 11,
-                          background: cardBg,
-                          border: isHover
-                            ? `2px dashed ${accentBlue}`
-                            : isPasteActive
-                              ? `2px solid ${accentBlue}`
-                              : `1px solid ${slipList.length > 0 ? `${semGreen}55` : borderCol}`
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      {/* Multi-Slip Thumbnails + Upload Controls */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {slipList.map((url, sIdx) => (
+                          <div
+                            key={`${pair.id}-${sIdx}`}
+                            style={{
+                              position: 'relative',
+                              width: 66,
+                              height: 66,
+                              borderRadius: 8,
+                              overflow: 'hidden',
+                              border: `1px solid ${borderCol}`,
+                              background: elevBg,
+                              flexShrink: 0
+                            }}
+                          >
+                            <img
+                              src={url}
+                              alt={`Slip ${sIdx + 1}`}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onPreviewPhoto?.(
+                                  url,
+                                  `Cross Slip (${sIdx + 1}/${slipList.length}) • ${pair.in_entry?.display_label} → ${pair.out_entry?.display_label}`,
+                                  slipList
+                                )
+                              }}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'zoom-in', display: 'block' }}
+                            />
                             <span style={{
-                              fontSize: 11, fontWeight: 800, fontFamily: fontMono,
-                              padding: '2px 7px', borderRadius: 6,
-                              background: elevBg, color: inkSecondary
+                              position: 'absolute', left: 3, bottom: 3,
+                              fontSize: 9.5, fontWeight: 800, fontFamily: fontMono,
+                              background: 'rgba(15,23,42,0.78)', color: '#fff',
+                              padding: '1px 4px', borderRadius: 4
                             }}>
-                              #{idx + 1}
-                            </span>
-                            <span style={{ fontSize: 13.5, fontWeight: 800 }}>
-                              {pair.in_entry?.display_label}
-                            </span>
-                            <span style={{ color: accentBlue, fontWeight: 800 }}>→</span>
-                            <span style={{ fontSize: 13.5, fontWeight: 800 }}>
-                              {pair.out_entry?.display_label}
-                            </span>
-                            <span style={{ fontSize: 13, fontWeight: 800, fontFamily: fontMono, color: semGreen }}>
-                              {fmtRs(pair.in_entry?.amount || pair.out_entry?.amount)}
-                            </span>
-                          </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{
-                              fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
-                              background: slipList.length > 0 ? `${semGreen}1f` : `${semAmber}1f`,
-                              color: slipList.length > 0 ? semGreen : semAmber
-                            }}>
-                              {slipList.length > 0 ? `${slipList.length} Slip${slipList.length > 1 ? 's' : ''} Synced` : 'Slip Pending'}
+                              {sIdx + 1}/{slipList.length}
                             </span>
                             {!isClosed && (
                               <button
                                 type="button"
                                 disabled={isBusy}
-                                onClick={(e) => { e.stopPropagation(); handleUnpair(pair) }}
-                                style={{ ...btnStyle('danger'), height: 26, padding: '0 8px', fontSize: 11 }}
-                                title="Unpair"
+                                onClick={(e) => { e.stopPropagation(); handleRemoveSingleSlip(pair, url) }}
+                                title="Remove this slip"
+                                style={{
+                                  position: 'absolute', top: 3, right: 3,
+                                  width: 18, height: 18, borderRadius: 999,
+                                  border: 'none', background: 'rgba(220,38,38,0.9)', color: '#fff',
+                                  fontSize: 11, fontWeight: 800, cursor: 'pointer',
+                                  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0
+                                }}
                               >
-                                Unpair
+                                ×
                               </button>
                             )}
                           </div>
-                        </div>
+                        ))}
 
-                        {/* Sub-details */}
-                        <div style={{ fontSize: 11.5, color: inkMuted, marginBottom: 10, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                          <span>
-                            IN: {pair.in_entry?.is_cash_bill_ref ? 'Cash Bill #' : 'Ledger'}
-                            {pair.in_entry?.reference_no ? ` (${pair.in_entry.reference_no})` : ''}
-                          </span>
-                          <span>
-                            OUT: Vendor Ledger
-                            {pair.out_entry?.reference_no ? ` (${pair.out_entry.reference_no})` : ''}
-                          </span>
-                          {!isMobile && isPasteActive && (
-                            <span style={{ color: accentBlue, fontWeight: 700 }}>
-                              • Active for Ctrl+V Paste
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Multi-Slip Thumbnails + Add Slip Controls */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          {slipList.map((url, sIdx) => (
-                            <div
-                              key={`${pair.id}-${sIdx}`}
-                              style={{
-                                position: 'relative',
-                                width: 66,
-                                height: 66,
-                                borderRadius: 8,
-                                overflow: 'hidden',
-                                border: `1px solid ${borderCol}`,
-                                background: elevBg,
-                                flexShrink: 0
-                              }}
-                            >
-                              <img
-                                src={url}
-                                alt={`Slip ${sIdx + 1}`}
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  onPreviewPhoto?.(
-                                    url,
-                                    `Cross Slip (${sIdx + 1}/${slipList.length}) • ${pair.in_entry?.display_label} → ${pair.out_entry?.display_label}`,
-                                    slipList
-                                  )
-                                }}
-                                style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'zoom-in', display: 'block' }}
-                              />
-                              <span style={{
-                                position: 'absolute', left: 3, bottom: 3,
-                                fontSize: 9.5, fontWeight: 800, fontFamily: fontMono,
-                                background: 'rgba(15,23,42,0.78)', color: '#fff',
-                                padding: '1px 4px', borderRadius: 4
-                              }}>
-                                {sIdx + 1}/{slipList.length}
-                              </span>
-                              {!isClosed && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={(e) => { e.stopPropagation(); handleRemoveSingleSlip(pair, url) }}
-                                  title="Remove this slip"
-                                  style={{
-                                    position: 'absolute', top: 3, right: 3,
-                                    width: 18, height: 18, borderRadius: 999,
-                                    border: 'none', background: 'rgba(220,38,38,0.9)', color: '#fff',
-                                    fontSize: 11, fontWeight: 800, cursor: 'pointer',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0
-                                  }}
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </div>
-                          ))}
-
-                          {!isClosed && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              {isMobile && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={(e) => { e.stopPropagation(); triggerFilePicker({ type: 'pair', pairId: pair.id }, true) }}
-                                  style={btnStyle('default')}
-                                >
-                                  <UiIcon name="camera" size={14} />
-                                  Camera
-                                </button>
-                              )}
+                        {!isClosed && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            {isMobile && (
                               <button
                                 type="button"
                                 disabled={isBusy}
-                                onClick={(e) => { e.stopPropagation(); triggerFilePicker({ type: 'pair', pairId: pair.id }, false) }}
-                                style={btnStyle(slipList.length === 0 ? 'primary' : 'default')}
+                                onClick={(e) => { e.stopPropagation(); triggerFilePicker(pair.id, true) }}
+                                style={btnStyle('default')}
                               >
-                                <UiIcon name="upload" size={14} />
-                                {isBusy ? 'Syncing...' : (slipList.length === 0 ? 'Attach Slip(s)' : '+ Add Split Slip')}
+                                <UiIcon name="camera" size={14} />
+                                Camera
                               </button>
-                            </div>
-                          )}
-                        </div>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={(e) => { e.stopPropagation(); triggerFilePicker(pair.id, false) }}
+                              style={btnStyle(slipList.length === 0 ? 'primary' : 'default')}
+                            >
+                              <UiIcon name="upload" size={14} />
+                              {isBusy ? 'Syncing...' : (slipList.length === 0 ? (isMobile ? 'Gallery' : 'Attach Slip(s)') : '+ Add Split Slip')}
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )
-                  })
-                )}
-              </div>
-
-              {/* Section 3: Manual Pair Builder */}
-              {!isClosed && unpairedIn.length > 0 && unpairedOut.length > 0 && (
-                <form
-                  onSubmit={handleManualPairSubmit}
-                  style={{
-                    padding: isMobile ? 12 : 14,
-                    borderRadius: 11,
-                    background: cardBg,
-                    border: `1px solid ${borderCol}`,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <UiIcon name="plus" size={14} color={accentBlue} />
-                    Manual Cross Pair Link Karein
-                  </div>
-
-                  <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
-                    gap: 8
-                  }}>
-                    <div>
-                      <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: semGreen, marginBottom: 4 }}>
-                        Online IN (Customer / Cash Bill #) — {unpairedIn.length}
-                      </label>
-                      <select
-                        value={manualInId}
-                        onChange={(e) => setManualInId(e.target.value)}
-                        style={{
-                          width: '100%', height: 36, borderRadius: 8,
-                          border: `1px solid ${borderCol}`, background: elevBg, color: inkPrimary,
-                          padding: '0 10px', fontSize: 12.5
-                        }}
-                      >
-                        <option value="">— Online IN Select Karein —</option>
-                        {unpairedIn.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {fmtRs(r.amount)} • {r.display_label}{r.reference_no ? ` (${r.reference_no})` : ''}{r.is_cash_bill_ref ? ' [Bill#]' : ''}
-                          </option>
-                        ))}
-                      </select>
                     </div>
-
-                    <div>
-                      <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: semRed, marginBottom: 4 }}>
-                        Online OUT (Vendor / Party) — {unpairedOut.length}
-                      </label>
-                      <select
-                        value={manualOutId}
-                        onChange={(e) => setManualOutId(e.target.value)}
-                        style={{
-                          width: '100%', height: 36, borderRadius: 8,
-                          border: `1px solid ${borderCol}`, background: elevBg, color: inkPrimary,
-                          padding: '0 10px', fontSize: 12.5
-                        }}
-                      >
-                        <option value="">— Online OUT Select Karein —</option>
-                        {unpairedOut.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {fmtRs(r.amount)} • {r.display_label}{r.reference_no ? ` (${r.reference_no})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {manualAmountDiff > 1 && (
-                    <div style={{ fontSize: 11.5, fontWeight: 600, color: semAmber }}>
-                      Note: Selected IN aur OUT ki amounts mein {fmtRs(manualAmountDiff)} ka farq hai (split payment ho to phir bhi link kar sakte hain).
-                    </div>
-                  )}
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <input
-                      type="text"
-                      placeholder="Optional note (e.g. 2 slips split transfer)"
-                      value={manualNotes}
-                      onChange={(e) => setManualNotes(e.target.value)}
-                      style={{
-                        flex: '1 1 200px', height: 34, borderRadius: 8,
-                        border: `1px solid ${borderCol}`, background: elevBg, color: inkPrimary,
-                        padding: '0 10px', fontSize: 12.5
-                      }}
-                    />
-                    <button
-                      type="submit"
-                      disabled={!manualInId || !manualOutId || Boolean(busyKey)}
-                      style={btnStyle('primary')}
-                    >
-                      <UiIcon name="link" size={14} />
-                      Link Cross Pair
-                    </button>
-                  </div>
-                </form>
+                  )
+                })
               )}
-            </>
-          )}
-        </div>
-
-        {/* Sticky Footer: WhatsApp Group Slip Count Verification */}
-        <div
-          style={{
-            padding: isMobile ? '12px 14px 16px' : '14px 20px',
-            borderTop: `1px solid ${borderCol}`,
-            background: cardBg,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10
-          }}
-        >
-          <div style={{
-            display: 'flex',
-            alignItems: isMobile ? 'stretch' : 'center',
-            justifyContent: 'space-between',
-            flexDirection: isMobile ? 'column' : 'row',
-            gap: 10
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <label style={{ fontSize: 12.5, fontWeight: 800, color: inkPrimary }}>
-                WhatsApp Group Cross Slips Count:
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                disabled={isClosed}
-                value={waCountInput}
-                onChange={(e) => setWaCountInput(e.target.value)}
-                placeholder="0, 5, 7..."
-                style={{
-                  width: 90,
-                  height: 36,
-                  borderRadius: 8,
-                  border: `1.5px solid ${isCountMatched ? semGreen : (isCountValidInt ? semRed : borderCol)}`,
-                  background: elevBg,
-                  color: inkPrimary,
-                  fontSize: 14,
-                  fontWeight: 800,
-                  fontFamily: fontMono,
-                  textAlign: 'center',
-                  padding: '0 8px'
-                }}
-              />
-              {!isClosed && Number(check.attached_slip_count || 0) === 0 && (
-                <button
-                  type="button"
-                  onClick={() => setWaCountInput('0')}
-                  style={{ ...btnStyle('default'), height: 32, fontSize: 11.5 }}
-                >
-                  0 Slips Today
-                </button>
-              )}
-              <span style={{
-                fontSize: 12,
-                fontWeight: 800,
-                fontFamily: fontMono,
-                padding: '4px 10px',
-                borderRadius: 8,
-                background: isCountMatched
-                  ? `${semGreen}1f`
-                  : isCountValidInt
-                    ? `${semRed}1f`
-                    : elevBg,
-                color: isCountMatched ? semGreen : (isCountValidInt ? semRed : inkSecondary)
-              }}>
-                Attached: {check.attached_slip_count || 0}
-                {isCountValidInt && (isCountMatched
-                  ? ' • 100% MATCH'
-                  : ` • Farq: ${Math.abs(parsedWaCount - Number(check.attached_slip_count || 0))}`)}
-              </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: isMobile ? 'stretch' : 'flex-end' }}>
-              {isSuperAdmin && !isClosed && isCountValidInt && !isCountMatched && (
-                <button
-                  type="button"
-                  onClick={() => setShowOverride((v) => !v)}
-                  style={{ ...btnStyle('default'), color: semAmber, borderColor: `${semAmber}66` }}
-                >
-                  {showOverride ? 'Cancel Override' : 'Super Admin Override'}
-                </button>
+            {/* Sticky Step 2 Footer: WhatsApp Group Slip Count Verification */}
+            <div
+              style={{
+                padding: isMobile ? '11px 12px 15px' : '13px 18px',
+                borderTop: `1px solid ${borderCol}`,
+                background: cardBg,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 9
+              }}
+            >
+              <div style={{
+                display: 'flex',
+                alignItems: isMobile ? 'stretch' : 'center',
+                justifyContent: 'space-between',
+                flexDirection: isMobile ? 'column' : 'row',
+                gap: 10
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <label style={{ fontSize: 12.5, fontWeight: 800, color: inkPrimary }}>
+                    WhatsApp Group Cross Slips Count:
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    disabled={isClosed}
+                    value={waCountInput}
+                    onChange={(e) => setWaCountInput(e.target.value)}
+                    placeholder="0, 5, 7..."
+                    style={{
+                      width: 86,
+                      height: 35,
+                      borderRadius: 8,
+                      border: `1.5px solid ${isCountMatched ? semGreen : (isCountValidInt ? semRed : borderCol)}`,
+                      background: elevBg,
+                      color: inkPrimary,
+                      fontSize: 14,
+                      fontWeight: 800,
+                      fontFamily: fontMono,
+                      textAlign: 'center',
+                      padding: '0 8px'
+                    }}
+                  />
+                  {!isClosed && Number(check.attached_slip_count || 0) === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setWaCountInput('0')}
+                      style={{ ...btnStyle('default'), height: 32, fontSize: 11.5 }}
+                    >
+                      0 Slips Today
+                    </button>
+                  )}
+                  <span style={{
+                    fontSize: 12,
+                    fontWeight: 800,
+                    fontFamily: fontMono,
+                    padding: '4px 9px',
+                    borderRadius: 8,
+                    background: isCountMatched
+                      ? `${semGreen}1f`
+                      : isCountValidInt
+                        ? `${semRed}1f`
+                        : elevBg,
+                    color: isCountMatched ? semGreen : (isCountValidInt ? semRed : inkSecondary)
+                  }}>
+                    Attached: {check.attached_slip_count || 0}
+                    {isCountValidInt && (isCountMatched
+                      ? ' • 100% MATCH'
+                      : ` • Farq: ${Math.abs(parsedWaCount - Number(check.attached_slip_count || 0))}`)}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: isMobile ? 'stretch' : 'flex-end' }}>
+                  {isSuperAdmin && !isClosed && isCountValidInt && !isCountMatched && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOverride((v) => !v)}
+                      style={{ ...btnStyle('default'), color: semAmber, borderColor: `${semAmber}66` }}
+                    >
+                      {showOverride ? 'Cancel Override' : 'Super Admin Override'}
+                    </button>
+                  )}
+
+                  {!isClosed && (
+                    <button
+                      type="button"
+                      disabled={verifying || !isCountValidInt || (!isCountMatched && !showOverride)}
+                      onClick={() => handleVerifyCount(false)}
+                      style={{
+                        ...btnStyle('green'),
+                        flex: isMobile ? 1 : 'none',
+                        opacity: (verifying || !isCountValidInt || !isCountMatched) ? 0.55 : 1,
+                        cursor: (verifying || !isCountValidInt || !isCountMatched) ? 'not-allowed' : 'pointer'
+                      }}
+                    >
+                      <UiIcon name="check" size={14} />
+                      {verifying ? 'Verifying...' : 'Confirm & Verify Cross Slips'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isSuperAdmin && !isClosed && showOverride && !isCountMatched && (
+                <div style={{
+                  padding: '9px 11px',
+                  borderRadius: 9,
+                  background: isDark ? 'rgba(245,158,11,0.12)' : '#fffbeb',
+                  border: `1px solid ${isDark ? 'rgba(245,158,11,0.35)' : '#fcd34d'}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap'
+                }}>
+                  <input
+                    type="text"
+                    value={overrideReason}
+                    onChange={(e) => setOverrideReason(e.target.value)}
+                    placeholder="Override Reason likhein (e.g. 1 slip kal vendor bhejega)..."
+                    style={{
+                      flex: '1 1 220px',
+                      height: 34,
+                      borderRadius: 7,
+                      border: `1px solid ${borderCol}`,
+                      background: cardBg,
+                      color: inkPrimary,
+                      padding: '0 10px',
+                      fontSize: 12.5
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={verifying || overrideReason.trim().length < 3}
+                    onClick={() => handleVerifyCount(true)}
+                    style={btnStyle('amber')}
+                  >
+                    {verifying ? 'Saving...' : 'Approve with Override'}
+                  </button>
+                </div>
               )}
 
-              {!isClosed && (
-                <button
-                  type="button"
-                  disabled={verifying || !isCountValidInt || (!isCountMatched && !showOverride)}
-                  onClick={() => handleVerifyCount(false)}
-                  style={{
-                    ...btnStyle('green'),
-                    flex: isMobile ? 1 : 'none',
-                    opacity: (verifying || !isCountValidInt || !isCountMatched) ? 0.55 : 1,
-                    cursor: (verifying || !isCountValidInt || !isCountMatched) ? 'not-allowed' : 'pointer'
-                  }}
-                >
-                  <UiIcon name="check" size={14} />
-                  {verifying ? 'Verifying...' : 'Confirm & Verify Cross Slips'}
-                </button>
+              {check.is_override && check.override_reason && (
+                <div style={{ fontSize: 11.5, color: semAmber, fontWeight: 600 }}>
+                  Active Override by {check.verified_by || 'Super Admin'}: &ldquo;{check.override_reason}&rdquo;
+                </div>
               )}
             </div>
           </div>
-
-          {/* Super Admin Override Reason Box */}
-          {isSuperAdmin && !isClosed && showOverride && !isCountMatched && (
-            <div style={{
-              padding: '10px 12px',
-              borderRadius: 9,
-              background: isDark ? 'rgba(245,158,11,0.12)' : '#fffbeb',
-              border: `1px solid ${isDark ? 'rgba(245,158,11,0.35)' : '#fcd34d'}`,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap'
-            }}>
-              <input
-                type="text"
-                value={overrideReason}
-                onChange={(e) => setOverrideReason(e.target.value)}
-                placeholder="Override Reason likhein (e.g. 1 slip kal vendor bhejega / duplicate WA image thi)..."
-                style={{
-                  flex: '1 1 240px',
-                  height: 34,
-                  borderRadius: 7,
-                  border: `1px solid ${borderCol}`,
-                  background: cardBg,
-                  color: inkPrimary,
-                  padding: '0 10px',
-                  fontSize: 12.5
-                }}
-              />
-              <button
-                type="button"
-                disabled={verifying || overrideReason.trim().length < 3}
-                onClick={() => handleVerifyCount(true)}
-                style={btnStyle('amber')}
-              >
-                {verifying ? 'Saving...' : 'Approve with Override'}
-              </button>
-            </div>
-          )}
-
-          {check.is_override && check.override_reason && (
-            <div style={{ fontSize: 11.5, color: semAmber, fontWeight: 600 }}>
-              Active Override by {check.verified_by || 'Super Admin'}: &ldquo;{check.override_reason}&rdquo;
-            </div>
-          )}
-        </div>
+        )}
       </div>
     </div>
   )

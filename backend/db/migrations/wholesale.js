@@ -754,5 +754,20 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #26 (cross slips reconciliation) failed:', e.message);
     }
+  },
+  // 27. Preserve original payment_mode (prev_in_mode / prev_out_mode) on Cross Slip Pairs for safe revert on Unpair
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_cross_slip_pairs)').all().map((c) => c.name);
+      if (!cols.includes('prev_in_mode')) {
+        db.exec("ALTER TABLE wholesale_cross_slip_pairs ADD COLUMN prev_in_mode TEXT NOT NULL DEFAULT ''");
+      }
+      if (!cols.includes('prev_out_mode')) {
+        db.exec("ALTER TABLE wholesale_cross_slip_pairs ADD COLUMN prev_out_mode TEXT NOT NULL DEFAULT ''");
+      }
+      console.log('✅ [Wholesale Migration #27] Verified prev_in_mode & prev_out_mode on wholesale_cross_slip_pairs.');
+    } catch (e) {
+      console.error('Wholesale Migration #27 (cross pair mode revert) failed:', e.message);
+    }
   }
 ];

@@ -2324,6 +2324,27 @@ export default function WholesaleMobileApp({
                           <span>Edit</span>
                         </button>
                       )}
+                      {!isDayClosed && e.payment_mode !== 'discount' && (
+                        <button
+                          type="button"
+                          onClick={() => setMobileCrossSlips({ prompt: '', initialEntry: e })}
+                          style={{
+                            padding: '5px 9px',
+                            borderRadius: 8,
+                            border: '1px solid rgba(99,102,241,0.45)',
+                            background: 'rgba(99,102,241,0.1)',
+                            color: '#6366f1',
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <span>{e.cross_pair_id ? '🔁 Cross Slips' : '🔁 Cross'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -3324,6 +3345,11 @@ export default function WholesaleMobileApp({
           onReopenDay={onReopenDay}
           onPreviewPhoto={onPreviewPhoto}
           onOpenNewParty={onOpenNewParty}
+          onMarkAsCross={(ent) => {
+            setEditingDbEntry(null)
+            setEditingDbMode('edit')
+            setMobileCrossSlips({ prompt: '', initialEntry: ent })
+          }}
         />
       )}
 
@@ -3334,6 +3360,7 @@ export default function WholesaleMobileApp({
           addToast={addToast}
           isSuperAdmin={isSuperAdmin}
           promptBanner={mobileCrossSlips.prompt || ''}
+          initialEntry={mobileCrossSlips.initialEntry || null}
           onClose={() => setMobileCrossSlips(null)}
           onSaved={handleRefreshEverything}
           onVerified={() => {

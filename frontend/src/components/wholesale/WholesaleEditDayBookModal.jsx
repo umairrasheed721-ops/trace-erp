@@ -21,7 +21,8 @@ export default function WholesaleEditDayBookModal({
   onSaved,
   onReopenDay = null,
   onPreviewPhoto = null,
-  onOpenNewParty = null
+  onOpenNewParty = null,
+  onMarkAsCross = null
 }) {
   const { theme } = useApp()
   const isDark = theme === 'dark'
@@ -513,8 +514,8 @@ export default function WholesaleEditDayBookModal({
             </div>
           </div>
 
-          {/* Linked Cross Pair Dual-Ledger Sync Info Banner */}
-          {!isDuplicateMode && entry?.cross_pair_id && (
+          {/* Linked Cross Pair Dual-Ledger Sync Info Banner OR Quick 'Mark as Cross' Shortcut */}
+          {!isDuplicateMode && entry?.cross_pair_id ? (
             <div style={{
               background: isDark ? 'rgba(96,165,250,0.12)' : '#eff6ff',
               border: `1px solid ${isDark ? 'rgba(96,165,250,0.35)' : '#bfdbfe'}`,
@@ -525,14 +526,64 @@ export default function WholesaleEditDayBookModal({
               color: isDark ? '#93c5fd' : '#1d4ed8',
               display: 'flex',
               alignItems: 'center',
-              gap: 8
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap'
             }}>
-              <UiIcon name="link" size={14} />
-              <span>
-                Linked Cross Payment{entry.cross_counterpart_name ? ` (${entry.direction === 'in' ? '→ ' : '← '}${entry.cross_counterpart_name})` : ''} — Slip edit dono Customer &amp; Vendor ledgers par auto-sync hogi!
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
+                <UiIcon name="link" size={14} />
+                <span>
+                  Linked Cross Payment{entry.cross_counterpart_name ? ` (${entry.direction === 'in' ? '→ ' : '← '}${entry.cross_counterpart_name})` : ''} — Slip edit dono ledgers par auto-sync hogi!
+                </span>
+              </div>
+              {typeof onMarkAsCross === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.()
+                    onMarkAsCross(entry)
+                  }}
+                  style={{ ...chipBtn, height: 28, fontSize: 11.5, color: isDark ? '#93c5fd' : '#1d4ed8', borderColor: isDark ? 'rgba(96,165,250,0.45)' : '#93c5fd' }}
+                >
+                  Manage Cross Pair
+                </button>
+              )}
             </div>
-          )}
+          ) : (!isDuplicateMode && !isLocked && entry?.id && form.payment_mode !== 'discount' && typeof onMarkAsCross === 'function' && (
+            <div style={{
+              background: cardBg,
+              border: `1px dashed ${isDark ? 'rgba(96,165,250,0.45)' : '#93c5fd'}`,
+              borderRadius: 10,
+              padding: '8px 11px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap'
+            }}>
+              <div style={{ fontSize: 11.5, color: inkSecondary }}>
+                Kya yeh direct Customer → Vendor <strong>Cross Payment</strong> hai?
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose?.()
+                  onMarkAsCross(entry)
+                }}
+                style={{
+                  ...chipBtn,
+                  height: 30,
+                  background: isDark ? 'rgba(96,165,250,0.16)' : '#eff6ff',
+                  borderColor: isDark ? 'rgba(96,165,250,0.45)' : '#93c5fd',
+                  color: isDark ? '#93c5fd' : '#1d4ed8',
+                  fontWeight: 700
+                }}
+              >
+                <UiIcon name="link" size={13} />
+                <span>Mark as Cross (Match {entry.direction === 'in' ? 'OUT' : 'IN'})</span>
+              </button>
+            </div>
+          ))}
 
           {/* Multi-Slip Photo Strip (supports multiple slips + Ctrl+V paste) */}
           <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>

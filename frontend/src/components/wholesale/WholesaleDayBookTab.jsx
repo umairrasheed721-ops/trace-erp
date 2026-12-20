@@ -75,6 +75,17 @@ export default function WholesaleDayBookTab({
   const [partyTypeFilter, setPartyTypeFilter] = useState('all')
   const [sortOrder, setSortOrder] = useState('asc') // 'asc' = Register Top -> Bottom, 'desc' = Bottom -> Top
   const [search, setSearch] = useState('')
+  const [layoutMode, setLayoutMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('trace_ws_daybook_layout')
+      return saved === 'list' ? 'list' : 'side_by_side'
+    } catch (_) {
+      return 'side_by_side'
+    }
+  })
+  useEffect(() => {
+    try { localStorage.setItem('trace_ws_daybook_layout', layoutMode) } catch (_) {}
+  }, [layoutMode])
 
   const sheets = daybookData?.sheets || []
   const [localEntries, setLocalEntries] = useState(() => daybookData?.entries || [])
@@ -148,7 +159,7 @@ export default function WholesaleDayBookTab({
       if (e.payment_mode === 'cash') counts.cashTotal += 1
       else if (e.payment_mode === 'online') counts.onlineTotal += 1
       else if (e.payment_mode === 'discount') counts.discountTotal += 1
-      else if (e.payment_mode === 'cross') counts.crossTotal += 1
+      if (e.cross_pair_id || e.payment_mode === 'cross') counts.crossTotal += 1
 
       if (e.party_id) counts.partyTotal += 1
       else counts.generalTotal += 1
@@ -159,11 +170,15 @@ export default function WholesaleDayBookTab({
   const filteredEntries = useMemo(() => {
     const list = entries.filter((e) => {
       if (dirFilter !== 'all' && e.direction !== dirFilter) return false
-      if (modeFilter !== 'all' && e.payment_mode !== modeFilter) return false
+      if (modeFilter === 'cross') {
+        if (!e.cross_pair_id && e.payment_mode !== 'cross') return false
+      } else if (modeFilter !== 'all' && e.payment_mode !== modeFilter) {
+        return false
+      }
       if (partyTypeFilter === 'party' && !e.party_id) return false
       if (partyTypeFilter === 'general' && e.party_id) return false
       if (search.trim()) {
-        return matchesSmartSearch([e.party_name, e.party_city, e.description, e.reference_no], search)
+        return matchesSmartSearch([e.party_name, e.party_city, e.description, e.reference_no, String(e.amount || '')], search)
       }
       return true
     })
@@ -1092,12 +1107,247 @@ export default function WholesaleDayBookTab({
                   🔴 OUT: {filteredStats.outCount} ({fmtRs(filteredStats.outSum)})
                 </span>
               </div>
-              {!isDayClosed && filteredEntries.length > 1 && (
-                <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                  ⠿ Row drag kar ke tarteeb badlein
-                </span>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {!isDayClosed && layoutMode === 'list' && filteredEntries.length > 1 && (
+                  <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                    ⠿ Row drag kar ke tarteeb badlein
+                  </span>
+                )}
+                <div style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border)' }}>
+                  <button
+                    type="button"
+                    onClick={() => setLayoutMode('side_by_side')}
+                    style={{
+                      padding: '4px 10px',
+                      border: 'none',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      background: layoutMode === 'side_by_side' ? 'var(--brand)' : 'var(--bg-surface)',
+                      color: layoutMode === 'side_by_side' ? '#fff' : 'var(--text-secondary)'
+                    }}
+                    title="IN (Left) aur OUT (Right) side-by-side dekhein"
+                  >
+                    ◫ Side-by-Side (IN | OUT)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLayoutMode('list')}
+                    style={{
+                      padding: '4px 10px',
+                      border: 'none',
+                      borderLeft: '1px solid var(--border)',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      background: layoutMode === 'list' ? 'var(--brand)' : 'var(--bg-surface)',
+                      color: layoutMode === 'list' ? '#fff' : 'var(--text-secondary)'
+                    }}
+                    title="Classic single table list view (drag reorder ke liye)"
+                  >
+                    ☰ List View
+                  </button>
+                </div>
+              </div>
             </div>
+
+            {layoutMode === 'side_by_side' && dirFilter === 'all' ? (() => {
+              const sideInRows = filteredEntries.filter((e) => e.direction !== 'out')
+              const sideOutRows = filteredEntries.filter((e) => e.direction === 'out')
+              const renderSideColumn = (rows, sideDir) => {
+                const isOutCol = sideDir === 'out'
+                const colTotal = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0)
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderRight: !isOutCol ? '1px solid var(--border)' : 'none' }}>
+                    <div style={{
+                      padding: '8px 12px',
+                      background: isOutCol ? 'rgba(239,68,68,0.08)' : 'rgba(34,197,94,0.08)',
+                      borderBottom: '1px solid var(--border)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8
+                    }}>
+                      <span style={{ fontSize: '0.76rem', fontWeight: 800, color: isOutCol ? 'var(--red)' : 'var(--green)' }}>
+                        {isOutCol ? `🔴 OUT — Paid / Kharch (${rows.length})` : `🟢 IN — Vasooli / Aamad (${rows.length})`}
+                      </span>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 800, fontFamily: 'monospace', color: isOutCol ? 'var(--red)' : 'var(--green)' }}>
+                        {fmtRs(colTotal)}
+                      </span>
+                    </div>
+                    {rows.length === 0 ? (
+                      <div style={{ padding: 28, textAlign: 'center', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        Is side par koi entry nahi hai.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column' }}>
+                        {rows.map((e, rIdx) => {
+                          const linkedParty = e.party_id ? partyByIdMap.get(Number(e.party_id)) : null
+                          const partyBalBadge = linkedParty ? formatBalanceBadge(linkedParty.net_balance) : null
+                          const modeStyle = e.payment_mode === 'online'
+                            ? { bg: 'rgba(59,130,246,0.14)', color: '#3b82f6', label: 'ONLINE' }
+                            : e.payment_mode === 'cross'
+                              ? { bg: 'rgba(14,165,233,0.14)', color: '#0ea5e9', label: 'CROSS' }
+                              : e.payment_mode === 'discount'
+                                ? { bg: 'rgba(168,85,247,0.14)', color: '#a855f7', label: 'KASSAR' }
+                                : { bg: 'var(--bg-elevated)', color: 'var(--text-secondary)', label: 'CASH' }
+                          const isRowChecked = selectedEntryIds.has(e.id)
+                          const slipPhotos = Array.isArray(e.all_photos) && e.all_photos.length > 0
+                            ? e.all_photos
+                            : (e.photo_url ? [e.photo_url] : [])
+                          return (
+                            <div
+                              key={e.id}
+                              style={{
+                                padding: '9px 11px',
+                                borderBottom: '1px solid var(--border)',
+                                background: isRowChecked ? 'rgba(99,102,241,0.08)' : (e.cross_pair_id ? 'rgba(99,102,241,0.04)' : 'transparent'),
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 5
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0, flex: 1 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={isRowChecked}
+                                    onChange={(ev) => {
+                                      setSelectedEntryIds((prev) => {
+                                        const next = new Set(prev)
+                                        if (ev.target.checked) next.add(e.id)
+                                        else next.delete(e.id)
+                                        return next
+                                      })
+                                    }}
+                                    style={{ marginTop: 3, flexShrink: 0 }}
+                                  />
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                      <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                                        #{rIdx + 1}
+                                      </span>
+                                      <span style={{ padding: '1px 6px', borderRadius: 6, fontSize: '0.64rem', fontWeight: 800, background: modeStyle.bg, color: modeStyle.color }}>
+                                        {modeStyle.label}
+                                      </span>
+                                      {e.cross_pair_id && (
+                                        <span
+                                          style={{ padding: '1px 6px', borderRadius: 6, fontSize: '0.64rem', fontWeight: 800, background: 'rgba(99,102,241,0.15)', color: '#6366f1' }}
+                                          title={e.cross_counterpart_name ? `Cross ${isOutCol ? '← From' : '→ To'}: ${e.cross_counterpart_name}` : 'Cross Linked'}
+                                        >
+                                          🔁 Cross{e.cross_counterpart_name ? ` ${isOutCol ? '←' : '→'} ${e.cross_counterpart_name.slice(0, 15)}` : ''}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--text-primary)', marginTop: 2 }}>
+                                      {e.party_name ? (
+                                        <>
+                                          {e.party_name}
+                                          {e.party_city ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> ({e.party_city})</span> : null}
+                                        </>
+                                      ) : (
+                                        <span style={{ color: 'var(--text-secondary)' }}>{e.description || 'Shop / General Cash'}</span>
+                                      )}
+                                    </div>
+                                    {(e.reference_no || (e.party_name && e.description)) && (
+                                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 1 }}>
+                                        {e.party_name && e.description ? e.description : ''}
+                                        {e.reference_no ? <span style={{ marginLeft: e.party_name && e.description ? 6 : 0, color: 'var(--brand)', fontWeight: 700 }}>[Ref: {e.reference_no}]</span> : null}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                                  <div style={{ fontWeight: 800, fontSize: '0.88rem', fontFamily: 'monospace', color: e.payment_mode === 'discount' ? '#a855f7' : (isOutCol ? 'var(--red)' : 'var(--green)') }}>
+                                    {isOutCol ? '-' : '+'}{fmtRs(e.amount)}
+                                  </div>
+                                  {partyBalBadge && (
+                                    <div style={{ fontSize: '0.64rem', fontWeight: 800, color: partyBalBadge.color, marginTop: 2 }}>
+                                      {partyBalBadge.text}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                                {!isDayClosed && e.payment_mode !== 'discount' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => setCrossSlipsModal({ prompt: '', initialEntry: e })}
+                                    style={{
+                                      padding: '2px 7px',
+                                      fontSize: '0.68rem',
+                                      fontWeight: 800,
+                                      color: e.cross_pair_id ? '#6366f1' : '#2563eb',
+                                      borderColor: e.cross_pair_id ? 'rgba(99,102,241,0.45)' : 'rgba(37,99,235,0.35)'
+                                    }}
+                                    title={e.cross_pair_id ? 'View / Manage Cross Slip Pair' : 'Is entry ko manually Cross mark karein'}
+                                  >
+                                    {e.cross_pair_id ? '🔁 Slips' : '🔁 Cross'}
+                                  </button>
+                                )}
+                                {slipPhotos.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ padding: '2px 7px', fontSize: '0.68rem' }}
+                                    onClick={() => onPreviewPhoto(
+                                      slipPhotos[0],
+                                      `${e.cross_pair_id ? '🔁 Cross Slip' : 'Payment Slip'} — ${e.party_name || e.description}`,
+                                      slipPhotos
+                                    )}
+                                  >
+                                    🖼️{slipPhotos.length > 1 ? ` ${slipPhotos.length}` : ''}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ padding: '2px 6px', fontSize: '0.68rem' }}
+                                  onClick={() => { setEditingMode('duplicate'); setEditingEntry({ ...e }) }}
+                                  title="Duplicate Entry"
+                                >
+                                  📋
+                                </button>
+                                {(!isDayClosed || isSuperAdmin) && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ padding: '2px 6px', fontSize: '0.68rem' }}
+                                    onClick={() => { setEditingMode('edit'); setEditingEntry({ ...e }) }}
+                                    title="Edit Entry"
+                                  >
+                                    ✏️
+                                  </button>
+                                )}
+                                {!isDayClosed && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    style={{ padding: '2px 6px', fontSize: '0.68rem' }}
+                                    onClick={() => handleDeleteEntry(e)}
+                                    title="Delete Entry"
+                                  >
+                                    🗑️
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )
+              }
+              return (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))' }}>
+                  {renderSideColumn(sideInRows, 'in')}
+                  {renderSideColumn(sideOutRows, 'out')}
+                </div>
+              )
+            })() : (
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
@@ -1363,6 +1613,17 @@ export default function WholesaleDayBookTab({
                           </td>
                           <td style={{ padding: '10px 12px', textAlign: 'right' }}>
                             <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
+                              {!isDayClosed && e.payment_mode !== 'discount' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => setCrossSlipsModal({ prompt: '', initialEntry: e })}
+                                  title={e.cross_pair_id ? 'View / Manage Cross Slip Pair' : 'Is entry ko manually Cross mark karein'}
+                                  style={{ color: '#6366f1', fontWeight: 800 }}
+                                >
+                                  🔁
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"
@@ -1406,6 +1667,7 @@ export default function WholesaleDayBookTab({
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       </div>
@@ -1425,6 +1687,11 @@ export default function WholesaleDayBookTab({
           onReopenDay={onReopenDay}
           onPreviewPhoto={onPreviewPhoto}
           onOpenNewParty={onOpenNewParty}
+          onMarkAsCross={(ent) => {
+            setEditingEntry(null)
+            setEditingMode('edit')
+            setCrossSlipsModal({ prompt: '', initialEntry: ent })
+          }}
         />
       )}
       {crossSlipsModal && (
@@ -1434,6 +1701,7 @@ export default function WholesaleDayBookTab({
           addToast={addToast}
           isSuperAdmin={isSuperAdmin}
           promptBanner={crossSlipsModal.prompt || ''}
+          initialEntry={crossSlipsModal.initialEntry || null}
           onClose={() => setCrossSlipsModal(null)}
           onSaved={onRefresh}
           onVerified={() => {
