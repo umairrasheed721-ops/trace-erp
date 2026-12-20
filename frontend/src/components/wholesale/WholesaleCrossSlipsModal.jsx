@@ -518,6 +518,33 @@ export default function WholesaleCrossSlipsModal({
     }
   }
 
+  const handleToggleSlipMissing = async (pair, markMissing) => {
+    if (isClosed) return
+    setBusyKey(`pair-${pair.id}`)
+    try {
+      const res = await wsFetch(`/daybook/cross-slips/pair/${pair.id}`, {
+        method: 'PUT',
+        token,
+        body: {
+          slip_missing: Boolean(markMissing),
+          slip_missing_reason: markMissing ? (pair.slip_missing_reason || 'Slip missing in WhatsApp group') : ''
+        }
+      })
+      if (res.data) setData(res.data)
+      onSaved?.()
+      addToast?.(
+        markMissing
+          ? '⚠️ Slip Missing in Group mark ho gayi — ab aap WhatsApp count confirm kar ke Day Close kar sakte hain!'
+          : 'Slip Missing status hata diya gaya',
+        markMissing ? 'warning' : 'info'
+      )
+    } catch (err) {
+      addToast?.(err.message || 'Status update nahi ho saka', 'error')
+    } finally {
+      setBusyKey('')
+    }
+  }
+
   const handleUnpair = async (pair) => {
     if (isClosed) return
     const revertHint = (pair.prev_in_mode === 'cash' || pair.prev_out_mode === 'cash')
@@ -610,9 +637,14 @@ export default function WholesaleCrossSlipsModal({
     }
   }
 
+  const attachedCount = Number(check.attached_slip_count || 0)
+  const missingCount = Number(check.missing_slip_count || 0)
   const parsedWaCount = waCountInput === '' ? null : Number(waCountInput)
   const isCountValidInt = parsedWaCount !== null && Number.isInteger(parsedWaCount) && parsedWaCount >= 0
-  const isCountMatched = isCountValidInt && parsedWaCount === Number(check.attached_slip_count || 0)
+  const isCountMatched = isCountValidInt && (
+    parsedWaCount === attachedCount ||
+    (missingCount > 0 && parsedWaCount === attachedCount + missingCount)
+  )
 
   const handleVerifyCount = async (useOverride = false) => {
     if (isClosed) return
@@ -1504,10 +1536,22 @@ export default function WholesaleCrossSlipsModal({
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{
                             fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
-                            background: slipList.length > 0 ? `${semGreen}1f` : `${semAmber}1f`,
-                            color: slipList.length > 0 ? semGreen : semAmber
+                            background: slipList.length > 0
+                              ? `${semGreen}1f`
+                              : pair.slip_missing
+                                ? `${semRed}1f`
+                                : `${semAmber}1f`,
+                            color: slipList.length > 0
+                              ? semGreen
+                              : pair.slip_missing
+                                ? semRed
+                                : semAmber
                           }}>
-                            {slipList.length > 0 ? `${slipList.length} Slip${slipList.length > 1 ? 's' : ''} Synced` : 'Slip Pending'}
+                            {slipList.length > 0
+                              ? `${slipList.length} Slip${slipList.length > 1 ? 's' : ''} Synced`
+                              : pair.slip_missing
+                                ? '⚠️ Slip Missing in WA'
+                                : 'Slip Pending'}
                           </span>
                           {!isClosed && (
                             <button
@@ -1606,14 +1650,33 @@ export default function WholesaleCrossSlipsModal({
                               type="button"
                               disabled={isBusy}
                               onClick={(e) => { e.stopPropagation(); triggerFilePicker(pair.id, false) }}
-                              style={btnStyle(slipList.length === 0 ? 'primary' : 'default')}
+                              style={btnStyle(slipList.length === 0 && !pair.slip_missing ? 'primary' : 'default')}
                             >
                               <UiIcon name="upload" size={14} />
                               {isBusy ? 'Syncing...' : (slipList.length === 0 ? (isMobile ? 'Gallery' : 'Attach Slip(s)') : '+ Add Split Slip')}
                             </button>
+                            {slipList.length === 0 && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={(e) => { e.stopPropagation(); handleToggleSlipMissing(pair, !pair.slip_missing) }}
+                                style={pair.slip_missing
+                                  ? { ...btnStyle('default'), color: semAmber, borderColor: `${semAmber}66` }
+                                  : { ...btnStyle('danger'), background: isDark ? 'rgba(245,158,11,0.14)' : '#fffbeb', borderColor: isDark ? 'rgba(245,158,11,0.45)' : '#fcd34d', color: semAmber }}
+                                title={pair.slip_missing ? 'Slip Missing status hatayein' : 'Agar yeh slip WhatsApp group mein missing hai to mark karein taake Day Close ho sake'}
+                              >
+                                <UiIcon name="alert" size={13} />
+                                {pair.slip_missing ? 'Undo Missing' : 'Slip Missing in Group'}
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
+                      {pair.slip_missing && slipList.length === 0 && (
+                        <div style={{ marginTop: 7, fontSize: 11.5, fontWeight: 600, color: semAmber }}>
+                          ⚠️ Marked Missing ({pair.slip_missing_reason || 'Slip missing in WhatsApp group'}) — jab slip aa jaye to baad mein bhi attach kar sakte hain.
+                        </div>
+                      )}
                     </div>
                   )
                 })
@@ -1664,13 +1727,14 @@ export default function WholesaleCrossSlipsModal({
                       padding: '0 8px'
                     }}
                   />
-                  {!isClosed && Number(check.attached_slip_count || 0) === 0 && (
+                  {!isClosed && (
                     <button
                       type="button"
-                      onClick={() => setWaCountInput('0')}
+                      onClick={() => setWaCountInput(String(attachedCount))}
                       style={{ ...btnStyle('default'), height: 32, fontSize: 11.5 }}
+                      title={attachedCount === 0 ? '0 slips confirm karein' : `WhatsApp group mein ${attachedCount} slips thin — quick fill karein`}
                     >
-                      0 Slips Today
+                      {attachedCount === 0 ? '0 Slips Today' : `Set = ${attachedCount}`}
                     </button>
                   )}
                   <span style={{
@@ -1686,10 +1750,11 @@ export default function WholesaleCrossSlipsModal({
                         : elevBg,
                     color: isCountMatched ? semGreen : (isCountValidInt ? semRed : inkSecondary)
                   }}>
-                    Attached: {check.attached_slip_count || 0}
+                    Attached: {attachedCount}
+                    {missingCount > 0 ? ` • Missing: ${missingCount}` : ''}
                     {isCountValidInt && (isCountMatched
-                      ? ' • 100% MATCH'
-                      : ` • Farq: ${Math.abs(parsedWaCount - Number(check.attached_slip_count || 0))}`)}
+                      ? ' • MATCH ✓'
+                      : ` • Farq: ${Math.abs(parsedWaCount - attachedCount)}`)}
                   </span>
                 </div>
 

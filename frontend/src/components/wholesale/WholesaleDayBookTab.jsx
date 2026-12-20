@@ -220,7 +220,8 @@ export default function WholesaleDayBookTab({
         inEntry: grp.inEntry,
         outEntry: grp.outEntry,
         amount: Number(grp.inEntry?.amount || grp.outEntry?.amount || 0),
-        slipPhotos
+        slipPhotos,
+        slipMissing: Boolean(primary?.cross_slip_missing && slipPhotos.length === 0)
       })
     }
     return sortOrder === 'desc' ? list.reverse() : list
@@ -1871,9 +1872,14 @@ export default function WholesaleDayBookTab({
                               type="button"
                               className="btn btn-secondary btn-sm"
                               onClick={() => setCrossSlipsModal({ prompt: '', initialEntry: inE || outE, initialStep: 2 })}
-                              style={{ fontWeight: 700, color: '#d97706', borderColor: 'rgba(245,158,11,0.45)' }}
+                              style={{
+                                fontWeight: 700,
+                                color: pair.slipMissing ? 'var(--red)' : '#d97706',
+                                borderColor: pair.slipMissing ? 'rgba(239,68,68,0.45)' : 'rgba(245,158,11,0.45)'
+                              }}
+                              title={pair.slipMissing ? 'WhatsApp group mein slip missing mark hai — click kar ke baad mein attach karein' : 'Attach payment slip'}
                             >
-                              📎 Attach Slip
+                              {pair.slipMissing ? '⚠️ Slip Missing' : '📎 Attach Slip'}
                             </button>
                           )}
                           <button

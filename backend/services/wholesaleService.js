@@ -1681,6 +1681,8 @@ function getDayBook(dateStr) {
   const datePairs = db.prepare(`
     SELECT
       cp.id, cp.in_entry_id, cp.out_entry_id, cp.slip_photos,
+      COALESCE(cp.slip_missing, 0) AS slip_missing,
+      COALESCE(cp.slip_missing_reason, '') AS slip_missing_reason,
       COALESCE(pi.name, wi.description, wi.reference_no, 'Cash Bill') AS in_label,
       COALESCE(po.name, wo.description, wo.reference_no, 'Vendor') AS out_label
     FROM wholesale_cross_slip_pairs cp
@@ -1698,12 +1700,15 @@ function getDayBook(dateStr) {
     const counterpartName = pair
       ? (e.direction === 'in' ? String(pair.out_label || '').trim() : String(pair.in_label || '').trim())
       : '';
+    const pairSlipCount = pair ? parsePhotoList('', pair.slip_photos).length : allPhotos.length;
     return {
       ...e,
       photo_url: allPhotos[0] || '',
       all_photos: allPhotos,
       cross_counterpart_name: counterpartName,
-      cross_slip_count: pair ? parsePhotoList('', pair.slip_photos).length : allPhotos.length
+      cross_slip_count: pairSlipCount,
+      cross_slip_missing: Boolean(pair && Number(pair.slip_missing) === 1 && pairSlipCount === 0),
+      cross_slip_missing_reason: pair?.slip_missing_reason || ''
     };
   });
 
@@ -2517,33 +2522,43 @@ function scheduleCrossPairDriveOrganize(entryDate, inEntryId, outEntryId, slipPh
   }
 }
 
+function isCrossCountAccounted(expectedCount, attachedCount, missingCount) {
+  if (expectedCount === null || expectedCount === undefined) return false;
+  const exp = Number(expectedCount);
+  const att = Number(attachedCount) || 0;
+  const mis = Number(missingCount) || 0;
+  return exp === att || (mis > 0 && exp === att + mis);
+}
+
 function recomputeCrossSlipCheck(dateStr) {
   const d = sanitizeDate(dateStr);
-  const pairs = db.prepare('SELECT id, slip_photos FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
+  const pairs = db.prepare('SELECT id, slip_photos, COALESCE(slip_missing, 0) AS slip_missing FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
   let attachedCount = 0;
+  let missingCount = 0;
   for (const pr of pairs) {
-    attachedCount += parsePhotoList('', pr.slip_photos).length;
+    const cnt = parsePhotoList('', pr.slip_photos).length;
+    attachedCount += cnt;
+    if (cnt === 0 && Number(pr.slip_missing) === 1) missingCount += 1;
   }
 
   const existing = db.prepare('SELECT * FROM wholesale_daybook_slip_checks WHERE entry_date = ?').get(d);
   if (!existing) {
-    return { entry_date: d, attached_slip_count: attachedCount, expected_wa_slip_count: null, status: 'pending' };
+    return { entry_date: d, attached_slip_count: attachedCount, missing_slip_count: missingCount, expected_wa_slip_count: null, status: 'pending' };
   }
 
   let nextStatus = existing.status || 'pending';
   const hasExpected = existing.expected_wa_slip_count !== null && existing.expected_wa_slip_count !== undefined;
   const expectedVal = hasExpected ? Number(existing.expected_wa_slip_count) : null;
+  const accounted = isCrossCountAccounted(expectedVal, attachedCount, missingCount);
 
   if (nextStatus === 'override') {
-    // Keep explicit Super Admin override until re-verified
-    if (hasExpected && expectedVal === attachedCount) {
+    if (hasExpected && accounted) {
       nextStatus = 'verified';
     }
   } else if (hasExpected) {
-    if (expectedVal === attachedCount && existing.verified_by) {
-      // Smart Re-Close Rule: if a reopened day still matches its verified WA count (e.g. 1 slip replaced -> 7/7), stay verified
+    if (accounted && existing.verified_by) {
       nextStatus = 'verified';
-    } else if (expectedVal !== attachedCount) {
+    } else if (!accounted) {
       nextStatus = 'pending';
     }
   } else {
@@ -2556,13 +2571,27 @@ function recomputeCrossSlipCheck(dateStr) {
     WHERE entry_date = ?
   `).run(attachedCount, nextStatus, d);
 
-  return { entry_date: d, attached_slip_count: attachedCount, expected_wa_slip_count: expectedVal, status: nextStatus };
+  return { entry_date: d, attached_slip_count: attachedCount, missing_slip_count: missingCount, expected_wa_slip_count: expectedVal, status: nextStatus };
 }
 
 function getCrossSlipCheckSummary(dateStr) {
   const d = sanitizeDate(dateStr);
   const checkRow = db.prepare('SELECT * FROM wholesale_daybook_slip_checks WHERE entry_date = ?').get(d);
-  const pairRows = db.prepare('SELECT id, slip_photos FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
+  const pairRows = db.prepare(`
+    SELECT
+      cp.id, cp.slip_photos,
+      COALESCE(cp.slip_missing, 0) AS slip_missing,
+      COALESCE(cp.slip_missing_reason, '') AS slip_missing_reason,
+      COALESCE(pi.name, wi.description, wi.reference_no, 'Cash Bill') AS in_label,
+      COALESCE(po.name, wo.description, wo.reference_no, 'Vendor') AS out_label,
+      COALESCE(wi.amount, wo.amount, 0) AS amount
+    FROM wholesale_cross_slip_pairs cp
+    LEFT JOIN wholesale_daybook wi ON wi.id = cp.in_entry_id
+    LEFT JOIN wholesale_parties pi ON pi.id = wi.party_id
+    LEFT JOIN wholesale_daybook wo ON wo.id = cp.out_entry_id
+    LEFT JOIN wholesale_parties po ON po.id = wo.party_id
+    WHERE cp.entry_date = ?
+  `).all(d);
   const onlineStats = db.prepare(`
     SELECT
       COUNT(CASE WHEN direction = 'in' THEN 1 END) AS in_cnt,
@@ -2572,18 +2601,32 @@ function getCrossSlipCheckSummary(dateStr) {
   `).get(d);
 
   let attachedCount = 0;
+  let missingCount = 0;
+  const missingPairs = [];
   for (const pr of pairRows) {
-    attachedCount += parsePhotoList('', pr.slip_photos).length;
+    const cnt = parsePhotoList('', pr.slip_photos).length;
+    attachedCount += cnt;
+    if (cnt === 0 && Number(pr.slip_missing) === 1) {
+      missingCount += 1;
+      missingPairs.push({
+        id: pr.id,
+        in_label: pr.in_label,
+        out_label: pr.out_label,
+        amount: Number(pr.amount) || 0,
+        reason: pr.slip_missing_reason || 'Slip missing in WA group'
+      });
+    }
   }
 
   const hasExpected = checkRow && checkRow.expected_wa_slip_count !== null && checkRow.expected_wa_slip_count !== undefined;
   const expectedCount = hasExpected ? Number(checkRow.expected_wa_slip_count) : null;
+  const accounted = isCrossCountAccounted(expectedCount, attachedCount, missingCount);
   let status = 'pending';
   if (checkRow?.status === 'override' && String(checkRow.override_reason || '').trim()) {
     status = 'override';
-  } else if (checkRow?.status === 'verified' && hasExpected && expectedCount === attachedCount) {
+  } else if (checkRow?.status === 'verified' && hasExpected && accounted) {
     status = 'verified';
-  } else if (hasExpected && expectedCount !== attachedCount) {
+  } else if (hasExpected && !accounted) {
     status = 'mismatch';
   }
 
@@ -2591,6 +2634,8 @@ function getCrossSlipCheckSummary(dateStr) {
     entry_date: d,
     expected_wa_slip_count: expectedCount,
     attached_slip_count: attachedCount,
+    missing_slip_count: missingCount,
+    missing_pairs: missingPairs,
     paired_count: pairRows.length,
     online_in_count: Number(onlineStats?.in_cnt) || 0,
     online_out_count: Number(onlineStats?.out_cnt) || 0,
@@ -2660,6 +2705,8 @@ function getDayBookCrossSlips(dateStr) {
       prev_out_mode: pr.prev_out_mode || '',
       slip_photos: slipPhotos,
       slip_count: slipPhotos.length,
+      slip_missing: Number(pr.slip_missing) === 1 && slipPhotos.length === 0,
+      slip_missing_reason: pr.slip_missing_reason || '',
       notes: pr.notes || '',
       created_by: pr.created_by || '',
       created_at: pr.created_at,
@@ -2728,11 +2775,23 @@ function saveCrossSlipPair(payload = {}, actor = '') {
     }
   }
 
-  const slipPhotos = normalizePhotoArrayInput(payload.slip_photos);
+  const slipPhotos = payload.slip_photos !== undefined
+    ? normalizePhotoArrayInput(payload.slip_photos)
+    : parsePhotoList('', existingPair?.slip_photos);
   const primaryPhoto = slipPhotos[0] || '';
   const extraPhotosJson = JSON.stringify(slipPhotos.slice(1));
   const slipPhotosJson = JSON.stringify(slipPhotos);
   const notes = String(payload.notes ?? existingPair?.notes ?? '').trim();
+
+  // If real slip photo(s) are attached, automatically clear slip_missing flag!
+  const nextSlipMissing = slipPhotos.length > 0
+    ? 0
+    : (payload.slip_missing !== undefined
+        ? (payload.slip_missing ? 1 : 0)
+        : (Number(existingPair?.slip_missing) === 1 ? 1 : 0));
+  const nextSlipMissingReason = nextSlipMissing === 1
+    ? (String(payload.slip_missing_reason ?? existingPair?.slip_missing_reason ?? '').trim() || 'Slip missing in WhatsApp group')
+    : '';
 
   let savedPairId = existingPair ? existingPair.id : 0;
 
@@ -2740,16 +2799,17 @@ function saveCrossSlipPair(payload = {}, actor = '') {
     if (existingPair) {
       db.prepare(`
         UPDATE wholesale_cross_slip_pairs
-        SET slip_photos = ?, notes = ?, updated_at = datetime('now', '+5 hours')
+        SET slip_photos = ?, slip_missing = ?, slip_missing_reason = ?, notes = ?, updated_at = datetime('now', '+5 hours')
         WHERE id = ?
-      `).run(slipPhotosJson, notes, existingPair.id);
+      `).run(slipPhotosJson, nextSlipMissing, nextSlipMissingReason, notes, existingPair.id);
       savedPairId = existingPair.id;
     } else {
       const res = db.prepare(`
         INSERT INTO wholesale_cross_slip_pairs (
-          entry_date, in_entry_id, out_entry_id, prev_in_mode, prev_out_mode, slip_photos, notes, created_by
+          entry_date, in_entry_id, out_entry_id, prev_in_mode, prev_out_mode,
+          slip_photos, slip_missing, slip_missing_reason, notes, created_by
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         entryDate,
         inEntryId,
@@ -2757,6 +2817,8 @@ function saveCrossSlipPair(payload = {}, actor = '') {
         String(inRow.payment_mode || 'cash'),
         String(outRow.payment_mode || 'cash'),
         slipPhotosJson,
+        nextSlipMissing,
+        nextSlipMissingReason,
         notes,
         actor
       );
@@ -2832,10 +2894,13 @@ function verifyDayBookCrossSlips(payload = {}, actor = '', { isSuperAdmin = fals
     throw new Error('Valid non-negative number enter karein (maslan 0, 1, 2...)');
   }
 
-  const pairs = db.prepare('SELECT slip_photos FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
+  const pairs = db.prepare('SELECT slip_photos, COALESCE(slip_missing, 0) AS slip_missing FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
   let attachedCount = 0;
+  let missingCount = 0;
   for (const pr of pairs) {
-    attachedCount += parsePhotoList('', pr.slip_photos).length;
+    const cnt = parsePhotoList('', pr.slip_photos).length;
+    attachedCount += cnt;
+    if (cnt === 0 && Number(pr.slip_missing) === 1) missingCount += 1;
   }
 
   const overrideReason = String(payload.override_reason || '').trim();
@@ -2857,14 +2922,14 @@ function verifyDayBookCrossSlips(payload = {}, actor = '', { isSuperAdmin = fals
     `).run(d, expectedCount, attachedCount, status, reason, verifiedBy, status);
   };
 
-  if (expectedCount === attachedCount) {
+  if (isCrossCountAccounted(expectedCount, attachedCount, missingCount)) {
     upsertCheck('verified', '', actor);
     writeAuditLog({
       entity_type: 'cross_slip_check',
       entity_id: 0,
       action: 'VERIFY',
-      summary: `Cross Slips verified for ${d}: ${attachedCount}/${expectedCount} slips 100% matched`,
-      new_snapshot: { entry_date: d, expected_wa_slip_count: expectedCount, attached_slip_count: attachedCount, status: 'verified' },
+      summary: `Cross Slips verified for ${d}: ${attachedCount} attached${missingCount > 0 ? ` + ${missingCount} marked missing in WA` : ''} (WA count: ${expectedCount})`,
+      new_snapshot: { entry_date: d, expected_wa_slip_count: expectedCount, attached_slip_count: attachedCount, missing_slip_count: missingCount, status: 'verified' },
       actor
     });
     return getDayBookCrossSlips(d);
@@ -4166,11 +4231,14 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false, maskGra
       : '';
 
   const cs = summary.cross_slips;
+  const missingSuffix = (cs?.missing_slip_count || 0) > 0
+    ? ` (⚠️ ${cs.missing_slip_count} Slip Missing in WA${Array.isArray(cs.missing_pairs) && cs.missing_pairs.length > 0 ? `: ${cs.missing_pairs.map((mp) => `${mp.in_label}→${mp.out_label} Rs.${fmtNum(mp.amount)}`).slice(0, 3).join(', ')}` : ''})`
+    : '';
   const crossSlipsLine = cs?.status === 'override'
-    ? `📎 Cross Slips: ${cs.attached_slip_count}/${cs.expected_wa_slip_count ?? '?'} ⚠️ Override (${cs.override_reason})`
+    ? `📎 Cross Slips: ${cs.attached_slip_count}/${cs.expected_wa_slip_count ?? '?'} ⚠️ Override (${cs.override_reason})${missingSuffix}`
     : cs?.status === 'verified'
-      ? `📎 Cross Slips: ${cs.attached_slip_count}/${cs.expected_wa_slip_count} Verified ✅`
-      : `📎 Cross Slips: ${cs?.attached_slip_count || 0} Attached (Pending)`;
+      ? `📎 Cross Slips: ${cs.attached_slip_count}/${cs.expected_wa_slip_count} Verified ✅${missingSuffix}`
+      : `📎 Cross Slips: ${cs?.attached_slip_count || 0} Attached${missingSuffix} (Pending)`;
 
   const lines = [
     `🏪 *TRACE WHOLESALE — DAY CLOSE REPORT*`,

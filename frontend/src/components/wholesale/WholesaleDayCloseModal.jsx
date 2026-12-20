@@ -243,7 +243,7 @@ export default function WholesaleDayCloseModal({
                         {isOk
                           ? (isOv
                               ? `⚠️ Cross Slips Override: ${cs.attached_slip_count}/${cs.expected_wa_slip_count ?? '?'} (${cs.override_reason})`
-                              : `✅ Cross Slips Verified: ${cs.attached_slip_count}/${cs.expected_wa_slip_count} slips matched`)
+                              : `✅ Cross Slips Verified: ${cs.attached_slip_count}/${cs.expected_wa_slip_count} slips matched${(cs.missing_slip_count || 0) > 0 ? ` (⚠️ ${cs.missing_slip_count} Slip Missing in WA)` : ''}`)
                           : cs?.status === 'mismatch'
                             ? `🔒 Cross Slips Mismatch: WhatsApp ${cs.expected_wa_slip_count} vs Attached ${cs.attached_slip_count} — Close Day se pehle match karein`
                             : `🔒 Cross Slips Pending (${cs?.attached_slip_count || 0} attached) — Close Day se pehle WhatsApp slips count confirm karein`}

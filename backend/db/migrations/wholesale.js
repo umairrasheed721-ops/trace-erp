@@ -769,5 +769,20 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #27 (cross pair mode revert) failed:', e.message);
     }
+  },
+  // 28. Support marking individual Cross Pairs as 'Slip Missing in WA Group' so days can still verify & close cleanly
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_cross_slip_pairs)').all().map((c) => c.name);
+      if (!cols.includes('slip_missing')) {
+        db.exec('ALTER TABLE wholesale_cross_slip_pairs ADD COLUMN slip_missing INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!cols.includes('slip_missing_reason')) {
+        db.exec("ALTER TABLE wholesale_cross_slip_pairs ADD COLUMN slip_missing_reason TEXT NOT NULL DEFAULT ''");
+      }
+      console.log('✅ [Wholesale Migration #28] Verified slip_missing & slip_missing_reason on wholesale_cross_slip_pairs.');
+    } catch (e) {
+      console.error('Wholesale Migration #28 (cross pair slip_missing) failed:', e.message);
+    }
   }
 ];

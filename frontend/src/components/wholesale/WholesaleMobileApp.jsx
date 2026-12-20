@@ -383,7 +383,8 @@ export default function WholesaleMobileApp({
         inEntry: grp.inEntry,
         outEntry: grp.outEntry,
         amount: Number(grp.inEntry?.amount || grp.outEntry?.amount || 0),
-        slipPhotos
+        slipPhotos,
+        slipMissing: Boolean(primary?.cross_slip_missing && slipPhotos.length === 0)
       })
     }
     return out
@@ -2521,9 +2522,18 @@ export default function WholesaleMobileApp({
                           <button
                             type="button"
                             onClick={() => setMobileCrossSlips({ prompt: '', initialEntry: inE || outE, initialStep: 2 })}
-                            style={{ padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(245,158,11,0.45)', background: 'rgba(245,158,11,0.1)', color: semAmber, fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer' }}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: 8,
+                              border: `1px solid ${pair.slipMissing ? 'rgba(239,68,68,0.45)' : 'rgba(245,158,11,0.45)'}`,
+                              background: pair.slipMissing ? 'rgba(239,68,68,0.1)' : 'rgba(245,158,11,0.1)',
+                              color: pair.slipMissing ? 'var(--red)' : semAmber,
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              cursor: 'pointer'
+                            }}
                           >
-                            📎 Attach Slip
+                            {pair.slipMissing ? '⚠️ Slip Missing' : '📎 Attach Slip'}
                           </button>
                         )}
                         <button
