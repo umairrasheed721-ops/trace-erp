@@ -2561,6 +2561,8 @@ export default function SearchTool() {
           if (orderId) fetchOrderDetails(orderId)
         }}
         isEditOrderOpen={Boolean(editingOrder)}
+        waTemplates={waTemplates}
+        formatCustomerName={formatCustomerName}
       />
 
       {historyOrder && (

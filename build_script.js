@@ -176,6 +176,22 @@ if (fs.existsSync(masterThemeZipSrc)) {
 if (fs.existsSync(existingThemeZipBackup)) fs.unlinkSync(existingThemeZipBackup);
 if (fs.existsSync(existingThemeMetaBackup)) fs.unlinkSync(existingThemeMetaBackup);
 
+// 4.8. Sync 1-Click KDE Android Dialer (kdedial://) Installers for Mac & Windows
+const kdeDialerDir = path.join(__dirname, 'scripts', 'kde-dialer');
+if (fs.existsSync(kdeDialerDir)) {
+  try {
+    ['install-kde-dialer-mac.command', 'install-kde-dialer-win.bat'].forEach((fname) => {
+      const src = path.join(kdeDialerDir, fname);
+      if (fs.existsSync(src)) {
+        fs.copyFileSync(src, path.join(downloadsDirTheme, fname));
+      }
+    });
+    console.log('📱 Synced KDE Android Dialer installers (Mac & Windows) -> /downloads/');
+  } catch (kdeErr) {
+    console.warn('⚠️ Failed to sync KDE Dialer installers:', kdeErr.message);
+  }
+}
+
 // 5. Final Sanity Check
 const finalAssetsPath = path.join(publicPath, 'assets');
 if (fs.existsSync(finalAssetsPath)) {

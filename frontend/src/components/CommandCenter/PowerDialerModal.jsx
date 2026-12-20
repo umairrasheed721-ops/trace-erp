@@ -69,6 +69,8 @@ export default function PowerDialerModal({
   onOrderUpdated,
   onEditOrder,
   isEditOrderOpen = false,
+  waTemplates = [],
+  formatCustomerName = null,
 }) {
   const { user, addToast, token } = useApp()
   const authToken = token || localStorage.getItem('trace_token') || ''
@@ -87,6 +89,7 @@ export default function PowerDialerModal({
   const [qrMode, setQrMode] = useState('sim') // 'sim' | 'wa'
   const [qrSvg, setQrSvg] = useState('')
   const [autoWaOnNoAnswer, setAutoWaOnNoAnswer] = useState(() => localStorage.getItem('trace_dialer_auto_wa') !== 'false')
+  const [showKdeSetup, setShowKdeSetup] = useState(false)
   const [lastChannel, setLastChannel] = useState('sim')
 
   // Active order inline fields
@@ -328,7 +331,7 @@ export default function PowerDialerModal({
     setTimerRunning(true)
   }, [localPhone, addToast])
 
-  // Hotkey C triggers the real native DOM <a href="tel:..."> link so KDE Connect picks it up cleanly
+  // Hotkey C triggers the real native DOM <a href="kdedial://..."> link so macOS/Windows opens Android Dialer via KDE Connect!
   const triggerKdeCallHotkey = useCallback(() => {
     if (!localPhone) {
       addToast('No valid phone number on this order', 'warning')
@@ -339,7 +342,7 @@ export default function PowerDialerModal({
     if (kdeCallLinkRef.current) {
       kdeCallLinkRef.current.click()
     } else {
-      window.location.href = `tel:${localPhone}`
+      window.location.href = `kdedial://${localPhone}`
     }
   }, [localPhone, addToast])
 
@@ -393,6 +396,155 @@ export default function PowerDialerModal({
       setSwappingIdx(null)
     }
   }, [currentOrder, swappingIdx, masterProducts, lineItems, authHeaders, onOrderUpdated, addToast])
+
+  // Prioritized 1-click WhatsApp Quick Actions (Keys 6-9) matching Command Center's Confirmation & Template Dropdown
+  const quickWaActions = useMemo(() => {
+    const list = [{ key: '6', value: 'manual_cod', label: 'Manual COD' }]
+    const templates = Array.isArray(waTemplates) ? [...waTemplates] : []
+    // Prioritize Confirmation / COD templates first for instant key 7 access
+    templates.sort((a, b) => {
+      const sa = /confirm|cod|order/i.test(String(a?.name || '')) ? 0 : 1
+      const sb = /confirm|cod|order/i.test(String(b?.name || '')) ? 0 : 1
+      return sa - sb
+    })
+    const keys = ['7', '8', '9']
+    templates.slice(0, 3).forEach((t, i) => {
+      list.push({
+        key: keys[i],
+        value: `template_${t.id}`,
+        label: String(t.name || `Template ${i + 1}`).slice(0, 18),
+        fullName: String(t.name || ''),
+      })
+    })
+    return list
+  }, [waTemplates])
+
+  // Copy Product Photo Collage to clipboard for instant Cmd+V / Ctrl+V paste in WhatsApp
+  const copyCurrentPhotoCollage = useCallback(async () => {
+    if (!currentOrder) return false
+    try {
+      const liveOrder = { ...currentOrder, address: editAddress, city: editCity }
+      const res = await copyOrderPhotoCard(liveOrder, activeStore?.store_name || 'Store')
+      if (res?.ok) {
+        addToast('📸 Product Photo Collage copied — WhatsApp mein Cmd+V / Ctrl+V paste karein!', 'success', 2600)
+        return true
+      }
+      addToast('⚠️ Is order par product photo available nahi hai', 'warning', 2000)
+    } catch (_) {
+      addToast('⚠️ Photo copy nahi ho saki', 'warning', 2000)
+    }
+    return false
+  }, [currentOrder, editAddress, editCity, activeStore, addToast])
+
+  // Exact Command Center WhatsApp Confirmation / Template Dropdown handler + Clipboard Photo Collage (Cmd+V / Ctrl+V)
+  const sendWaTemplateAction = useCallback(async (actionValue) => {
+    if (!actionValue || !currentOrder) return
+    if (!waPhone) {
+      addToast('No valid WhatsApp number on this order', 'warning')
+      return
+    }
+    setLastChannel('whatsapp')
+    setTimerRunning(true)
+
+    const liveOrder = { ...currentOrder, address: editAddress || currentOrder.address, city: editCity || currentOrder.city }
+    const fmtName = typeof formatCustomerName === 'function'
+      ? formatCustomerName(liveOrder.customer_name)
+      : String(liveOrder.customer_name || 'Customer').trim()
+    const orderId = liveOrder.ref_number || liveOrder.shopify_order_id || `#${liveOrder.id}`
+    const price = Math.round(parseFloat(liveOrder.price) || 0)
+
+    // Always copy Product Photo Collage to clipboard BEFORE opening WhatsApp so user can immediately press Cmd+V / Ctrl+V
+    let copiedCollage = false
+    try {
+      const cRes = await copyOrderPhotoCard(liveOrder, activeStore?.store_name || 'Store')
+      copiedCollage = Boolean(cRes?.ok)
+    } catch (_) {}
+
+    let msg = ''
+    let imageUrls = lineItems.map(i => i.image_url).filter(Boolean)
+
+    if (actionValue === 'manual_cod') {
+      msg = `Assalam o Alaikum ${fmtName}, please confirm your order #${orderId} of Rs. ${price}. Reply 1 to Confirm, 2 to Cancel.`
+    } else if (actionValue.startsWith('template_')) {
+      const templateId = parseInt(actionValue.replace('template_', ''), 10)
+      const template = (waTemplates || []).find(t => Number(t.id) === templateId)
+      if (!template) return
+
+      const courier = liveOrder.courier || 'our courier'
+      const tracking = liveOrder.tracking_number || ''
+      const trackingSlug = liveOrder.tracking_slug || 'tr_mock_slug'
+      const trackingLink = `${window.location.origin}/track/${trackingSlug}`
+      let courierLink = 'N/A'
+      if (tracking && tracking !== 'N/A') {
+        const courierLower = String(courier).toLowerCase()
+        courierLink = courierLower.includes('postex')
+          ? `https://postex.pk/tracking?cn=${tracking}`
+          : `https://insta-app-be.instaworld.pk/logistics/orderTracking/?tracking_number=${tracking}`
+      }
+      const itemsCount = lineItems.reduce((s, it) => s + (parseInt(it.quantity, 10) || 1), 0) || liveOrder.items_count || 0
+      const productTitles = liveOrder.product_titles || lineItems.map(i => `${i.title || i.name}${i.variant_title && i.variant_title !== 'Default Title' ? ` (${i.variant_title})` : ''}`).join(', ') || 'N/A'
+
+      msg = String(template.content || '')
+        .replace(/\[Name\]/g, fmtName)
+        .replace(/\[OrderID\]/g, orderId)
+        .replace(/\[Price\]/g, String(price))
+        .replace(/\[Courier\]/g, courier)
+        .replace(/\[Tracking\]/g, tracking)
+        .replace(/\[Address\]/g, liveOrder.address || 'N/A')
+        .replace(/\[City\]/g, liveOrder.city || 'N/A')
+        .replace(/\[Phone\]/g, liveOrder.phone || 'N/A')
+        .replace(/\[Products\]/g, productTitles)
+        .replace(/\[RefNumber\]/g, liveOrder.ref_number || 'N/A')
+        .replace(/\[ItemsCount\]/g, String(itemsCount))
+        .replace(/\[Link\]/g, trackingLink)
+        .replace(/\[TraceLink\]/g, trackingLink)
+        .replace(/\[CourierLink\]/g, courierLink)
+
+      if (imageUrls.length === 0) {
+        try {
+          const res = await fetch(`/api/orders/${liveOrder.id}/details`, { headers: authHeaders })
+          if (res.ok) {
+            const freshOrder = await res.json()
+            const items = Array.isArray(freshOrder.line_items) ? freshOrder.line_items : JSON.parse(freshOrder.line_items || '[]')
+            imageUrls = items.map(i => i.image_url).filter(Boolean)
+          }
+        } catch (_) {}
+      }
+    } else {
+      return
+    }
+
+    if (copiedCollage) {
+      addToast('📸 Product Collage copied — WhatsApp mein Cmd+V / Ctrl+V dabayein!', 'success', 2600)
+    }
+
+    const waBase = waMode === 'web' ? 'https://web.whatsapp.com/send' : 'whatsapp://send'
+    let waLink = `${waBase}?phone=${waPhone}&text=${encodeURIComponent(msg)}`
+    if (imageUrls.length > 0) {
+      waLink += `&autoImage=${encodeURIComponent(imageUrls.join(','))}`
+    }
+
+    if (waMode === 'desktop') {
+      const a = document.createElement('a')
+      a.href = waLink
+      a.click()
+    } else {
+      window.open(waLink, '_blank', 'noopener,noreferrer')
+    }
+
+    const useLocalHelper = localStorage.getItem('trace_use_local_helper') === 'true'
+    if (useLocalHelper && imageUrls.length > 0) {
+      setTimeout(async () => {
+        try {
+          await fetch('http://127.0.0.1:9099/paste-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imageUrls }),
+          })
+        } catch (_) {}
+      }, 1500)
+    }
+  }, [currentOrder, waPhone, editAddress, editCity, formatCustomerName, activeStore, lineItems, waTemplates, authHeaders, waMode, addToast])
 
   const triggerWhatsApp = useCallback(async (customMessage = '', withCollage = false) => {
     if (!waPhone || !currentOrder) {
@@ -519,12 +671,16 @@ export default function PowerDialerModal({
       if (key === '3') { e.preventDefault(); submitOutcome('phone_off'); return }
       if (key === '4') { e.preventDefault(); setSubAction(prev => prev === 'callback' ? null : 'callback'); return }
       if (key === '5') { e.preventDefault(); setSubAction(prev => prev === 'cancel' ? null : 'cancel'); return }
+      if (key === '6' || key === '7' || key === '8' || key === '9') {
+        const qa = quickWaActions.find(q => q.key === key)
+        if (qa) { e.preventDefault(); sendWaTemplateAction(qa.value); return }
+      }
       if (e.key === 'ArrowRight') { e.preventDefault(); advanceNext(); return }
       if (e.key === 'ArrowLeft' && index > 0) { e.preventDefault(); setIndex(i => Math.max(0, i - 1)); return }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [show, doneView, isEditOrderOpen, index, currentOrder?.id, onClose, onEditOrder, triggerKdeCallHotkey, triggerWhatsApp, submitOutcome, advanceNext])
+  }, [show, doneView, isEditOrderOpen, index, currentOrder?.id, onClose, onEditOrder, triggerKdeCallHotkey, triggerWhatsApp, quickWaActions, sendWaTemplateAction, submitOutcome, advanceNext])
 
   if (!show) return null
 
@@ -717,14 +873,22 @@ export default function PowerDialerModal({
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5, flexWrap: 'wrap', fontSize: '0.74rem' }}>
                         {localPhone ? (
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <a
+                              href={`kdedial://${localPhone}`}
+                              onClick={handleKdeCallClick}
+                              title="Open directly in Android Phone Dialer via KDE Connect (kdedial://)"
+                              style={{ fontWeight: 800, fontFamily: 'monospace', color: '#2563eb', fontSize: '0.84rem', textDecoration: 'none' }}
+                            >
+                              📱 {localPhone}
+                            </a>
                             <a
                               href={`tel:${localPhone}`}
                               onClick={handleKdeCallClick}
-                              title="Click to dial directly via KDE Connect"
-                              style={{ fontWeight: 800, fontFamily: 'monospace', color: '#2563eb', fontSize: '0.84rem', textDecoration: 'none' }}
+                              title="iPhone / Mac Continuity Call (tel:)"
+                              style={{ fontSize: '0.66rem', fontWeight: 700, padding: '1px 5px', borderRadius: 5, background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)', textDecoration: 'none' }}
                             >
-                              📞 {localPhone}
+                              📞 iOS
                             </a>
                             <button
                               type="button"
@@ -1007,25 +1171,67 @@ export default function PowerDialerModal({
                       </span>
                     </div>
 
-                    <a
-                      ref={kdeCallLinkRef}
-                      href={localPhone ? `tel:${localPhone}` : '#'}
-                      onClick={handleKdeCallClick}
-                      title="Direct native tel: call via KDE Connect (same as Command Center)"
-                      style={{
-                        width: '100%', padding: '10px 12px', borderRadius: 9, border: 'none', cursor: 'pointer',
-                        background: '#2563eb', color: '#fff', fontWeight: 800, fontSize: '0.84rem', textDecoration: 'none',
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxSizing: 'border-box',
-                      }}
-                    >
-                      <span>📞 KDE Connect Call ({localPhone || '—'})</span>
-                      <kbd style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(255,255,255,0.2)' }}>C</kbd>
-                    </a>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <a
+                        ref={kdeCallLinkRef}
+                        href={localPhone ? `kdedial://${localPhone}` : '#'}
+                        onClick={handleKdeCallClick}
+                        title="Open number directly in Android Phone Dialer via KDE Connect (kdedial://) — Hotkey: C"
+                        style={{
+                          flex: 1, padding: '9px 11px', borderRadius: 9, border: 'none', cursor: 'pointer',
+                          background: '#2563eb', color: '#fff', fontWeight: 800, fontSize: '0.82rem', textDecoration: 'none',
+                          display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxSizing: 'border-box',
+                        }}
+                      >
+                        <span>📱 KDE Android ({localPhone || '—'})</span>
+                        <kbd style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(255,255,255,0.2)' }}>C</kbd>
+                      </a>
+                      <a
+                        href={localPhone ? `tel:${localPhone}` : '#'}
+                        onClick={handleKdeCallClick}
+                        title="iPhone / Mac Continuity Native Call (tel:)"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '0 8px', fontSize: '0.7rem', fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+                      >
+                        📞 iOS
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setShowKdeSetup(s => !s)}
+                        title="1-Click KDE Connect Android Dialer Installer (Mac & Windows)"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '0 7px', fontSize: '0.72rem', fontWeight: 700 }}
+                      >
+                        ⚙️
+                      </button>
+                    </div>
+
+                    {showKdeSetup && (
+                      <div style={{
+                        padding: '8px 10px', borderRadius: 8, background: 'var(--bg-surface)',
+                        border: '1px solid rgba(37,99,235,0.35)', fontSize: '0.7rem', color: 'var(--text-secondary)',
+                        display: 'flex', flexDirection: 'column', gap: 5,
+                      }}>
+                        <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>
+                          📱 KDE Android Dialer (Zero-RAM <code>kdedial://</code> Setup)
+                        </div>
+                        <div>KDE Connect paired hone ke baad neeche se apna OS installer 1-dafa run karein:</div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <a href="/downloads/install-kde-dialer-mac.command" download className="btn btn-secondary btn-sm" style={{ fontSize: '0.68rem', padding: '3px 8px', textDecoration: 'none' }}>
+                            🍎 Mac Installer
+                          </a>
+                          <a href="/downloads/install-kde-dialer-win.bat" download className="btn btn-secondary btn-sm" style={{ fontSize: '0.68rem', padding: '3px 8px', textDecoration: 'none' }}>
+                            🪟 Windows Installer
+                          </a>
+                        </div>
+                      </div>
+                    )}
 
                     <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         type="button"
-                        onClick={() => triggerWhatsApp('', false)}
+                        onClick={() => triggerWhatsApp('', true)}
+                        title="Open WhatsApp + auto-copy Product Photo Collage (Cmd+V) — Hotkey: W"
                         style={{
                           flex: 1, padding: '8px 10px', borderRadius: 9, border: 'none', cursor: 'pointer',
                           background: '#059669', color: '#fff', fontWeight: 800, fontSize: '0.8rem',
@@ -1037,6 +1243,15 @@ export default function PowerDialerModal({
                       </button>
                       <button
                         type="button"
+                        onClick={copyCurrentPhotoCollage}
+                        title="Copy Product Photo Collage to clipboard (Cmd+V / Ctrl+V in WhatsApp)"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '0 8px', fontSize: '0.72rem', fontWeight: 700 }}
+                      >
+                        📸
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setWaMode(m => m === 'desktop' ? 'web' : 'desktop')}
                         title="Toggle between native WhatsApp Desktop App (faster) and Browser WA Web"
                         className="btn btn-secondary btn-sm"
@@ -1044,11 +1259,6 @@ export default function PowerDialerModal({
                       >
                         {waMode === 'desktop' ? 'App' : 'Web'}
                       </button>
-                    </div>
-
-                    <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5, paddingTop: 1 }}>
-                      <span>⚡</span>
-                      <span>Direct <code style={{ fontSize: '0.68rem' }}>tel:</code> handoff to <b>KDE Connect</b> (1-click SIM dial)</span>
                     </div>
                   </div>
 
@@ -1090,6 +1300,62 @@ export default function PowerDialerModal({
                         WA QR
                       </button>
                     </div>
+                  </div>
+                </div>
+
+                {/* Command Center WhatsApp Confirmation Dropdown + Product Collage (Cmd+V) + Quick Keys (6-9) */}
+                <div style={{ padding: '10px 12px', borderRadius: 11, background: 'var(--bg-elevated)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      💬 WA Confirmation &amp; Templates (Auto-Copy Photo → Cmd+V)
+                    </span>
+                  </div>
+                  <select
+                    aria-label="Send WhatsApp Confirmation or Template"
+                    value=""
+                    onChange={(e) => {
+                      const val = e.target.value
+                      e.target.value = ''
+                      if (val) sendWaTemplateAction(val)
+                    }}
+                    className="form-input"
+                    style={{ width: '100%', padding: '7px 10px', fontSize: '0.77rem', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    <option value="" disabled>💬 Select Confirmation / Template to Send + Copy Photo...</option>
+                    <option value="manual_cod">📱 Manual COD Confirm (with Photo Clipboard)</option>
+                    {(waTemplates || []).map(t => (
+                      <option key={`dialer_wa_${t.id}`} value={`template_${t.id}`}>
+                        💬 {t.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    {quickWaActions.map(qa => (
+                      <button
+                        key={qa.key}
+                        type="button"
+                        onClick={() => sendWaTemplateAction(qa.value)}
+                        title={`Send "${qa.fullName || qa.label}" + Copy Product Photo Collage (Hotkey: ${qa.key})`}
+                        style={{
+                          padding: '4px 8px',
+                          borderRadius: 7,
+                          border: '1px solid rgba(5,150,105,0.38)',
+                          background: 'rgba(16,185,129,0.1)',
+                          color: '#059669',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                        }}
+                      >
+                        <kbd style={{ fontSize: '0.64rem', padding: '0 4px', borderRadius: 4, background: 'rgba(5,150,105,0.16)', color: '#047857' }}>
+                          {qa.key}
+                        </kbd>
+                        <span>{qa.label}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -1245,8 +1511,8 @@ export default function PowerDialerModal({
                   >
                     ← Prev
                   </button>
-                  <span style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
-                    ⌨️ C=KDE Call · W=WA · E=Edit Order · 1–5=Outcome · →=Skip
+                  <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
+                    ⌨️ C=KDE · W=WA · 6–9=WA Quick · E=Edit · 1–5=Outcome · →=Skip
                   </span>
                   <button
                     type="button"

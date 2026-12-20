@@ -648,9 +648,27 @@ const CommandTableRow = React.memo(({
                       cursor: 'pointer',
                       letterSpacing: '0.01em'
                     }}
-                    title="Click to initiate SIM Call"
+                    title="Click to initiate native SIM / iPhone Continuity Call (tel:)"
                   >
                     {phone}
+                  </a>
+                  <a
+                    href={`kdedial://${String(phone || '').replace(/\D/g, '').replace(/^0092/, '0').replace(/^92/, '0')}`}
+                    onClick={(e) => { e.stopPropagation(); setActiveRowId(o.id); }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '0.72rem',
+                      textDecoration: 'none',
+                      padding: '1px 3px',
+                      borderRadius: 4,
+                      opacity: 0.85,
+                      flexShrink: 0,
+                    }}
+                    title="Open directly in Android Phone Dialer via KDE Connect (kdedial://)"
+                  >
+                    📱
                   </a>
                   <button
                     type="button"
