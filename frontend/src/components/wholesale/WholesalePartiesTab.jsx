@@ -1248,6 +1248,11 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                           <div style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-primary)', lineHeight: 1.25 }}>
                             {r.type_label}
                           </div>
+                          {r.cross_pair_id && r.cross_counterpart_name && (
+                            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#6366f1', marginTop: 2 }}>
+                              {r.credit > 0 ? `→ Direct to Vendor: ${r.cross_counterpart_name}` : `← Direct from Customer: ${r.cross_counterpart_name}`}
+                            </div>
+                          )}
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                             <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>
                               📅 {fmtDate(r.tx_date)}
@@ -1324,33 +1329,39 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          {r.photo_url && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onPreviewPhoto(
-                                  r.photo_url,
-                                  `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`,
-                                  null,
-                                  r.source === 'bill' && r.id
-                                    ? { bill: { id: r.id, bill_number: r.ref_no, bill_date: r.tx_date }, onUpdated: loadLedger }
-                                    : null
-                                )
-                              }
-                              style={{
-                                padding: '5px 10px',
-                                borderRadius: 8,
-                                border: '1px solid var(--border)',
-                                background: 'var(--bg-elevated)',
-                                color: 'var(--text-primary)',
-                                fontSize: '0.73rem',
-                                fontWeight: 800,
-                                cursor: 'pointer'
-                              }}
-                            >
-                              🖼️ View Slip
-                            </button>
-                          )}
+                          {(() => {
+                            const rowPhotos = Array.isArray(r.all_photos) && r.all_photos.length > 0
+                              ? r.all_photos
+                              : (r.photo_url ? [r.photo_url] : [])
+                            if (rowPhotos.length === 0) return null
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onPreviewPhoto(
+                                    rowPhotos[0],
+                                    `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`,
+                                    rowPhotos,
+                                    r.source === 'bill' && r.id
+                                      ? { bill: { id: r.id, bill_number: r.ref_no, bill_date: r.tx_date }, onUpdated: loadLedger }
+                                      : null
+                                  )
+                                }
+                                style={{
+                                  padding: '5px 10px',
+                                  borderRadius: 8,
+                                  border: '1px solid var(--border)',
+                                  background: 'var(--bg-elevated)',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.73rem',
+                                  fontWeight: 800,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                🖼️ {rowPhotos.length > 1 ? `View Slips (${rowPhotos.length})` : 'View Slip'}
+                              </button>
+                            )
+                          })()}
                           {canDeleteNonDaybook && (
                             <button
                               type="button"
@@ -1539,7 +1550,14 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                     return (
                       <tr key={r.uid} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
                         <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>{fmtDate(r.tx_date)}</td>
-                        <td style={{ padding: '10px 14px', fontWeight: 600 }}>{r.type_label}</td>
+                        <td style={{ padding: '10px 14px', fontWeight: 600 }}>
+                          <div>{r.type_label}</div>
+                          {r.cross_pair_id && r.cross_counterpart_name && (
+                            <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#6366f1', marginTop: 2 }}>
+                              {r.credit > 0 ? `→ To: ${r.cross_counterpart_name}` : `← From: ${r.cross_counterpart_name}`}
+                            </div>
+                          )}
+                        </td>
                         <td style={{ padding: '10px 14px', fontWeight: 700 }}>{r.ref_no ? `#${r.ref_no}` : '—'}</td>
                         <td style={{ padding: '10px 14px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>{r.description || '—'}</td>
                         <td style={{ padding: '10px 14px', textAlign: 'right', color: r.debit > 0 ? 'var(--green)' : 'var(--text-muted)', fontWeight: r.debit > 0 ? 700 : 400 }}>
@@ -1552,24 +1570,31 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                           {rb.text}
                         </td>
                         <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                          {r.photo_url ? (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() =>
-                                onPreviewPhoto(
-                                  r.photo_url,
-                                  `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`,
-                                  null,
-                                  r.source === 'bill' && r.id
-                                    ? { bill: { id: r.id, bill_number: r.ref_no, bill_date: r.tx_date }, onUpdated: loadLedger }
-                                    : null
-                                )
-                              }
-                            >
-                              🖼️
-                            </button>
-                          ) : '—'}
+                          {(() => {
+                            const rowPhotos = Array.isArray(r.all_photos) && r.all_photos.length > 0
+                              ? r.all_photos
+                              : (r.photo_url ? [r.photo_url] : [])
+                            if (rowPhotos.length === 0) return '—'
+                            return (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() =>
+                                  onPreviewPhoto(
+                                    rowPhotos[0],
+                                    `${r.type_label} ${r.ref_no ? `#${r.ref_no}` : ''}`,
+                                    rowPhotos,
+                                    r.source === 'bill' && r.id
+                                      ? { bill: { id: r.id, bill_number: r.ref_no, bill_date: r.tx_date }, onUpdated: loadLedger }
+                                      : null
+                                  )
+                                }
+                                title={rowPhotos.length > 1 ? `${rowPhotos.length} slips attached` : 'View slip photo'}
+                              >
+                                🖼️{rowPhotos.length > 1 ? ` ${rowPhotos.length}` : ''}
+                              </button>
+                            )
+                          })()}
                         </td>
                         {isSuperAdmin && (() => {
                           const canDeleteNonDaybook =

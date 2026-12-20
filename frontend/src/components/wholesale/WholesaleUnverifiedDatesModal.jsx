@@ -378,6 +378,37 @@ export default function WholesaleUnverifiedDatesModal({
                           <span style={{ width: 5, height: 5, borderRadius: '50%', background: row.is_day_closed ? inkMuted : semGreen }} />
                           <span>{row.is_day_closed ? 'Closed' : 'Open'}</span>
                         </span>
+                        {row.cross_slips && (
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              fontFamily: fontMono,
+                              padding: '1px 7px',
+                              borderRadius: 6,
+                              background: row.cross_slips.status === 'verified'
+                                ? `${semGreen}1f`
+                                : row.cross_slips.status === 'override'
+                                  ? `${semAmber}1f`
+                                  : elevBg,
+                              color: row.cross_slips.status === 'verified'
+                                ? semGreen
+                                : row.cross_slips.status === 'override'
+                                  ? semAmber
+                                  : inkMuted,
+                              border: `1px solid ${borderCol}`
+                            }}
+                            title={row.cross_slips.override_reason ? `Override: ${row.cross_slips.override_reason}` : 'Day Book Cross Slips status'}
+                          >
+                            {row.cross_slips.status === 'verified'
+                              ? `Slips ${row.cross_slips.attached_slip_count}/${row.cross_slips.expected_wa_slip_count} ✓`
+                              : row.cross_slips.status === 'override'
+                                ? `Slips Override (${row.cross_slips.attached_slip_count})`
+                                : row.cross_slips.status === 'mismatch'
+                                  ? `Slips ${row.cross_slips.attached_slip_count}/${row.cross_slips.expected_wa_slip_count} !`
+                                  : `Slips Pending (${row.cross_slips.attached_slip_count || 0})`}
+                          </span>
+                        )}
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}>

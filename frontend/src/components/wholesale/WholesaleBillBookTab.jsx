@@ -2076,8 +2076,10 @@ export default function WholesaleBillBookTab({
           selectedDate={dayCloseTargetDate}
           token={token}
           addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
           onClose={() => setDayCloseTargetDate(null)}
           onDayStatusChanged={() => Promise.all([loadTracker(), onRefreshAll?.()])}
+          onPreviewPhoto={onPreviewPhoto}
         />
       )}
     </div>

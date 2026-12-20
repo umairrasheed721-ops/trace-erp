@@ -353,6 +353,7 @@ router.get('/summary', (req, res) => {
             total_bills_count: data.bills?.total_bills_count || 0
           },
           sequence_check: data.sequence_check,
+          cross_slips: data.cross_slips,
           due_cheques_count: data.due_cheques_count,
           vasooli_due_today_count: data.vasooli_due_today_count,
           register_sheets_count: data.register_sheets_count
@@ -681,6 +682,7 @@ router.get('/daybook', (req, res) => {
         data: {
           date: data.date,
           closing: data.closing ? { close_date: data.closing.close_date, status: data.closing.status, closed_by: data.closing.closed_by } : null,
+          cross_slips_summary: data.cross_slips_summary,
           sheets: data.sheets,
           entries: data.entries
         }
@@ -788,6 +790,62 @@ router.delete('/daybook/sheets/:id', (req, res) => {
   }
 });
 
+// ── Day Book Cross Slips Reconciliation & Dual-Ledger Sync ──────────────────
+router.get('/daybook/cross-slips', (req, res) => {
+  try {
+    const data = svc.getDayBookCrossSlips(req.query.date);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/daybook/cross-slips/pair', (req, res) => {
+  try {
+    const data = svc.saveCrossSlipPair(req.body || {}, resolveActor(req));
+    res.json({ success: true, data, message: 'Cross Slip Pair save aur dono ledgers par sync ho gaya' });
+  } catch (err) {
+    res.status(400).json({ success: false, code: err.code || '', message: err.message });
+  }
+});
+
+router.put('/daybook/cross-slips/pair/:id', (req, res) => {
+  try {
+    const data = svc.saveCrossSlipPair({ ...(req.body || {}), pair_id: req.params.id }, resolveActor(req));
+    res.json({ success: true, data, message: 'Cross Slips update aur dono ledgers par sync ho gayin' });
+  } catch (err) {
+    res.status(400).json({ success: false, code: err.code || '', message: err.message });
+  }
+});
+
+router.delete('/daybook/cross-slips/pair/:id', (req, res) => {
+  try {
+    const clearPhotos = req.query.keep_photos === '1' ? false : true;
+    const data = svc.deleteCrossSlipPair(req.params.id, { clearPhotos }, resolveActor(req));
+    res.json({ success: true, data, message: 'Cross Slip Pair unpair ho gaya' });
+  } catch (err) {
+    res.status(400).json({ success: false, code: err.code || '', message: err.message });
+  }
+});
+
+router.post('/daybook/cross-slips/verify-count', (req, res) => {
+  try {
+    const data = svc.verifyDayBookCrossSlips(req.body || {}, resolveActor(req), {
+      isSuperAdmin: isAdminUser(req)
+    });
+    const isOv = data?.check?.status === 'override';
+    res.json({
+      success: true,
+      data,
+      message: isOv
+        ? '⚠️ Super Admin Override ke sath Cross Slips verify ho gayin'
+        : `✅ Cross Slips 100% Verified (${data?.check?.attached_slip_count || 0}/${data?.check?.expected_wa_slip_count ?? 0})`
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, code: err.code || '', message: err.message });
+  }
+});
+
 // ── Post-Dated Cheque (PDC) Reminder & Auto-Clearing ─────────────────────────
 router.get('/cheques', (req, res) => {
   try {
@@ -844,7 +902,12 @@ router.post('/day-close', (req, res) => {
     const data = svc.closeDay(req.body || {}, resolveActor(req), { isAdmin: isAdminUser(req) });
     res.json({ success: true, data, message: 'Day Close mukammal ho gaya aur WhatsApp report tayyar hai' });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    res.status(400).json({
+      success: false,
+      code: err.code || '',
+      cross_slips: err.cross_slips || null,
+      message: err.message
+    });
   }
 });
 
@@ -929,16 +992,38 @@ router.post('/work-sessions/pause', (req, res) => {
 router.post('/work-sessions/end', (req, res) => {
   try {
     const body = req.body || {};
+    let resolvedType = String(body.session_type || 'sales');
+    let resolvedDate = body.work_date || body.date || svc.todayPkt();
+    if (body.id) {
+      const sessRow = db.prepare('SELECT work_date, session_type FROM wholesale_work_sessions WHERE id = ?').get(Number(body.id));
+      if (sessRow) {
+        if (sessRow.session_type) resolvedType = sessRow.session_type;
+        if (sessRow.work_date) resolvedDate = sessRow.work_date;
+      }
+    }
+    const endMode = body.end_mode || 'manual';
+    if (resolvedType === 'daybook' && endMode === 'manual') {
+      svc.assertCrossSlipsReadyForAction(resolvedDate, {
+        isSuperAdmin: isAdminUser(req),
+        overrideReason: body.slip_override_reason || '',
+        actor: resolveActor(req)
+      });
+    }
     const data = workSessionSvc.endSession({
       id: body.id,
-      work_date: body.work_date || body.date || svc.todayPkt(),
-      session_type: body.session_type || 'sales',
+      work_date: resolvedDate,
+      session_type: resolvedType,
       operator_username: resolveActor(req),
-      end_mode: body.end_mode || 'manual'
+      end_mode: endMode
     });
     res.json({ success: true, data, message: 'Session complete aur record ho gaya' });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    res.status(400).json({
+      success: false,
+      code: err.code || '',
+      cross_slips: err.cross_slips || null,
+      message: err.message
+    });
   }
 });
 

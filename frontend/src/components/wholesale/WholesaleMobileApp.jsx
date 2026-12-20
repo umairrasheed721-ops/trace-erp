@@ -27,6 +27,7 @@ import WholesaleManagerRecoveryTab from './WholesaleManagerRecoveryTab'
 import WholesaleSessionBar from './WholesaleSessionBar'
 import WholesaleTeamPerformancePanel from './WholesaleTeamPerformancePanel'
 import WholesaleEditDayBookModal from './WholesaleEditDayBookModal'
+import WholesaleCrossSlipsModal from './WholesaleCrossSlipsModal'
 import { UiIcon } from '../UiIcon'
 
 function openMobileWhatsApp(rawPhone, messageText, addToast) {
@@ -203,6 +204,7 @@ export default function WholesaleMobileApp({
   const [dbSearch, setDbSearch] = useState('')
   const [editingDbEntry, setEditingDbEntry] = useState(null)
   const [editingDbMode, setEditingDbMode] = useState('edit') // 'edit' | 'duplicate'
+  const [mobileCrossSlips, setMobileCrossSlips] = useState(null) // { prompt?: string } | null
   const [dbSelectedIds, setDbSelectedIds] = useState(() => new Set())
   const [dbBulkMoveDate, setDbBulkMoveDate] = useState(() => todayPktDate())
   const [dbBulkMoveSheets, setDbBulkMoveSheets] = useState(true)
@@ -1946,6 +1948,8 @@ export default function WholesaleMobileApp({
               isDayClosed={isDayClosed}
               compact
               refreshSignal={daybookEntries.length}
+              crossSlipsSummary={daybookData?.cross_slips_summary || null}
+              onCrossSlipsRequired={(msg) => setMobileCrossSlips({ prompt: msg || '' })}
             />
 
             {/* Summary Strip (Super Admin sees Rs totals, Staff sees counts only) */}
@@ -1997,6 +2001,59 @@ export default function WholesaleMobileApp({
                 📷 AI Register Scan
               </button>
             </div>
+
+            {/* Cross Slips Verification & Dual-Ledger Sync Banner (Open & Closed dates) */}
+            {(() => {
+              const cs = daybookData?.cross_slips_summary
+              const csOk = cs?.status === 'verified'
+              const csOv = cs?.status === 'override'
+              const csMis = cs?.status === 'mismatch'
+              const accent = csOk ? 'var(--green)' : csMis ? 'var(--red)' : '#d97706'
+              const bgTint = csOk
+                ? 'rgba(34,197,94,0.1)'
+                : csMis
+                  ? 'rgba(239,68,68,0.1)'
+                  : 'rgba(245,158,11,0.1)'
+              return (
+                <button
+                  type="button"
+                  onClick={() => setMobileCrossSlips({ prompt: '' })}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 11,
+                    border: `1px solid ${accent}55`,
+                    background: bgTint,
+                    color: inkPrimary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <UiIcon name="link" size={16} color={accent} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '0.8rem', fontWeight: 800, color: accent }}>
+                        {csOk
+                          ? `Cross Slips Verified (${cs.attached_slip_count}/${cs.expected_wa_slip_count})`
+                          : csOv
+                            ? `Cross Slips Override (${cs.attached_slip_count})`
+                            : csMis
+                              ? `Cross Slips Mismatch (${cs.attached_slip_count}/${cs.expected_wa_slip_count})`
+                              : `Cross Slips Verification (${cs?.attached_slip_count || 0} attached)`}
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginTop: 1 }}>
+                        {isDayClosed ? 'Closed Day — Tap to view or reopen slips' : 'WhatsApp Cross slips pair & dual-ledger sync'}
+                      </div>
+                    </div>
+                  </div>
+                  <UiIcon name="chevronRight" size={16} color={accent} />
+                </button>
+              )
+            })()}
 
             {/* Day Book Search Bar */}
             <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
@@ -2206,6 +2263,20 @@ export default function WholesaleMobileApp({
                             >
                               {isOut ? 'OUT' : 'IN'} · {String(e.payment_mode || 'cash').toUpperCase()}
                             </span>
+                            {e.cross_pair_id && (
+                              <span
+                                style={{
+                                  fontSize: '0.64rem',
+                                  fontWeight: 800,
+                                  padding: '2px 7px',
+                                  borderRadius: 99,
+                                  background: 'rgba(99,102,241,0.15)',
+                                  color: '#6366f1'
+                                }}
+                              >
+                                🔁 Cross{e.cross_counterpart_name ? ` ${isOut ? '←' : '→'} ${e.cross_counterpart_name.slice(0, 14)}` : ''}
+                              </span>
+                            )}
                           </div>
                           <div style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-primary)', marginTop: 3 }}>
                             {e.party_name || e.description || 'General Cash Entry'}
@@ -2275,15 +2346,25 @@ export default function WholesaleMobileApp({
                       >
                         <span>📋 Duplicate</span>
                       </button>
-                      {e.photo_url && (
-                        <button
-                          type="button"
-                          onClick={() => onPreviewPhoto(e.photo_url, `${e.party_name || 'Day Book'} — ${fmtRs(e.amount)}`)}
-                          style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: 'var(--text-primary)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
-                        >
-                          🖼️ Slip Photo
-                        </button>
-                      )}
+                      {(() => {
+                        const slipPhotos = Array.isArray(e.all_photos) && e.all_photos.length > 0
+                          ? e.all_photos
+                          : (e.photo_url ? [e.photo_url] : [])
+                        if (slipPhotos.length === 0) return null
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => onPreviewPhoto(
+                              slipPhotos[0],
+                              `${e.cross_pair_id ? '🔁 Cross Slip' : (e.party_name || 'Day Book')} — ${fmtRs(e.amount)}`,
+                              slipPhotos
+                            )}
+                            style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${borderCol}`, background: elevBg, color: 'var(--text-primary)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            🖼️ {slipPhotos.length > 1 ? `Slips (${slipPhotos.length})` : 'Slip Photo'}
+                          </button>
+                        )
+                      })()}
                       {e.party_id && (
                         <button
                           type="button"
@@ -3243,6 +3324,24 @@ export default function WholesaleMobileApp({
           onReopenDay={onReopenDay}
           onPreviewPhoto={onPreviewPhoto}
           onOpenNewParty={onOpenNewParty}
+        />
+      )}
+
+      {mobileCrossSlips && (
+        <WholesaleCrossSlipsModal
+          selectedDate={selectedDate}
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          promptBanner={mobileCrossSlips.prompt || ''}
+          onClose={() => setMobileCrossSlips(null)}
+          onSaved={handleRefreshEverything}
+          onVerified={() => {
+            handleRefreshEverything()
+            setMobileCrossSlips(null)
+          }}
+          onReopenDay={onReopenDay}
+          onPreviewPhoto={onPreviewPhoto}
         />
       )}
 

@@ -257,10 +257,29 @@ const PATHS = {
       <path d="M7 17L17 7" />
       <path d="M9 7h8v8" />
     </>
+  ),
+  link: (
+    <>
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 15V4" />
+      <path d="M7.5 8.5L12 4l4.5 4.5" />
+      <path d="M4.5 19.5h15" />
+    </>
+  ),
+  sparkles: (
+    <>
+      <path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3z" />
+      <path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" />
+    </>
   )
 }
 
-export function UiIcon({ name, size = 16, strokeWidth = 1.5, style, className }) {
+export function UiIcon({ name, size = 16, strokeWidth = 1.5, color, style, className }) {
   const content = PATHS[name]
   if (!content) return null
   return (
@@ -275,7 +294,7 @@ export function UiIcon({ name, size = 16, strokeWidth = 1.5, style, className })
       strokeLinejoin="round"
       aria-hidden="true"
       className={className}
-      style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0, ...style }}
+      style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0, ...(color ? { color } : {}), ...style }}
     >
       {content}
     </svg>

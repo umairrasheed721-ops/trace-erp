@@ -13,6 +13,7 @@ import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { WholesaleZoomableImage } from './WholesalePhotoViewer'
 import WholesaleSessionBar from './WholesaleSessionBar'
 import WholesaleEditDayBookModal from './WholesaleEditDayBookModal'
+import WholesaleCrossSlipsModal from './WholesaleCrossSlipsModal'
 
 export default function WholesaleDayBookTab({
   selectedDate,
@@ -51,6 +52,7 @@ export default function WholesaleDayBookTab({
 
   const [editingEntry, setEditingEntry] = useState(null)
   const [editingMode, setEditingMode] = useState('edit') // 'edit' | 'duplicate'
+  const [crossSlipsModal, setCrossSlipsModal] = useState(null) // { prompt?: string } | null
   const [selectedEntryIds, setSelectedEntryIds] = useState(() => new Set())
   const [bulkMoveDate, setBulkMoveDate] = useState(() => todayPktDate())
   const [bulkMoveSheets, setBulkMoveSheets] = useState(true)
@@ -417,6 +419,8 @@ export default function WholesaleDayBookTab({
         addToast={addToast}
         isDayClosed={isDayClosed}
         refreshSignal={entries.length}
+        crossSlipsSummary={daybookData?.cross_slips_summary || null}
+        onCrossSlipsRequired={(msg) => setCrossSlipsModal({ prompt: msg || '' })}
       />
 
       {/* Summary Totals Strip (Super Admin & Manager) */}
@@ -520,7 +524,42 @@ export default function WholesaleDayBookTab({
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {(() => {
+            const cs = daybookData?.cross_slips_summary
+            const csVerified = cs?.status === 'verified'
+            const csOverride = cs?.status === 'override'
+            const csMismatch = cs?.status === 'mismatch'
+            const csBg = csVerified
+              ? 'rgba(34,197,94,0.14)'
+              : csMismatch
+                ? 'rgba(239,68,68,0.14)'
+                : 'rgba(245,158,11,0.14)'
+            const csCol = csVerified ? 'var(--green)' : csMismatch ? 'var(--red)' : '#d97706'
+            const csLabel = csVerified
+              ? `📎 Cross Slips ✅ (${cs.attached_slip_count}/${cs.expected_wa_slip_count})`
+              : csOverride
+                ? `📎 Cross Slips ⚠️ Override (${cs.attached_slip_count})`
+                : csMismatch
+                  ? `📎 Cross Slips ⚠️ (${cs.attached_slip_count}/${cs.expected_wa_slip_count})`
+                  : `📎 Cross Slips (${cs?.attached_slip_count || 0} attached)`
+            return (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setCrossSlipsModal({ prompt: '' })}
+                style={{
+                  background: csBg,
+                  borderColor: csCol,
+                  color: csCol,
+                  fontWeight: 800
+                }}
+                title="WhatsApp Cross Slips pairing, multi-slip attach & dual-ledger sync"
+              >
+                {csLabel}
+              </button>
+            )
+          })()}
           <input
             ref={sheetInputRef}
             type="file"
@@ -1233,18 +1272,36 @@ export default function WholesaleDayBookTab({
                             </span>
                           </td>
                           <td style={{ padding: '10px 12px' }}>
-                            <span
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: 12,
-                                fontSize: '0.7rem',
-                                fontWeight: 700,
-                                background: modeStyle.bg,
-                                color: modeStyle.color
-                              }}
-                            >
-                              {modeStyle.label}
-                            </span>
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                              <span
+                                style={{
+                                  padding: '3px 8px',
+                                  borderRadius: 12,
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                  background: modeStyle.bg,
+                                  color: modeStyle.color
+                                }}
+                              >
+                                {modeStyle.label}
+                              </span>
+                              {e.cross_pair_id && (
+                                <span
+                                  style={{
+                                    padding: '2px 7px',
+                                    borderRadius: 10,
+                                    fontSize: '0.64rem',
+                                    fontWeight: 800,
+                                    background: 'rgba(99,102,241,0.14)',
+                                    color: '#6366f1',
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                  title={e.cross_counterpart_name ? `Cross Linked ${e.direction === 'in' ? '→ To' : '← From'}: ${e.cross_counterpart_name}` : 'Linked Cross Slip Pair'}
+                                >
+                                  🔁 Cross{e.cross_counterpart_name ? ` ${e.direction === 'in' ? '→' : '←'} ${e.cross_counterpart_name.slice(0, 16)}` : ''}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td style={{ padding: '10px 12px', fontWeight: 600 }}>
                             {e.party_name ? (
@@ -1283,15 +1340,26 @@ export default function WholesaleDayBookTab({
                             {e.direction === 'in' ? '+' : '-'}{fmtRs(e.amount)}
                           </td>
                           <td style={{ padding: '10px 12px', textAlign: 'center' }}>
-                            {e.photo_url ? (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => onPreviewPhoto(e.photo_url, `Payment Slip — ${e.party_name || e.description}`)}
-                              >
-                                🖼️
-                              </button>
-                            ) : '—'}
+                            {(() => {
+                              const slipPhotos = Array.isArray(e.all_photos) && e.all_photos.length > 0
+                                ? e.all_photos
+                                : (e.photo_url ? [e.photo_url] : [])
+                              if (slipPhotos.length === 0) return '—'
+                              return (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => onPreviewPhoto(
+                                    slipPhotos[0],
+                                    `${e.cross_pair_id ? '🔁 Cross Slip' : 'Payment Slip'} — ${e.party_name || e.description}`,
+                                    slipPhotos
+                                  )}
+                                  title={slipPhotos.length > 1 ? `${slipPhotos.length} slips attached — click kar ke dekhein` : 'View slip photo'}
+                                >
+                                  🖼️{slipPhotos.length > 1 ? ` ${slipPhotos.length}` : ''}
+                                </button>
+                              )
+                            })()}
                           </td>
                           <td style={{ padding: '10px 12px', textAlign: 'right' }}>
                             <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-end' }}>
@@ -1357,6 +1425,23 @@ export default function WholesaleDayBookTab({
           onReopenDay={onReopenDay}
           onPreviewPhoto={onPreviewPhoto}
           onOpenNewParty={onOpenNewParty}
+        />
+      )}
+      {crossSlipsModal && (
+        <WholesaleCrossSlipsModal
+          selectedDate={selectedDate}
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          promptBanner={crossSlipsModal.prompt || ''}
+          onClose={() => setCrossSlipsModal(null)}
+          onSaved={onRefresh}
+          onVerified={() => {
+            onRefresh?.()
+            setCrossSlipsModal(null)
+          }}
+          onReopenDay={onReopenDay}
+          onPreviewPhoto={onPreviewPhoto}
         />
       )}
       {aiModalSheet && (

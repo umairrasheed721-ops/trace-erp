@@ -330,6 +330,57 @@ async function organizeBillDriveFile(photoUrl, { billNumber, billDate, partyName
   }
 }
 
+async function organizeCrossSlipDriveFile(photoUrl, { entryDate = '', fromName = '', toName = '', amount = 0, slipIndex = 1 } = {}) {
+  try {
+    const fileId = extractDriveFileId(photoUrl);
+    if (!fileId) return;
+    const settings = getDriveSettings(false);
+    if (!settings.active) return;
+
+    const token = await getAccessToken();
+    let rootId = getSetting('drive_root_folder_id', '').trim();
+    if (!rootId) {
+      rootId = await ensureFolder('Trace Wholesale', '');
+      setSetting('drive_root_folder_id', rootId, 'System');
+    }
+    const crossRootId = await ensureFolder('Cross_Slips', rootId);
+    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(entryDate || ''))
+      ? String(entryDate)
+      : new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const dateFolderId = await ensureFolder(cleanDate, crossRootId);
+
+    const metaRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,parents`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) }
+    );
+    if (!metaRes.ok) return;
+    const meta = await metaRes.json().catch(() => ({}));
+    const ext = (String(meta.name || '').match(/\.(png|webp|jpg|jpeg)$/i)?.[0] || '.jpg').toLowerCase();
+
+    const safeFrom = String(fromName || 'Customer').replace(/[^\w\s#-]/g, '').trim().slice(0, 28) || 'Customer';
+    const safeTo = String(toName || 'Vendor').replace(/[^\w\s#-]/g, '').trim().slice(0, 28) || 'Vendor';
+    const amtPart = Math.round(Number(amount) || 0);
+    const nextName = `Cross_${safeFrom}_to_${safeTo}_Rs${amtPart}_${slipIndex}${ext}`;
+
+    const prevParents = Array.isArray(meta.parents) ? meta.parents.join(',') : '';
+    const moveQuery = prevParents && !meta.parents.includes(dateFolderId)
+      ? `?addParents=${encodeURIComponent(dateFolderId)}&removeParents=${encodeURIComponent(prevParents)}`
+      : '';
+
+    await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}${moveQuery}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ name: nextName }),
+      signal: AbortSignal.timeout(8000)
+    });
+  } catch (err) {
+    console.warn('[WholesaleDrive] Cross Slip organize rename/move skipped:', err.message);
+  }
+}
+
 async function downloadDriveFileBuffer(fileId) {
   const token = await getAccessToken();
   const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
@@ -574,6 +625,7 @@ module.exports = {
   extractDriveFileId,
   uploadBufferToDrive,
   organizeBillDriveFile,
+  organizeCrossSlipDriveFile,
   downloadDriveFileBuffer,
   streamDriveFileToResponse,
   buildOAuthAuthorizeUrl,

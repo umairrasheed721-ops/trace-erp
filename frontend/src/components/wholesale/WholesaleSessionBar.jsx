@@ -51,7 +51,9 @@ export default function WholesaleSessionBar({
   isDayClosed = false,
   compact = false,
   refreshSignal = 0,
-  onSessionChanged = null
+  onSessionChanged = null,
+  crossSlipsSummary = null,
+  onCrossSlipsRequired = null
 }) {
   const { theme } = useApp()
   const isDark = theme === 'dark'
@@ -173,10 +175,13 @@ export default function WholesaleSessionBar({
       onSessionChanged?.()
     } catch (err) {
       addToast?.(err.message || 'Session end fail ho gaya', 'error')
+      if (err?.code === 'CROSS_SLIPS_REQUIRED' && typeof onCrossSlipsRequired === 'function') {
+        onCrossSlipsRequired(err.message)
+      }
     } finally {
       setBusy(false)
     }
-  }, [token, workDate, sessionType, addToast, displayActiveSec, syncFromServer, onSessionChanged])
+  }, [token, workDate, sessionType, addToast, displayActiveSec, syncFromServer, onSessionChanged, onCrossSlipsRequired])
 
   // Track real operator activity -> resets idle timer & auto-resumes auto-paused sessions!
   useEffect(() => {
@@ -364,8 +369,39 @@ export default function WholesaleSessionBar({
       </div>
 
       {/* Right: Controls */}
-      {!isDayClosed && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+        {sessionType === 'daybook' && crossSlipsSummary && typeof onCrossSlipsRequired === 'function' && (
+          <button
+            type="button"
+            onClick={() => onCrossSlipsRequired('')}
+            style={{
+              ...pillBtn,
+              borderColor: crossSlipsSummary.is_verified
+                ? (crossSlipsSummary.is_override ? `${semAmber}66` : `${semGreen}66`)
+                : `${semAmber}77`,
+              background: crossSlipsSummary.is_verified
+                ? (crossSlipsSummary.is_override ? `${semAmber}1a` : `${semGreen}1a`)
+                : `${semAmber}1a`,
+              color: crossSlipsSummary.is_verified
+                ? (crossSlipsSummary.is_override ? semAmber : semGreen)
+                : semAmber
+            }}
+            title="WhatsApp Cross Slips Reconciliation & Dual-Ledger Sync"
+          >
+            <UiIcon name="link" size={13} />
+            <span>
+              {crossSlipsSummary.status === 'verified'
+                ? `Slips ${crossSlipsSummary.attached_slip_count}/${crossSlipsSummary.expected_wa_slip_count}`
+                : crossSlipsSummary.status === 'override'
+                  ? `Slips Override (${crossSlipsSummary.attached_slip_count})`
+                  : crossSlipsSummary.status === 'mismatch'
+                    ? `Slips ${crossSlipsSummary.attached_slip_count}/${crossSlipsSummary.expected_wa_slip_count}`
+                    : `Cross Slips (${crossSlipsSummary.attached_slip_count || 0})`}
+            </span>
+          </button>
+        )}
+        {!isDayClosed && (
+          <>
           {!isActive && !isPaused && (
             <button
               type="button"
@@ -427,8 +463,9 @@ export default function WholesaleSessionBar({
               </button>
             </>
           )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

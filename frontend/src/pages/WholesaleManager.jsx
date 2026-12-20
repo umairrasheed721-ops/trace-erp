@@ -884,8 +884,10 @@ export default function WholesaleManager() {
           selectedDate={selectedDate}
           token={token}
           addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
           onClose={() => setShowDayCloseModal(false)}
           onDayStatusChanged={refreshAll}
+          onPreviewPhoto={openLightbox}
         />
       )}
 

@@ -41,6 +41,36 @@ function fmtNum(n) {
   return Math.round(Number(n) || 0).toLocaleString('en-US');
 }
 
+function parsePhotoList(photoUrl, extraPhotosJson) {
+  const out = [];
+  const pushUnique = (u) => {
+    const s = String(u || '').trim();
+    if (s && !out.includes(s)) out.push(s);
+  };
+  pushUnique(photoUrl);
+  if (Array.isArray(extraPhotosJson)) {
+    for (const u of extraPhotosJson) pushUnique(u);
+  } else if (typeof extraPhotosJson === 'string' && extraPhotosJson.trim()) {
+    try {
+      const parsed = JSON.parse(extraPhotosJson);
+      if (Array.isArray(parsed)) {
+        for (const u of parsed) pushUnique(u);
+      }
+    } catch (_) {}
+  }
+  return out;
+}
+
+function normalizePhotoArrayInput(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    const s = String(item || '').trim();
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
 function formatReadableDate(ymd) {
   try {
     const [y, m, d] = ymd.split('-').map(Number);
@@ -580,7 +610,7 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       COALESCE(paid_online, 0) AS paid_online,
       COALESCE(paid_online_ref, '') AS paid_online_ref,
       COALESCE(is_void, 0) AS is_void,
-      notes AS description, photo_url, is_verified, created_by
+      notes AS description, photo_url, extra_photos, is_verified, created_by
     FROM wholesale_bills
     WHERE party_id = ? AND COALESCE(is_hold, 0) = 0
     ORDER BY bill_date ASC, id ASC
@@ -591,11 +621,35 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       id, entry_date AS tx_date, created_at,
       'daybook' AS source, direction, payment_mode, entry_type,
       reference_no AS ref_no, amount,
-      description, photo_url, is_verified, created_by
+      description, photo_url, extra_photos, cross_pair_id, is_verified, created_by
     FROM wholesale_daybook
     WHERE party_id = ?
     ORDER BY entry_date ASC, id ASC
   `).all(id);
+
+  // Batch lookup counterpart names for any cross-paired Day Book entries on this party's ledger
+  const crossPairIds = Array.from(new Set(allPayments.map((p) => Number(p.cross_pair_id || 0)).filter((n) => n > 0)));
+  const crossCounterpartMap = new Map();
+  if (crossPairIds.length > 0) {
+    const ph = crossPairIds.map(() => '?').join(',');
+    const pairRows = db.prepare(`
+      SELECT
+        cp.id AS pair_id,
+        cp.in_entry_id,
+        cp.out_entry_id,
+        COALESCE(pi.name, wi.description, wi.reference_no, 'Cash Bill') AS in_label,
+        COALESCE(po.name, wo.description, wo.reference_no, 'Vendor') AS out_label
+      FROM wholesale_cross_slip_pairs cp
+      LEFT JOIN wholesale_daybook wi ON wi.id = cp.in_entry_id
+      LEFT JOIN wholesale_parties pi ON pi.id = wi.party_id
+      LEFT JOIN wholesale_daybook wo ON wo.id = cp.out_entry_id
+      LEFT JOIN wholesale_parties po ON po.id = wo.party_id
+      WHERE cp.id IN (${ph})
+    `).all(...crossPairIds);
+    for (const pr of pairRows) {
+      crossCounterpartMap.set(Number(pr.pair_id), pr);
+    }
+  }
 
   const combined = [];
 
@@ -642,6 +696,7 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       impact = debit;
     }
 
+    const billPhotos = parsePhotoList(b.photo_url, b.extra_photos);
     combined.push({
       uid: `bill-${b.id}`,
       id: b.id,
@@ -656,7 +711,8 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       credit,
       impact,
       is_void: isVoid ? 1 : 0,
-      photo_url: b.photo_url || '',
+      photo_url: billPhotos[0] || '',
+      all_photos: billPhotos,
       is_verified: b.is_verified,
       created_by: b.created_by
     });
@@ -668,12 +724,19 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
     const debit = isIn ? 0 : amt;
     const credit = isIn ? amt : 0;
     const impact = debit - credit;
+    const payPhotos = parsePhotoList(p.photo_url, p.extra_photos);
+    const pairInfo = p.cross_pair_id ? crossCounterpartMap.get(Number(p.cross_pair_id)) : null;
+    const counterpartName = pairInfo
+      ? (isIn ? String(pairInfo.out_label || '').trim() : String(pairInfo.in_label || '').trim())
+      : '';
 
     let typeLabel = '';
     if (p.payment_mode === 'discount') {
       typeLabel = isIn ? '🏷️ Discount / Kassar Allowed' : '🏷️ Supplier Discount Received';
+    } else if (p.cross_pair_id) {
+      typeLabel = isIn ? '🔁 Cross Online IN' : '🔁 Cross Online OUT';
     } else {
-      const modeLabel = p.payment_mode === 'online' ? 'Online' : 'Cash';
+      const modeLabel = p.payment_mode === 'online' ? 'Online' : p.payment_mode === 'cross' ? 'Cross' : 'Cash';
       typeLabel = isIn ? `Payment IN (${modeLabel})` : `Payment OUT (${modeLabel})`;
     }
 
@@ -684,13 +747,16 @@ function getPartyLedger(partyId, { from = '', to = '' } = {}) {
       tx_date: p.tx_date,
       created_at: p.created_at,
       type_label: typeLabel,
-      payment_badge: p.payment_mode,
+      payment_badge: p.cross_pair_id ? 'cross' : p.payment_mode,
+      cross_pair_id: p.cross_pair_id || null,
+      cross_counterpart_name: counterpartName,
       ref_no: p.ref_no || '',
       description: p.description || '',
       debit,
       credit,
       impact,
-      photo_url: p.photo_url || '',
+      photo_url: payPhotos[0] || '',
+      all_photos: payPhotos,
       is_verified: p.is_verified,
       created_by: p.created_by
     });
@@ -1600,7 +1666,7 @@ function deleteBill(id, actor = '') {
 // ── Day Book (In / Out Cash, Online & Kassar/Discount) & Register Sheets ─────
 function getDayBook(dateStr) {
   const d = sanitizeDate(dateStr);
-  const entries = db.prepare(`
+  const rawEntries = db.prepare(`
     SELECT
       w.*,
       COALESCE(p.name, '') AS party_name,
@@ -1610,6 +1676,36 @@ function getDayBook(dateStr) {
     WHERE w.entry_date = ?
     ORDER BY CASE WHEN COALESCE(w.seq_no, 0) > 0 THEN w.seq_no ELSE w.id END ASC, w.id ASC
   `).all(d);
+
+  // Batch lookup cross-slip pair metadata for this date (zero N+1 queries)
+  const datePairs = db.prepare(`
+    SELECT
+      cp.id, cp.in_entry_id, cp.out_entry_id, cp.slip_photos,
+      COALESCE(pi.name, wi.description, wi.reference_no, 'Cash Bill') AS in_label,
+      COALESCE(po.name, wo.description, wo.reference_no, 'Vendor') AS out_label
+    FROM wholesale_cross_slip_pairs cp
+    LEFT JOIN wholesale_daybook wi ON wi.id = cp.in_entry_id
+    LEFT JOIN wholesale_parties pi ON pi.id = wi.party_id
+    LEFT JOIN wholesale_daybook wo ON wo.id = cp.out_entry_id
+    LEFT JOIN wholesale_parties po ON po.id = wo.party_id
+    WHERE cp.entry_date = ?
+  `).all(d);
+  const pairById = new Map(datePairs.map((pr) => [Number(pr.id), pr]));
+
+  const entries = rawEntries.map((e) => {
+    const allPhotos = parsePhotoList(e.photo_url, e.extra_photos);
+    const pair = e.cross_pair_id ? pairById.get(Number(e.cross_pair_id)) : null;
+    const counterpartName = pair
+      ? (e.direction === 'in' ? String(pair.out_label || '').trim() : String(pair.in_label || '').trim())
+      : '';
+    return {
+      ...e,
+      photo_url: allPhotos[0] || '',
+      all_photos: allPhotos,
+      cross_counterpart_name: counterpartName,
+      cross_slip_count: pair ? parsePhotoList('', pair.slip_photos).length : allPhotos.length
+    };
+  });
 
   const sheets = db.prepare(`
     SELECT * FROM wholesale_daybook_sheets
@@ -1657,6 +1753,7 @@ function getDayBook(dateStr) {
   return {
     date: d,
     closing: getDayClosing(d),
+    cross_slips_summary: getCrossSlipCheckSummary(d),
     sheets,
     entries,
     totals: {
@@ -1936,7 +2033,7 @@ function updateDayBookEntry(id, payload, actor = '') {
 
   const direction = payload.direction ? (payload.direction === 'out' ? 'out' : 'in') : existing.direction;
   const paymentMode = payload.payment_mode
-    ? (['cash', 'online', 'discount'].includes(payload.payment_mode) ? payload.payment_mode : 'cash')
+    ? (['cash', 'online', 'discount', 'cross'].includes(payload.payment_mode) ? payload.payment_mode : 'cash')
     : existing.payment_mode;
   const amount = payload.amount !== undefined ? Number(payload.amount) : Number(existing.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('Valid amount enter karein');
@@ -1964,38 +2061,96 @@ function updateDayBookEntry(id, payload, actor = '') {
     ? Math.max(0, Math.floor(Number(payload.seq_no) || 0))
     : (Number(existing.seq_no) || 0);
 
-  db.prepare(`
-    UPDATE wholesale_daybook
-    SET entry_date = ?, direction = ?, payment_mode = ?, amount = ?, party_id = ?,
-        entry_type = ?, reference_no = ?, description = ?, photo_url = ?, seq_no = ?,
-        updated_at = datetime('now', '+5 hours')
-    WHERE id = ?
-  `).run(
-    entryDate,
-    direction,
-    paymentMode,
-    Math.round(amount * 100) / 100,
-    partyId,
-    entryType,
-    String(payload.reference_no ?? existing.reference_no).trim(),
-    description,
-    String(payload.photo_url ?? existing.photo_url).trim(),
-    seqNo,
-    entryId
+  // Resolve multi-slip photo list (supports photo_url, extra_photos, or all_photos)
+  const existingPhotos = parsePhotoList(existing.photo_url, existing.extra_photos);
+  let nextPhotos = existingPhotos;
+  let photosProvided = false;
+  if (Array.isArray(payload.all_photos)) {
+    nextPhotos = normalizePhotoArrayInput(payload.all_photos);
+    photosProvided = true;
+  } else if (payload.extra_photos !== undefined || payload.photo_url !== undefined) {
+    const nextPrimary = payload.photo_url !== undefined ? String(payload.photo_url || '').trim() : existing.photo_url;
+    const nextExtra = payload.extra_photos !== undefined ? payload.extra_photos : existing.extra_photos;
+    nextPhotos = parsePhotoList(nextPrimary, nextExtra);
+    photosProvided = true;
+  }
+  const nextPhotoUrl = nextPhotos[0] || '';
+  const nextExtraJson = JSON.stringify(nextPhotos.slice(1));
+  const photosChanged = photosProvided && JSON.stringify(nextPhotos) !== JSON.stringify(existingPhotos);
+
+  const pairBroken = Boolean(existing.cross_pair_id) && (
+    entryDate !== existing.entry_date || direction !== existing.direction
   );
 
-  const updated = db.prepare(`
+  let syncedCrossPairMeta = null;
+
+  const txn = db.transaction(() => {
+    db.prepare(`
+      UPDATE wholesale_daybook
+      SET entry_date = ?, direction = ?, payment_mode = ?, amount = ?, party_id = ?,
+          entry_type = ?, reference_no = ?, description = ?, photo_url = ?, extra_photos = ?, seq_no = ?,
+          updated_at = datetime('now', '+5 hours')
+      WHERE id = ?
+    `).run(
+      entryDate,
+      direction,
+      paymentMode,
+      Math.round(amount * 100) / 100,
+      partyId,
+      entryType,
+      String(payload.reference_no ?? existing.reference_no).trim(),
+      description,
+      nextPhotoUrl,
+      nextExtraJson,
+      seqNo,
+      entryId
+    );
+
+    if (pairBroken && existing.cross_pair_id) {
+      unlinkCrossSlipPairByIdInternal(Number(existing.cross_pair_id), { clearPhotos: false });
+      recomputeCrossSlipCheck(existing.entry_date);
+    } else if (existing.cross_pair_id && photosChanged) {
+      // Auto Dual-Ledger Sync: editing slips on EITHER Customer or Vendor row updates the Cross Pair + counterpart row!
+      const pair = db.prepare('SELECT * FROM wholesale_cross_slip_pairs WHERE id = ?').get(Number(existing.cross_pair_id));
+      if (pair) {
+        db.prepare(`
+          UPDATE wholesale_cross_slip_pairs
+          SET slip_photos = ?, updated_at = datetime('now', '+5 hours')
+          WHERE id = ?
+        `).run(JSON.stringify(nextPhotos), pair.id);
+
+        const counterpartId = Number(pair.in_entry_id) === entryId ? Number(pair.out_entry_id) : Number(pair.in_entry_id);
+        if (counterpartId > 0) {
+          db.prepare(`
+            UPDATE wholesale_daybook
+            SET photo_url = ?, extra_photos = ?, updated_at = datetime('now', '+5 hours')
+            WHERE id = ?
+          `).run(nextPhotoUrl, nextExtraJson, counterpartId);
+        }
+        recomputeCrossSlipCheck(pair.entry_date);
+        syncedCrossPairMeta = { pair_id: pair.id, entry_date: pair.entry_date, in_entry_id: pair.in_entry_id, out_entry_id: pair.out_entry_id };
+      }
+    }
+  });
+  txn();
+
+  if (syncedCrossPairMeta && nextPhotos.length > 0) {
+    scheduleCrossPairDriveOrganize(syncedCrossPairMeta.entry_date, syncedCrossPairMeta.in_entry_id, syncedCrossPairMeta.out_entry_id, nextPhotos);
+  }
+
+  const updatedRaw = db.prepare(`
     SELECT w.*, COALESCE(p.name, '') AS party_name
     FROM wholesale_daybook w
     LEFT JOIN wholesale_parties p ON p.id = w.party_id
     WHERE w.id = ?
   `).get(entryId);
+  const updated = updatedRaw ? { ...updatedRaw, all_photos: parsePhotoList(updatedRaw.photo_url, updatedRaw.extra_photos) } : null;
 
   writeAuditLog({
     entity_type: 'daybook',
     entity_id: entryId,
     action: 'UPDATE',
-    summary: `DayBook #${entryId} (${existing.entry_date}) edited: Rs. ${fmtNum(existing.amount)} ${existing.direction.toUpperCase()}/${existing.payment_mode} → Rs. ${fmtNum(updated.amount)} ${updated.direction.toUpperCase()}/${updated.payment_mode}`,
+    summary: `DayBook #${entryId} (${existing.entry_date}) edited: Rs. ${fmtNum(existing.amount)} ${existing.direction.toUpperCase()}/${existing.payment_mode} → Rs. ${fmtNum(updated.amount)} ${updated.direction.toUpperCase()}/${updated.payment_mode}${syncedCrossPairMeta ? ' (+ Cross Pair Dual-Ledger Slip Sync)' : ''}`,
     old_snapshot: existing,
     new_snapshot: updated,
     actor
@@ -2025,7 +2180,13 @@ function deleteDayBookEntry(id, actor = '') {
 
   // Unlink any PDC cheque referencing this cleared_daybook_id
   db.prepare("UPDATE wholesale_cheques SET status = 'pending', cleared_daybook_id = NULL WHERE cleared_daybook_id = ?").run(entryId);
+  if (existing.cross_pair_id) {
+    unlinkCrossSlipPairByIdInternal(Number(existing.cross_pair_id), { clearPhotos: false });
+  }
   db.prepare('DELETE FROM wholesale_daybook WHERE id = ?').run(entryId);
+  if (existing.cross_pair_id) {
+    recomputeCrossSlipCheck(existing.entry_date);
+  }
 
   writeAuditLog({
     entity_type: 'daybook',
@@ -2088,7 +2249,14 @@ function bulkMoveDayBookEntries(payload = {}, actor = '') {
 
     for (const r of moveRows) {
       nextSeq += 1;
+      const crossRow = db.prepare('SELECT cross_pair_id FROM wholesale_daybook WHERE id = ?').get(r.id);
+      if (crossRow?.cross_pair_id) {
+        unlinkCrossSlipPairByIdInternal(Number(crossRow.cross_pair_id), { clearPhotos: false });
+      }
       updStmt.run(targetDate, nextSeq, r.id);
+    }
+    for (const sd of sourceDates) {
+      recomputeCrossSlipCheck(sd);
     }
 
     if (moveSheets) {
@@ -2146,10 +2314,16 @@ function bulkDeleteDayBookEntries(payload = {}, actor = '') {
 
   const txn = db.transaction(() => {
     const unlinkChq = db.prepare("UPDATE wholesale_cheques SET status = 'pending', cleared_daybook_id = NULL WHERE cleared_daybook_id = ?");
+    const getCross = db.prepare('SELECT cross_pair_id FROM wholesale_daybook WHERE id = ?');
     const delStmt = db.prepare('DELETE FROM wholesale_daybook WHERE id = ?');
     for (const r of existingRows) {
       unlinkChq.run(r.id);
+      const cr = getCross.get(r.id);
+      if (cr?.cross_pair_id) unlinkCrossSlipPairByIdInternal(Number(cr.cross_pair_id), { clearPhotos: false });
       delStmt.run(r.id);
+    }
+    for (const sd of sourceDates) {
+      recomputeCrossSlipCheck(sd);
     }
     writeAuditLog({
       entity_type: 'daybook',
@@ -2259,6 +2433,540 @@ function deleteDayBookSheet(id, actor = '') {
     actor
   });
   return { deleted: true, id: sheetId };
+}
+
+// ── Cross Slips Reconciliation & Dual-Ledger Sync Engine ─────────────────────
+const CROSS_STOP_TOKENS = new Set([
+  'rs', 'pkr', 'bill', 'online', 'cash', 'paid', 'payment', 'ref', 'from', 'to',
+  'in', 'out', 'mr', 'ma', 'm', 'ibft', 'bank', 'transfer', 'cross', 'the', 'and',
+  'of', 'for', 'p', 'sb', 'shb', 'g', 'traders', 'trader', 'fabric', 'fabrics', 'garment', 'garments'
+]);
+
+function extractMatchTokens(str) {
+  const cleaned = String(str || '')
+    .toLowerCase()
+    .replace(/\(p-\d+\)/gi, ' ')
+    .replace(/[^a-z0-9\u0600-\u06FF]+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  return cleaned
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !CROSS_STOP_TOKENS.has(t));
+}
+
+function unlinkCrossSlipPairByIdInternal(pairId, { clearPhotos = true } = {}) {
+  const pid = Number(pairId);
+  if (!Number.isFinite(pid) || pid <= 0) return null;
+  const pair = db.prepare('SELECT * FROM wholesale_cross_slip_pairs WHERE id = ?').get(pid);
+  if (!pair) return null;
+  if (clearPhotos) {
+    db.prepare(`
+      UPDATE wholesale_daybook
+      SET cross_pair_id = NULL, photo_url = '', extra_photos = '[]', updated_at = datetime('now', '+5 hours')
+      WHERE cross_pair_id = ? OR id IN (?, ?)
+    `).run(pid, pair.in_entry_id, pair.out_entry_id);
+  } else {
+    db.prepare(`
+      UPDATE wholesale_daybook
+      SET cross_pair_id = NULL, updated_at = datetime('now', '+5 hours')
+      WHERE cross_pair_id = ? OR id IN (?, ?)
+    `).run(pid, pair.in_entry_id, pair.out_entry_id);
+  }
+  db.prepare('DELETE FROM wholesale_cross_slip_pairs WHERE id = ?').run(pid);
+  return pair;
+}
+
+function scheduleCrossPairDriveOrganize(entryDate, inEntryId, outEntryId, slipPhotos) {
+  if (!Array.isArray(slipPhotos) || slipPhotos.length === 0) return;
+  if (typeof driveSvc.organizeCrossSlipDriveFile !== 'function') return;
+  try {
+    const inRow = db.prepare(`
+      SELECT w.amount, w.description, w.reference_no, COALESCE(p.name, '') AS party_name
+      FROM wholesale_daybook w
+      LEFT JOIN wholesale_parties p ON p.id = w.party_id
+      WHERE w.id = ?
+    `).get(Number(inEntryId));
+    const outRow = db.prepare(`
+      SELECT w.amount, w.description, w.reference_no, COALESCE(p.name, '') AS party_name
+      FROM wholesale_daybook w
+      LEFT JOIN wholesale_parties p ON p.id = w.party_id
+      WHERE w.id = ?
+    `).get(Number(outEntryId));
+    const fromName = inRow?.party_name || inRow?.description || inRow?.reference_no || 'Customer';
+    const toName = outRow?.party_name || outRow?.description || outRow?.reference_no || 'Vendor';
+    const amount = Number(inRow?.amount || outRow?.amount || 0);
+    slipPhotos.forEach((url, idx) => {
+      if (String(url || '').includes('/drive-photo/')) {
+        driveSvc.organizeCrossSlipDriveFile(url, {
+          entryDate,
+          fromName,
+          toName,
+          amount,
+          slipIndex: idx + 1
+        }).catch((e) => console.warn('[CrossSlip Drive Organize]', e.message));
+      }
+    });
+  } catch (e) {
+    console.warn('[CrossSlip Drive Schedule]', e.message);
+  }
+}
+
+function recomputeCrossSlipCheck(dateStr) {
+  const d = sanitizeDate(dateStr);
+  const pairs = db.prepare('SELECT id, slip_photos FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
+  let attachedCount = 0;
+  for (const pr of pairs) {
+    attachedCount += parsePhotoList('', pr.slip_photos).length;
+  }
+
+  const existing = db.prepare('SELECT * FROM wholesale_daybook_slip_checks WHERE entry_date = ?').get(d);
+  if (!existing) {
+    return { entry_date: d, attached_slip_count: attachedCount, expected_wa_slip_count: null, status: 'pending' };
+  }
+
+  let nextStatus = existing.status || 'pending';
+  const hasExpected = existing.expected_wa_slip_count !== null && existing.expected_wa_slip_count !== undefined;
+  const expectedVal = hasExpected ? Number(existing.expected_wa_slip_count) : null;
+
+  if (nextStatus === 'override') {
+    // Keep explicit Super Admin override until re-verified
+    if (hasExpected && expectedVal === attachedCount) {
+      nextStatus = 'verified';
+    }
+  } else if (hasExpected) {
+    if (expectedVal === attachedCount && existing.verified_by) {
+      // Smart Re-Close Rule: if a reopened day still matches its verified WA count (e.g. 1 slip replaced -> 7/7), stay verified
+      nextStatus = 'verified';
+    } else if (expectedVal !== attachedCount) {
+      nextStatus = 'pending';
+    }
+  } else {
+    nextStatus = 'pending';
+  }
+
+  db.prepare(`
+    UPDATE wholesale_daybook_slip_checks
+    SET attached_slip_count = ?, status = ?, updated_at = datetime('now', '+5 hours')
+    WHERE entry_date = ?
+  `).run(attachedCount, nextStatus, d);
+
+  return { entry_date: d, attached_slip_count: attachedCount, expected_wa_slip_count: expectedVal, status: nextStatus };
+}
+
+function getCrossSlipCheckSummary(dateStr) {
+  const d = sanitizeDate(dateStr);
+  const checkRow = db.prepare('SELECT * FROM wholesale_daybook_slip_checks WHERE entry_date = ?').get(d);
+  const pairRows = db.prepare('SELECT id, slip_photos FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
+  const onlineStats = db.prepare(`
+    SELECT
+      COUNT(CASE WHEN direction = 'in' THEN 1 END) AS in_cnt,
+      COUNT(CASE WHEN direction = 'out' THEN 1 END) AS out_cnt
+    FROM wholesale_daybook
+    WHERE entry_date = ? AND payment_mode IN ('online', 'cross')
+  `).get(d);
+
+  let attachedCount = 0;
+  for (const pr of pairRows) {
+    attachedCount += parsePhotoList('', pr.slip_photos).length;
+  }
+
+  const hasExpected = checkRow && checkRow.expected_wa_slip_count !== null && checkRow.expected_wa_slip_count !== undefined;
+  const expectedCount = hasExpected ? Number(checkRow.expected_wa_slip_count) : null;
+  let status = 'pending';
+  if (checkRow?.status === 'override' && String(checkRow.override_reason || '').trim()) {
+    status = 'override';
+  } else if (checkRow?.status === 'verified' && hasExpected && expectedCount === attachedCount) {
+    status = 'verified';
+  } else if (hasExpected && expectedCount !== attachedCount) {
+    status = 'mismatch';
+  }
+
+  return {
+    entry_date: d,
+    expected_wa_slip_count: expectedCount,
+    attached_slip_count: attachedCount,
+    paired_count: pairRows.length,
+    online_in_count: Number(onlineStats?.in_cnt) || 0,
+    online_out_count: Number(onlineStats?.out_cnt) || 0,
+    status,
+    is_verified: status === 'verified' || status === 'override',
+    is_override: status === 'override',
+    override_reason: checkRow?.override_reason || '',
+    verified_by: checkRow?.verified_by || '',
+    verified_at: checkRow?.verified_at || ''
+  };
+}
+
+function buildCrossPairSuggestions(unpairedIn, unpairedOut) {
+  const candidates = [];
+  for (const inRow of unpairedIn) {
+    const inAmt = Number(inRow.amount) || 0;
+    if (inAmt <= 0) continue;
+    const inNameTokens = extractMatchTokens(`${inRow.party_name} ${inRow.description}`);
+    const inRefTokens = extractMatchTokens(`${inRow.reference_no} ${inRow.description}`);
+
+    for (const outRow of unpairedOut) {
+      const outAmt = Number(outRow.amount) || 0;
+      if (Math.abs(inAmt - outAmt) > 1) continue;
+
+      const outNameTokens = extractMatchTokens(`${outRow.party_name} ${outRow.description}`);
+      const outRefTokens = extractMatchTokens(`${outRow.reference_no} ${outRow.description}`);
+
+      let score = 60; // Exact amount match
+      const reasons = ['Exact Amount Match'];
+
+      const inRefHitsOutName = inRefTokens.some((t) => outNameTokens.some((o) => o === t || (t.length >= 3 && o.includes(t)) || (o.length >= 3 && t.includes(o))));
+      if (inRefHitsOutName) {
+        score += 30;
+        reasons.push('IN Ref ↔ Vendor Name');
+      }
+      const outRefHitsInName = outRefTokens.some((t) => inNameTokens.some((i) => i === t || (t.length >= 3 && i.includes(t)) || (i.length >= 3 && t.includes(i))));
+      if (outRefHitsInName) {
+        score += 30;
+        reasons.push('OUT Ref ↔ Customer/Bill');
+      }
+      const sharedRef = inRefTokens.some((t) => t.length >= 3 && outRefTokens.includes(t));
+      if (!inRefHitsOutName && !outRefHitsInName && sharedRef) {
+        score += 20;
+        reasons.push('Common Ref');
+      }
+
+      candidates.push({
+        in_entry: inRow,
+        out_entry: outRow,
+        score,
+        confidence: score >= 85 ? 'high' : 'medium',
+        reasons
+      });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || (a.in_entry.id - b.in_entry.id));
+
+  const usedIn = new Set();
+  const usedOut = new Set();
+  const suggestions = [];
+  for (const c of candidates) {
+    if (usedIn.has(c.in_entry.id) || usedOut.has(c.out_entry.id)) continue;
+    usedIn.add(c.in_entry.id);
+    usedOut.add(c.out_entry.id);
+    suggestions.push(c);
+  }
+  return suggestions;
+}
+
+function getDayBookCrossSlips(dateStr) {
+  const d = sanitizeDate(dateStr);
+  const closing = getDayClosing(d);
+  const rawRows = db.prepare(`
+    SELECT
+      w.*,
+      COALESCE(p.name, '') AS party_name,
+      COALESCE(p.city, '') AS party_city,
+      COALESCE(p.party_type, '') AS party_type
+    FROM wholesale_daybook w
+    LEFT JOIN wholesale_parties p ON p.id = w.party_id
+    WHERE w.entry_date = ? AND w.payment_mode IN ('online', 'cross')
+    ORDER BY CASE WHEN COALESCE(w.seq_no, 0) > 0 THEN w.seq_no ELSE w.id END ASC, w.id ASC
+  `).all(d);
+
+  const rowMap = new Map();
+  const enrichedRows = rawRows.map((r) => {
+    const allPhotos = parsePhotoList(r.photo_url, r.extra_photos);
+    const displayLabel = r.party_name || r.description || r.reference_no || `Entry #${r.id}`;
+    const item = {
+      ...r,
+      display_label: displayLabel,
+      is_cash_bill_ref: !r.party_id && r.direction === 'in',
+      photo_url: allPhotos[0] || '',
+      all_photos: allPhotos
+    };
+    rowMap.set(Number(r.id), item);
+    return item;
+  });
+
+  const pairRows = db.prepare(`
+    SELECT * FROM wholesale_cross_slip_pairs
+    WHERE entry_date = ?
+    ORDER BY id ASC
+  `).all(d);
+
+  const pairedEntryIds = new Set();
+  const pairs = [];
+  for (const pr of pairRows) {
+    const inEntry = rowMap.get(Number(pr.in_entry_id)) || null;
+    const outEntry = rowMap.get(Number(pr.out_entry_id)) || null;
+    if (!inEntry || !outEntry) continue;
+    pairedEntryIds.add(inEntry.id);
+    pairedEntryIds.add(outEntry.id);
+    const slipPhotos = parsePhotoList('', pr.slip_photos);
+    pairs.push({
+      id: pr.id,
+      entry_date: pr.entry_date,
+      in_entry_id: pr.in_entry_id,
+      out_entry_id: pr.out_entry_id,
+      in_entry: inEntry,
+      out_entry: outEntry,
+      slip_photos: slipPhotos,
+      slip_count: slipPhotos.length,
+      notes: pr.notes || '',
+      created_by: pr.created_by || '',
+      created_at: pr.created_at,
+      updated_at: pr.updated_at
+    });
+  }
+
+  const unpairedIn = enrichedRows.filter((r) => r.direction === 'in' && !pairedEntryIds.has(r.id));
+  const unpairedOut = enrichedRows.filter((r) => r.direction === 'out' && !pairedEntryIds.has(r.id));
+  const suggestedPairs = buildCrossPairSuggestions(unpairedIn, unpairedOut);
+
+  return {
+    date: d,
+    closing,
+    is_closed: Boolean(closing && closing.status === 'closed'),
+    check: getCrossSlipCheckSummary(d),
+    pairs,
+    suggested_pairs: suggestedPairs,
+    unpaired_in: unpairedIn,
+    unpaired_out: unpairedOut
+  };
+}
+
+function saveCrossSlipPair(payload = {}, actor = '') {
+  const pairIdInput = payload.pair_id ? Number(payload.pair_id) : 0;
+  let existingPair = null;
+  if (pairIdInput > 0) {
+    existingPair = db.prepare('SELECT * FROM wholesale_cross_slip_pairs WHERE id = ?').get(pairIdInput);
+    if (!existingPair) throw new Error('Cross slip pair nahi mila');
+  }
+
+  const entryDate = existingPair ? existingPair.entry_date : sanitizeDate(payload.entry_date);
+  assertDateOpen(entryDate);
+
+  const inEntryId = existingPair ? Number(existingPair.in_entry_id) : Number(payload.in_entry_id);
+  const outEntryId = existingPair ? Number(existingPair.out_entry_id) : Number(payload.out_entry_id);
+
+  if (!Number.isFinite(inEntryId) || inEntryId <= 0 || !Number.isFinite(outEntryId) || outEntryId <= 0) {
+    throw new Error('Cross pair ke liye Online IN (Customer/Bill) aur Online OUT (Vendor) dono select karein');
+  }
+  if (inEntryId === outEntryId) {
+    throw new Error('Same entry ko khud ke sath pair nahi kiya ja sakta');
+  }
+
+  const inRow = db.prepare('SELECT * FROM wholesale_daybook WHERE id = ?').get(inEntryId);
+  const outRow = db.prepare('SELECT * FROM wholesale_daybook WHERE id = ?').get(outEntryId);
+  if (!inRow || inRow.direction !== 'in' || inRow.entry_date !== entryDate) {
+    throw new Error('Selected IN entry is date par maujood nahi hai');
+  }
+  if (!outRow || outRow.direction !== 'out' || outRow.entry_date !== entryDate) {
+    throw new Error('Selected OUT entry is date par maujood nahi hai');
+  }
+
+  if (!existingPair) {
+    const conflict = db.prepare(
+      'SELECT id FROM wholesale_cross_slip_pairs WHERE in_entry_id = ? OR out_entry_id = ?'
+    ).get(inEntryId, outEntryId);
+    if (conflict) {
+      throw new Error('In mein se ek entry pehle hi kisi Cross Pair se linked hai. Pehle usay unpair karein.');
+    }
+  }
+
+  const slipPhotos = normalizePhotoArrayInput(payload.slip_photos);
+  const primaryPhoto = slipPhotos[0] || '';
+  const extraPhotosJson = JSON.stringify(slipPhotos.slice(1));
+  const slipPhotosJson = JSON.stringify(slipPhotos);
+  const notes = String(payload.notes ?? existingPair?.notes ?? '').trim();
+
+  let savedPairId = existingPair ? existingPair.id : 0;
+
+  const txn = db.transaction(() => {
+    if (existingPair) {
+      db.prepare(`
+        UPDATE wholesale_cross_slip_pairs
+        SET slip_photos = ?, notes = ?, updated_at = datetime('now', '+5 hours')
+        WHERE id = ?
+      `).run(slipPhotosJson, notes, existingPair.id);
+      savedPairId = existingPair.id;
+    } else {
+      const res = db.prepare(`
+        INSERT INTO wholesale_cross_slip_pairs (
+          entry_date, in_entry_id, out_entry_id, slip_photos, notes, created_by
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(entryDate, inEntryId, outEntryId, slipPhotosJson, notes, actor);
+      savedPairId = Number(res.lastInsertRowid);
+    }
+
+    // Sync cross_pair_id + multi-slip photos to BOTH Customer IN & Vendor OUT rows without altering payment_mode totals!
+    const syncRowStmt = db.prepare(`
+      UPDATE wholesale_daybook
+      SET cross_pair_id = ?, photo_url = ?, extra_photos = ?, updated_at = datetime('now', '+5 hours')
+      WHERE id = ?
+    `);
+    syncRowStmt.run(savedPairId, primaryPhoto, extraPhotosJson, inEntryId);
+    syncRowStmt.run(savedPairId, primaryPhoto, extraPhotosJson, outEntryId);
+
+    recomputeCrossSlipCheck(entryDate);
+
+    writeAuditLog({
+      entity_type: 'cross_slip_pair',
+      entity_id: savedPairId,
+      action: existingPair ? 'UPDATE' : 'CREATE',
+      summary: `Cross Slip Pair #${savedPairId} (${entryDate}): IN #${inEntryId} ↔ OUT #${outEntryId} (${slipPhotos.length} slip photo${slipPhotos.length === 1 ? '' : 's'} synced to both ledgers)`,
+      new_snapshot: { pair_id: savedPairId, entry_date: entryDate, in_entry_id: inEntryId, out_entry_id: outEntryId, slip_count: slipPhotos.length },
+      actor
+    });
+  });
+  txn();
+
+  scheduleCrossPairDriveOrganize(entryDate, inEntryId, outEntryId, slipPhotos);
+
+  return {
+    pair_id: savedPairId,
+    ...getDayBookCrossSlips(entryDate)
+  };
+}
+
+function deleteCrossSlipPair(pairId, { clearPhotos = true } = {}, actor = '') {
+  const pid = Number(pairId);
+  const pair = db.prepare('SELECT * FROM wholesale_cross_slip_pairs WHERE id = ?').get(pid);
+  if (!pair) throw new Error('Cross slip pair nahi mila');
+  assertDateOpen(pair.entry_date);
+
+  const txn = db.transaction(() => {
+    unlinkCrossSlipPairByIdInternal(pid, { clearPhotos });
+    recomputeCrossSlipCheck(pair.entry_date);
+    writeAuditLog({
+      entity_type: 'cross_slip_pair',
+      entity_id: pid,
+      action: 'DELETE',
+      summary: `Cross Slip Pair #${pid} (${pair.entry_date}) unpaired (IN #${pair.in_entry_id} ↔ OUT #${pair.out_entry_id})`,
+      old_snapshot: pair,
+      actor
+    });
+  });
+  txn();
+
+  return getDayBookCrossSlips(pair.entry_date);
+}
+
+function verifyDayBookCrossSlips(payload = {}, actor = '', { isSuperAdmin = false } = {}) {
+  const d = sanitizeDate(payload.entry_date || payload.date);
+  assertDateOpen(d);
+
+  const rawExpected = payload.expected_wa_slip_count;
+  if (rawExpected === '' || rawExpected === null || rawExpected === undefined) {
+    throw new Error('WhatsApp group ki total cross slips count (0 ya zyada) enter karein');
+  }
+  const expectedCount = Number(rawExpected);
+  if (!Number.isInteger(expectedCount) || expectedCount < 0) {
+    throw new Error('Valid non-negative number enter karein (maslan 0, 1, 2...)');
+  }
+
+  const pairs = db.prepare('SELECT slip_photos FROM wholesale_cross_slip_pairs WHERE entry_date = ?').all(d);
+  let attachedCount = 0;
+  for (const pr of pairs) {
+    attachedCount += parsePhotoList('', pr.slip_photos).length;
+  }
+
+  const overrideReason = String(payload.override_reason || '').trim();
+  const upsertCheck = (status, reason, verifiedBy) => {
+    db.prepare(`
+      INSERT INTO wholesale_daybook_slip_checks (
+        entry_date, expected_wa_slip_count, attached_slip_count, status,
+        override_reason, verified_by, verified_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('verified', 'override') THEN datetime('now', '+5 hours') ELSE '' END, datetime('now', '+5 hours'))
+      ON CONFLICT(entry_date) DO UPDATE SET
+        expected_wa_slip_count = excluded.expected_wa_slip_count,
+        attached_slip_count = excluded.attached_slip_count,
+        status = excluded.status,
+        override_reason = excluded.override_reason,
+        verified_by = excluded.verified_by,
+        verified_at = CASE WHEN excluded.status IN ('verified', 'override') THEN datetime('now', '+5 hours') ELSE '' END,
+        updated_at = datetime('now', '+5 hours')
+    `).run(d, expectedCount, attachedCount, status, reason, verifiedBy, status);
+  };
+
+  if (expectedCount === attachedCount) {
+    upsertCheck('verified', '', actor);
+    writeAuditLog({
+      entity_type: 'cross_slip_check',
+      entity_id: 0,
+      action: 'VERIFY',
+      summary: `Cross Slips verified for ${d}: ${attachedCount}/${expectedCount} slips 100% matched`,
+      new_snapshot: { entry_date: d, expected_wa_slip_count: expectedCount, attached_slip_count: attachedCount, status: 'verified' },
+      actor
+    });
+    return getDayBookCrossSlips(d);
+  }
+
+  if (isSuperAdmin && overrideReason.length >= 3) {
+    upsertCheck('override', overrideReason, actor);
+    writeAuditLog({
+      entity_type: 'cross_slip_check',
+      entity_id: 0,
+      action: 'SUPER_ADMIN_OVERRIDE',
+      summary: `Super Admin Cross Slips Override (${d}): WA=${expectedCount}, Attached=${attachedCount} — Reason: ${overrideReason}`,
+      new_snapshot: { entry_date: d, expected_wa_slip_count: expectedCount, attached_slip_count: attachedCount, status: 'override', override_reason: overrideReason },
+      actor
+    });
+    return getDayBookCrossSlips(d);
+  }
+
+  // Save entered count as pending so user sees mismatch clearly, then reject verification
+  upsertCheck('pending', '', '');
+  const diff = Math.abs(expectedCount - attachedCount);
+  const err = new Error(
+    `WhatsApp Group count (${expectedCount}) aur Attached slips (${attachedCount}) match nahi ho rahe (Farq: ${diff} slip${diff === 1 ? '' : 's'}). Pehle tamam slips attach karein${isSuperAdmin ? ' ya Super Admin Override Reason likhein' : ''}.`
+  );
+  err.code = 'CROSS_SLIPS_MISMATCH';
+  throw err;
+}
+
+function assertCrossSlipsReadyForAction(dateStr, { isSuperAdmin = false, overrideReason = '', actor = '' } = {}) {
+  const d = sanitizeDate(dateStr);
+  const summary = getCrossSlipCheckSummary(d);
+  if (summary.is_verified) {
+    return summary;
+  }
+
+  const cleanReason = String(overrideReason || '').trim();
+  if (isSuperAdmin && cleanReason.length >= 3) {
+    const expectedVal = summary.expected_wa_slip_count !== null ? summary.expected_wa_slip_count : summary.attached_slip_count;
+    db.prepare(`
+      INSERT INTO wholesale_daybook_slip_checks (
+        entry_date, expected_wa_slip_count, attached_slip_count, status,
+        override_reason, verified_by, verified_at, updated_at
+      )
+      VALUES (?, ?, ?, 'override', ?, ?, datetime('now', '+5 hours'), datetime('now', '+5 hours'))
+      ON CONFLICT(entry_date) DO UPDATE SET
+        attached_slip_count = excluded.attached_slip_count,
+        status = 'override',
+        override_reason = excluded.override_reason,
+        verified_by = excluded.verified_by,
+        verified_at = datetime('now', '+5 hours'),
+        updated_at = datetime('now', '+5 hours')
+    `).run(d, expectedVal, summary.attached_slip_count, cleanReason, actor);
+
+    writeAuditLog({
+      entity_type: 'cross_slip_check',
+      entity_id: 0,
+      action: 'SUPER_ADMIN_OVERRIDE',
+      summary: `Super Admin Override on Close/End (${d}): Attached=${summary.attached_slip_count} — Reason: ${cleanReason}`,
+      new_snapshot: { entry_date: d, attached_slip_count: summary.attached_slip_count, status: 'override', override_reason: cleanReason },
+      actor
+    });
+    return getCrossSlipCheckSummary(d);
+  }
+
+  const msg = summary.expected_wa_slip_count === null
+    ? `📎 Cross Slips Verification baaqi hai (${d})! Pehle WhatsApp group ki Cross Slips attach aur count confirm karein (0 slips hon to 0 confirm karein).`
+    : `📎 Cross Slips count match nahi ho raha (${d}): WhatsApp ${summary.expected_wa_slip_count} vs Attached ${summary.attached_slip_count}. Pehle slips poori attach karein${isSuperAdmin ? ' ya Override Reason likhein' : ''}.`;
+  const err = new Error(msg);
+  err.code = 'CROSS_SLIPS_REQUIRED';
+  err.cross_slips = summary;
+  throw err;
 }
 
 // ── Post-Dated Cheque (PDC) Tracker ──────────────────────────────────────────
@@ -3232,6 +3940,7 @@ function getDailySummary(dateStr) {
     bills: billStats,
     daybook: daybookStats,
     sequence_check: sequenceCheck,
+    cross_slips: getCrossSlipCheckSummary(d),
     due_cheques_count: Number(dueChequesCount),
     vasooli_due_today_count: vasooliDueTodayCount,
     register_sheets_count: Number(sheetCount),
@@ -3297,6 +4006,22 @@ function listUnverifiedDates({ days = 0 } = {}) {
     if (c.close_date) closedMap.set(c.close_date, c.closed_by || '');
   }
 
+  // Batch fetch Cross Slips status for all dates returned (zero N+1 queries)
+  const slipCheckMap = new Map();
+  const slipCheckRows = db.prepare('SELECT * FROM wholesale_daybook_slip_checks').all();
+  for (const sc of slipCheckRows) {
+    if (sc.entry_date) slipCheckMap.set(sc.entry_date, sc);
+  }
+  const slipPairCountMap = new Map();
+  const slipPairRows = db.prepare('SELECT entry_date, slip_photos FROM wholesale_cross_slip_pairs').all();
+  for (const sp of slipPairRows) {
+    if (!sp.entry_date) continue;
+    const prev = slipPairCountMap.get(sp.entry_date) || { pairs: 0, slips: 0 };
+    prev.pairs += 1;
+    prev.slips += parsePhotoList('', sp.slip_photos).length;
+    slipPairCountMap.set(sp.entry_date, prev);
+  }
+
   // Single lightweight query to fetch exact pending unverified Sale Book bills per date (for inline working inside Unverified Dates modal)
   const pendingBillsByDate = new Map();
   if (billRows.length > 0) {
@@ -3359,6 +4084,24 @@ function listUnverifiedDates({ days = 0 } = {}) {
         total_unverified: unv,
         is_day_closed: closedMap.has(r.dt),
         closed_by: closedMap.get(r.dt) || '',
+        cross_slips: (() => {
+          const sc = slipCheckMap.get(r.dt);
+          const pc = slipPairCountMap.get(r.dt) || { pairs: 0, slips: 0 };
+          const hasExp = sc && sc.expected_wa_slip_count !== null && sc.expected_wa_slip_count !== undefined;
+          const expVal = hasExp ? Number(sc.expected_wa_slip_count) : null;
+          let st = 'pending';
+          if (sc?.status === 'override' && String(sc.override_reason || '').trim()) st = 'override';
+          else if (sc?.status === 'verified' && hasExp && expVal === pc.slips) st = 'verified';
+          else if (hasExp && expVal !== pc.slips) st = 'mismatch';
+          return {
+            status: st,
+            is_verified: st === 'verified' || st === 'override',
+            attached_slip_count: pc.slips,
+            expected_wa_slip_count: expVal,
+            paired_count: pc.pairs,
+            override_reason: sc?.override_reason || ''
+          };
+        })(),
         pending_bills: pendingBillsByDate.get(r.dt) || []
       };
     });
@@ -3453,6 +4196,13 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false, maskGra
       ? `✅ Bill Series: ${seq.series_ranges.map((r) => `${r.min}..${r.max}`).join(' | ')}${seq.void_count > 0 ? ` (${seq.void_count} Void)` : ''}`
       : '';
 
+  const cs = summary.cross_slips;
+  const crossSlipsLine = cs?.status === 'override'
+    ? `📎 Cross Slips: ${cs.attached_slip_count}/${cs.expected_wa_slip_count ?? '?'} ⚠️ Override (${cs.override_reason})`
+    : cs?.status === 'verified'
+      ? `📎 Cross Slips: ${cs.attached_slip_count}/${cs.expected_wa_slip_count} Verified ✅`
+      : `📎 Cross Slips: ${cs?.attached_slip_count || 0} Attached (Pending)`;
+
   const lines = [
     `🏪 *TRACE WHOLESALE — DAY CLOSE REPORT*`,
     `📅 Date: ${formatReadableDate(d)}${actor ? ` | By: ${actor}` : ''}`,
@@ -3462,12 +4212,14 @@ function buildDayCloseReport(dateStr, { actor = '', includeZero = false, maskGra
       ? [
           `• Cash Bills: ${summary.bills.cash_sales_count || 0} | Credit Bills: ${summary.bills.credit_sales_count || 0}`,
           ...(seqLine ? [`• ${seqLine}`] : []),
+          `• ${crossSlipsLine}`,
           `• Vendor Stock Bills: ${summary.bills.purchases_count || 0} | DayBook Entries: ${summary.daybook.total_entries_count || 0}`
         ]
       : [
           `• Cash Bills (${summary.bills.cash_sales_count || 0}): Rs. ${fmtNum(summary.bills.cash_sales_total)}`,
           `• Credit Bills (${summary.bills.credit_sales_count || 0}): Rs. ${fmtNum(summary.bills.credit_sales_total)}`,
           ...(seqLine ? [`• ${seqLine}`] : []),
+          `• ${crossSlipsLine}`,
           `• Vendor Stock Bills (${summary.bills.purchases_count || 0}): Rs. ${fmtNum(summary.bills.purchases_total)}`,
           `• DayBook IN: Cash Rs. ${fmtNum(summary.daybook.cash_in)} | Online Rs. ${fmtNum(summary.daybook.online_in)}${summary.daybook.discount_in > 0 ? ` | Kassar Rs. ${fmtNum(summary.daybook.discount_in)}` : ''}`,
           `• DayBook OUT: Cash Rs. ${fmtNum(summary.daybook.cash_out)} | Online Rs. ${fmtNum(summary.daybook.online_out)}`,
@@ -3556,6 +4308,7 @@ function getDayCloseInfo(dateStr, { actor = '', includeZero = false, isAdmin = t
     remembered_phone: existing?.whatsapp_phone || getLastSavedWhatsappPhone(),
     live_report_text: live.report_text,
     sequence_check: live.summary.sequence_check,
+    cross_slips: live.summary.cross_slips,
     counts: live.counts,
     ...(isAdmin ? { totals: live.totals } : {})
   };
@@ -3566,6 +4319,13 @@ function closeDay(payload, actor = '', { isAdmin = true } = {}) {
   const includeZero = Boolean(payload.include_zero);
   const phone = String(payload.whatsapp_phone || '').replace(/[^\d+]/g, '').trim();
   const notes = String(payload.closing_notes || '').trim();
+
+  // Hard Gate: Cross Slips WhatsApp count must match attached slips (or Super Admin Override) before closing day
+  assertCrossSlipsReadyForAction(d, {
+    isSuperAdmin: Boolean(isAdmin),
+    overrideReason: payload.slip_override_reason || '',
+    actor
+  });
 
   const built = buildDayCloseReport(d, { actor, includeZero });
   const s = built.summary;
@@ -5189,6 +5949,12 @@ module.exports = {
   reorderDayBookEntries,
   addDayBookSheet,
   deleteDayBookSheet,
+  getCrossSlipCheckSummary,
+  getDayBookCrossSlips,
+  saveCrossSlipPair,
+  deleteCrossSlipPair,
+  verifyDayBookCrossSlips,
+  assertCrossSlipsReadyForAction,
   listCheques,
   createCheque,
   updateChequeStatus,

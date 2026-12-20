@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react'
 import { wsFetch, fmtDate } from './wholesaleHelpers'
+import WholesaleCrossSlipsModal from './WholesaleCrossSlipsModal'
 
 export default function WholesaleDayCloseModal({
   selectedDate,
   token,
   addToast,
+  isSuperAdmin = false,
   onClose,
-  onDayStatusChanged
+  onDayStatusChanged,
+  onPreviewPhoto = null
 }) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -14,6 +17,10 @@ export default function WholesaleDayCloseModal({
   const [info, setInfo] = useState(null)
   const [phone, setPhone] = useState('')
   const [notes, setNotes] = useState('')
+  const [slipOverrideReason, setSlipOverrideReason] = useState('')
+  const [showOverrideInput, setShowOverrideInput] = useState(false)
+  const [crossSlipsOpen, setCrossSlipsOpen] = useState(false)
+  const [crossSlipsPrompt, setCrossSlipsPrompt] = useState('')
 
   const fetchInfo = async (incZero = includeZero) => {
     setLoading(true)
@@ -51,14 +58,24 @@ export default function WholesaleDayCloseModal({
           date: selectedDate,
           whatsapp_phone: phone,
           closing_notes: notes,
-          include_zero: includeZero
+          include_zero: includeZero,
+          ...(isSuperAdmin && showOverrideInput && slipOverrideReason.trim()
+            ? { slip_override_reason: slipOverrideReason.trim() }
+            : {})
         }
       })
       setInfo(res.data)
+      setShowOverrideInput(false)
       addToast('🔒 Aaj ka Day Close mukammal ho gaya! Ab WhatsApp report bhej dein.', 'success')
       onDayStatusChanged()
+      return true
     } catch (err) {
       addToast(err.message, 'error')
+      if (err?.code === 'CROSS_SLIPS_REQUIRED') {
+        setCrossSlipsPrompt(err.message)
+        setCrossSlipsOpen(true)
+      }
+      return false
     } finally {
       setBusy(false)
     }
@@ -204,6 +221,70 @@ export default function WholesaleDayCloseModal({
                 )}
               </div>
 
+              {/* Cross Slips Verification Gate Banner */}
+              {(() => {
+                const cs = info?.cross_slips
+                const isOk = Boolean(cs?.is_verified)
+                const isOv = Boolean(cs?.is_override)
+                return (
+                  <div
+                    style={{
+                      padding: '10px 13px',
+                      borderRadius: 10,
+                      border: `1px solid ${isOk ? (isOv ? 'rgba(245,158,11,0.45)' : 'rgba(34,197,94,0.4)') : 'rgba(239,68,68,0.45)'}`,
+                      background: isOk ? (isOv ? 'rgba(245,158,11,0.1)' : 'rgba(34,197,94,0.09)') : 'rgba(239,68,68,0.08)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: isOk ? (isOv ? '#d97706' : 'var(--green)') : 'var(--red)' }}>
+                        {isOk
+                          ? (isOv
+                              ? `⚠️ Cross Slips Override: ${cs.attached_slip_count}/${cs.expected_wa_slip_count ?? '?'} (${cs.override_reason})`
+                              : `✅ Cross Slips Verified: ${cs.attached_slip_count}/${cs.expected_wa_slip_count} slips matched`)
+                          : cs?.status === 'mismatch'
+                            ? `🔒 Cross Slips Mismatch: WhatsApp ${cs.expected_wa_slip_count} vs Attached ${cs.attached_slip_count} — Close Day se pehle match karein`
+                            : `🔒 Cross Slips Pending (${cs?.attached_slip_count || 0} attached) — Close Day se pehle WhatsApp slips count confirm karein`}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            setCrossSlipsPrompt('')
+                            setCrossSlipsOpen(true)
+                          }}
+                          style={{ fontWeight: 700 }}
+                        >
+                          📎 {isOk ? 'View / Edit Cross Slips' : 'Verify Cross Slips'}
+                        </button>
+                        {!isOk && !info?.is_closed && isSuperAdmin && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setShowOverrideInput((v) => !v)}
+                            style={{ color: '#d97706', borderColor: 'rgba(245,158,11,0.5)', fontWeight: 700 }}
+                          >
+                            {showOverrideInput ? 'Hide Override' : 'Admin Override'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {!isOk && !info?.is_closed && isSuperAdmin && showOverrideInput && (
+                      <input
+                        className="form-input"
+                        placeholder="Super Admin Override Reason likhein (min 3 chars)..."
+                        value={slipOverrideReason}
+                        onChange={(e) => setSlipOverrideReason(e.target.value)}
+                        style={{ fontSize: '0.78rem' }}
+                      />
+                    )}
+                  </div>
+                )
+              })()}
+
               {/* WhatsApp Message Preview Box */}
               <div
                 style={{
@@ -254,7 +335,8 @@ export default function WholesaleDayCloseModal({
               className="btn btn-primary"
               onClick={async () => {
                 if (!info?.is_closed) {
-                  await handleCloseDay()
+                  const ok = await handleCloseDay()
+                  if (!ok) return
                 }
                 await handleSendWhatsApp()
               }}
@@ -299,6 +381,25 @@ export default function WholesaleDayCloseModal({
           </div>
         </div>
       </div>
+
+      {crossSlipsOpen && (
+        <WholesaleCrossSlipsModal
+          selectedDate={selectedDate}
+          token={token}
+          addToast={addToast}
+          isSuperAdmin={isSuperAdmin}
+          promptBanner={crossSlipsPrompt}
+          onClose={() => { setCrossSlipsOpen(false); setCrossSlipsPrompt('') }}
+          onSaved={() => { fetchInfo(includeZero); onDayStatusChanged?.() }}
+          onVerified={() => {
+            setCrossSlipsOpen(false)
+            setCrossSlipsPrompt('')
+            fetchInfo(includeZero)
+            onDayStatusChanged?.()
+          }}
+          onPreviewPhoto={onPreviewPhoto}
+        />
+      )}
     </div>
   )
 }

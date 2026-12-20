@@ -268,7 +268,10 @@ export async function wsFetch(path, { method = 'GET', body, token } = {}) {
   })
   const json = await res.json().catch(() => ({}))
   if (!res.ok || json.success === false) {
-    throw new Error(json.message || json.error || `Request failed (HTTP ${res.status})`)
+    const err = new Error(json.message || json.error || `Request failed (HTTP ${res.status})`)
+    if (json.code) err.code = json.code
+    err.payload = json
+    throw err
   }
   return json
 }

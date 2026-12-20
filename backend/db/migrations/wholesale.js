@@ -708,5 +708,51 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #25 (wholesale_work_sessions) failed:', e.message);
     }
+  },
+
+  // 26. Cross Slips Reconciliation (Multi-slip extra_photos + cross_pair_id on wholesale_daybook, pair links & daily WA slip count verification)
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_daybook)').all();
+      const hasCol = (name) => cols.some((c) => c.name === name);
+      if (!hasCol('extra_photos')) {
+        db.exec("ALTER TABLE wholesale_daybook ADD COLUMN extra_photos TEXT NOT NULL DEFAULT '[]'");
+      }
+      if (!hasCol('cross_pair_id')) {
+        db.exec('ALTER TABLE wholesale_daybook ADD COLUMN cross_pair_id INTEGER DEFAULT NULL');
+      }
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_ws_daybook_cross_pair ON wholesale_daybook(cross_pair_id);
+
+        CREATE TABLE IF NOT EXISTS wholesale_cross_slip_pairs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          entry_date TEXT NOT NULL,
+          in_entry_id INTEGER NOT NULL UNIQUE,
+          out_entry_id INTEGER NOT NULL UNIQUE,
+          slip_photos TEXT NOT NULL DEFAULT '[]',
+          notes TEXT DEFAULT '',
+          created_by TEXT DEFAULT '',
+          created_at TEXT DEFAULT (datetime('now', '+5 hours')),
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_cross_pairs_date ON wholesale_cross_slip_pairs(entry_date);
+
+        CREATE TABLE IF NOT EXISTS wholesale_daybook_slip_checks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          entry_date TEXT NOT NULL UNIQUE,
+          expected_wa_slip_count INTEGER DEFAULT NULL,
+          attached_slip_count INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending',
+          override_reason TEXT DEFAULT '',
+          verified_by TEXT DEFAULT '',
+          verified_at TEXT DEFAULT '',
+          updated_at TEXT DEFAULT (datetime('now', '+5 hours'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_slip_checks_date ON wholesale_daybook_slip_checks(entry_date);
+      `);
+      console.log('✅ [Wholesale Migration #26] Verified Cross Slips tables & daybook columns.');
+    } catch (e) {
+      console.error('Wholesale Migration #26 (cross slips reconciliation) failed:', e.message);
+    }
   }
 ];

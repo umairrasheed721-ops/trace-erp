@@ -38,6 +38,26 @@ export default function WholesaleEditDayBookModal({
   const cameraRef = useRef(null)
   const galleryRef = useRef(null)
 
+  const initialPhotos = (() => {
+    const out = []
+    const push = (u) => {
+      const s = String(u || '').trim()
+      if (s && !out.includes(s)) out.push(s)
+    }
+    if (Array.isArray(entry?.all_photos)) {
+      entry.all_photos.forEach(push)
+    } else {
+      push(entry?.photo_url)
+      if (typeof entry?.extra_photos === 'string' && entry.extra_photos.trim()) {
+        try {
+          const parsed = JSON.parse(entry.extra_photos)
+          if (Array.isArray(parsed)) parsed.forEach(push)
+        } catch (_) {}
+      }
+    }
+    return out
+  })()
+
   const [form, setForm] = useState(() => ({
     entry_date: entry?.entry_date || '',
     direction: entry?.direction === 'out' ? 'out' : 'in',
@@ -46,7 +66,8 @@ export default function WholesaleEditDayBookModal({
     party_id: entry?.party_id ? String(entry.party_id) : '',
     description: entry?.description || '',
     reference_no: entry?.reference_no || '',
-    photo_url: entry?.photo_url || ''
+    photo_url: initialPhotos[0] || '',
+    photos: initialPhotos
   }))
 
   const baseBg = isDark ? '#141415' : '#fafafa'
@@ -88,23 +109,51 @@ export default function WholesaleEditDayBookModal({
     }
   }
 
-  const handlePickPhoto = async (file) => {
-    if (!file) return
+  const handlePickPhotos = async (fileList) => {
+    const files = Array.from(fileList || []).filter((f) => f && (!f.type || f.type.startsWith('image/')))
+    if (files.length === 0) return
     setUploadingPhoto(true)
     try {
-      const url = await uploadCompressedPhoto(file, {
-        token,
-        prefix: 'daybook_slip',
-        billDate: form.entry_date || '',
-        fileName: `DayBook_${entry?.id || 'entry'}_${Date.now()}.jpg`
+      const uploaded = []
+      for (let i = 0; i < files.length; i += 1) {
+        const url = await uploadCompressedPhoto(files[i], {
+          token,
+          prefix: entry?.cross_pair_id ? 'cross_slip' : 'daybook_slip',
+          billDate: form.entry_date || '',
+          fileName: `DayBook_${entry?.id || 'entry'}_${Date.now()}_${i + 1}.jpg`
+        })
+        if (url) uploaded.push(url)
+      }
+      if (uploaded.length === 0) throw new Error('Photo upload nahi ho saki')
+      setForm((prev) => {
+        const merged = Array.from(new Set([...(prev.photos || []), ...uploaded]))
+        return { ...prev, photo_url: merged[0] || '', photos: merged }
       })
-      if (!url) throw new Error('Photo upload nahi ho saki')
-      setForm((prev) => ({ ...prev, photo_url: url }))
-      addToast?.('📷 Slip photo attach ho gayi — Save kar dein!', 'success')
+      addToast?.(
+        `📷 ${uploaded.length} slip photo${uploaded.length > 1 ? 's' : ''} attach ho gayi — Save kar dein!`,
+        'success'
+      )
     } catch (err) {
       addToast?.(err.message || 'Photo upload fail ho gayi', 'error')
     } finally {
       setUploadingPhoto(false)
+    }
+  }
+
+  const handlePasteSlip = (e) => {
+    if (isLocked || uploadingPhoto) return
+    const items = e.clipboardData?.items
+    if (!items) return
+    const pasted = []
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].type && items[i].type.startsWith('image/')) {
+        const f = items[i].getAsFile()
+        if (f) pasted.push(f)
+      }
+    }
+    if (pasted.length > 0) {
+      e.preventDefault()
+      handlePickPhotos(pasted)
     }
   }
 
@@ -131,6 +180,7 @@ export default function WholesaleEditDayBookModal({
 
     setSaving(true)
     try {
+      const nextPhotos = Array.isArray(form.photos) ? form.photos.filter(Boolean) : (form.photo_url ? [form.photo_url] : [])
       const payload = {
         entry_date: form.entry_date,
         direction: form.direction,
@@ -139,7 +189,8 @@ export default function WholesaleEditDayBookModal({
         party_id: form.party_id ? Number(form.party_id) : null,
         description: String(form.description || '').trim(),
         reference_no: String(form.reference_no || '').trim(),
-        photo_url: String(form.photo_url || '').trim()
+        photo_url: nextPhotos[0] || '',
+        all_photos: nextPhotos
       }
       const res = saveAsDuplicate
         ? await wsFetch('/daybook', {
@@ -191,6 +242,7 @@ export default function WholesaleEditDayBookModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        onPaste={handlePasteSlip}
         style={{
           width: '100%',
           maxWidth: isMobile ? '100%' : 520,
@@ -249,7 +301,7 @@ export default function WholesaleEditDayBookModal({
           capture="environment"
           style={{ display: 'none' }}
           onChange={(e) => {
-            if (e.target.files?.[0]) handlePickPhoto(e.target.files[0])
+            if (e.target.files?.length) handlePickPhotos(e.target.files)
             e.target.value = ''
           }}
         />
@@ -257,9 +309,10 @@ export default function WholesaleEditDayBookModal({
           ref={galleryRef}
           type="file"
           accept="image/*"
+          multiple
           style={{ display: 'none' }}
           onChange={(e) => {
-            if (e.target.files?.[0]) handlePickPhoto(e.target.files[0])
+            if (e.target.files?.length) handlePickPhotos(e.target.files)
             e.target.value = ''
           }}
         />
@@ -460,37 +513,33 @@ export default function WholesaleEditDayBookModal({
             </div>
           </div>
 
-          {/* Slip Photo Strip */}
-          <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 10, padding: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div
-              onClick={() => {
-                if (form.photo_url && onPreviewPhoto) {
-                  onPreviewPhoto(form.photo_url, `Day Book Slip #${entry?.id}`)
-                }
-              }}
-              style={{
-                width: 52,
-                height: 60,
-                borderRadius: 7,
-                border: `1px solid ${borderCol}`,
-                background: elevBg,
-                overflow: 'hidden',
-                flexShrink: 0,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: form.photo_url && onPreviewPhoto ? 'pointer' : 'default'
-              }}
-            >
-              {form.photo_url ? (
-                <img src={form.photo_url} alt="Payment slip" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              ) : (
-                <UiIcon name="camera" size={18} style={{ color: inkMuted }} />
-              )}
+          {/* Linked Cross Pair Dual-Ledger Sync Info Banner */}
+          {!isDuplicateMode && entry?.cross_pair_id && (
+            <div style={{
+              background: isDark ? 'rgba(96,165,250,0.12)' : '#eff6ff',
+              border: `1px solid ${isDark ? 'rgba(96,165,250,0.35)' : '#bfdbfe'}`,
+              borderRadius: 10,
+              padding: '8px 11px',
+              fontSize: 12,
+              fontWeight: 600,
+              color: isDark ? '#93c5fd' : '#1d4ed8',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8
+            }}>
+              <UiIcon name="link" size={14} />
+              <span>
+                Linked Cross Payment{entry.cross_counterpart_name ? ` (${entry.direction === 'in' ? '→ ' : '← '}${entry.cross_counterpart_name})` : ''} — Slip edit dono Customer &amp; Vendor ledgers par auto-sync hogi!
+              </span>
             </div>
-            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          )}
+
+          {/* Multi-Slip Photo Strip (supports multiple slips + Ctrl+V paste) */}
+          <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: inkPrimary }}>
-                Payment Slip Photo {form.photo_url ? '(Attached)' : '(Optional)'}
+                Payment Slip Photos ({form.photos?.length || 0})
+                {!isMobile && !isLocked && <span style={{ color: inkMuted, fontWeight: 500, marginLeft: 6 }}>• Ctrl+V Paste supported</span>}
               </span>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button
@@ -509,20 +558,70 @@ export default function WholesaleEditDayBookModal({
                   style={{ ...chipBtn, opacity: isLocked || uploadingPhoto ? 0.5 : 1 }}
                 >
                   <UiIcon name="image" size={13} style={{ color: '#6366f1' }} />
-                  <span>Gallery</span>
+                  <span>{form.photos?.length ? '+ Add Slip' : 'Gallery'}</span>
                 </button>
-                {form.photo_url && !isLocked && (
-                  <button
-                    type="button"
-                    onClick={() => setForm((prev) => ({ ...prev, photo_url: '' }))}
-                    style={{ ...chipBtn, color: semRed, padding: '0 7px' }}
-                    title="Remove slip photo"
-                  >
-                    <UiIcon name="trash" size={13} />
-                  </button>
-                )}
               </div>
             </div>
+
+            {form.photos?.length > 0 ? (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {form.photos.map((url, idx) => (
+                  <div
+                    key={`${url}-${idx}`}
+                    style={{
+                      position: 'relative',
+                      width: 60,
+                      height: 66,
+                      borderRadius: 7,
+                      border: `1px solid ${borderCol}`,
+                      background: elevBg,
+                      overflow: 'hidden',
+                      flexShrink: 0
+                    }}
+                  >
+                    <img
+                      src={url}
+                      alt={`Payment slip ${idx + 1}`}
+                      onClick={() => {
+                        if (onPreviewPhoto) {
+                          onPreviewPhoto(url, `Day Book Slip (${idx + 1}/${form.photos.length}) #${entry?.id}`, form.photos)
+                        }
+                      }}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: onPreviewPhoto ? 'zoom-in' : 'default' }}
+                    />
+                    <span style={{
+                      position: 'absolute', left: 2, bottom: 2,
+                      fontSize: 9, fontWeight: 800, fontFamily: fontMono,
+                      background: 'rgba(15,23,42,0.78)', color: '#fff',
+                      padding: '1px 4px', borderRadius: 4
+                    }}>
+                      {idx + 1}/{form.photos.length}
+                    </span>
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        onClick={() => setForm((prev) => {
+                          const next = (prev.photos || []).filter((_, i) => i !== idx)
+                          return { ...prev, photos: next, photo_url: next[0] || '' }
+                        })}
+                        style={{
+                          position: 'absolute', top: 2, right: 2,
+                          width: 17, height: 17, borderRadius: 999,
+                          border: 'none', background: 'rgba(220,38,38,0.9)', color: '#fff',
+                          fontSize: 11, fontWeight: 800, cursor: 'pointer',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0
+                        }}
+                        title="Remove this slip"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: 11.5, color: inkMuted }}>Koi slip attach nahi hai (optional).</div>
+            )}
           </div>
         </form>
 
