@@ -546,8 +546,8 @@ router.post('/create-draft-order', async (req, res) => {
   try {
     const { name, phone, email, city, address, target_total, items } = req.body;
 
-    // 1. Validate required fields
-    if (!name || !phone || !email || !city || !address || !items || !items.length) {
+    // 1. Validate required fields (email is optional for Pakistani mobile buyers)
+    if (!name || !phone || !city || !address || !items || !items.length) {
       return res.status(400).json({ error: 'Missing required checkout details' });
     }
 
@@ -594,17 +594,18 @@ router.post('/create-draft-order', async (req, res) => {
     const firstName = nameParts[0] || 'Customer';
     const lastName  = nameParts.slice(1).join(' ') || '.';
 
-    // 4. Check if customer profile already exists in Shopify, update profile email/phone
+    // 4. Check if customer profile already exists in Shopify (by email if given, else phone)
     let customerObj = {
       first_name: firstName,
       last_name:  lastName,
-      email:      cleanEmail,
       phone:      cleanPhone
     };
+    if (cleanEmail) customerObj.email = cleanEmail;
 
     try {
+      const lookupQuery = cleanEmail ? cleanEmail : `phone:${cleanPhone}`;
       const searchRes = await fetch(
-        `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/customers/search.json?query=${encodeURIComponent(cleanEmail)}`,
+        `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/customers/search.json?query=${encodeURIComponent(lookupQuery)}`,
         { headers: { 'X-Shopify-Access-Token': accessToken } }
       );
       if (searchRes.ok) {
@@ -615,16 +616,18 @@ router.post('/create-draft-order', async (req, res) => {
             id:         found.id,
             first_name: firstName,
             last_name:  lastName,
-            email:      cleanEmail,
             phone:      cleanPhone
           };
-          // Always update customer profile so Contact Information has both email & E.164 phone
+          if (cleanEmail) customerObj.email = cleanEmail;
+          const updatePayload = { id: found.id, phone: cleanPhone, first_name: firstName, last_name: lastName };
+          if (cleanEmail) updatePayload.email = cleanEmail;
+          // Always update customer profile so Contact Information stays current
           await fetch(
             `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/customers/${found.id}.json`,
             {
               method:  'PUT',
               headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' },
-              body:    JSON.stringify({ customer: { id: found.id, email: cleanEmail, phone: cleanPhone, first_name: firstName, last_name: lastName } })
+              body:    JSON.stringify({ customer: updatePayload })
             }
           ).catch(() => {});
         }
@@ -637,48 +640,52 @@ router.post('/create-draft-order', async (req, res) => {
       cleanTargetTotal = Math.round(cleanTargetTotal / 100);
     }
 
-    const noteText = `City: ${cleanCity} | Address: ${cleanAddress} | Email: ${cleanEmail}${cleanTargetTotal ? ` | Deal Total: Rs. ${cleanTargetTotal.toLocaleString('en-PK')}` : ''}`;
+    const noteText = `City: ${cleanCity} | Address: ${cleanAddress}${cleanEmail ? ` | Email: ${cleanEmail}` : ''}${cleanTargetTotal ? ` | Deal Total: Rs. ${cleanTargetTotal.toLocaleString('en-PK')}` : ''}`;
     const noteAttributes = [
       { name: 'City', value: cleanCity },
-      { name: 'Email', value: cleanEmail },
       { name: 'Delivery Address', value: cleanAddress }
     ];
+    if (cleanEmail) {
+      noteAttributes.push({ name: 'Email', value: cleanEmail });
+    }
     if (cleanTargetTotal) {
       noteAttributes.push({ name: 'Deal Total', value: `Rs. ${cleanTargetTotal.toLocaleString('en-PK')}` });
     }
 
+    const draftOrderBody = {
+      phone:      cleanPhone,
+      line_items: items.map(item => ({
+        variant_id: item.id,
+        quantity:   item.quantity || 1
+      })),
+      customer: customerObj,
+      shipping_address: {
+        first_name:   firstName,
+        last_name:    lastName,
+        address1:     cleanAddress,
+        city:         cleanCity,
+        country:      'Pakistan',
+        country_code: 'PK',
+        phone:        cleanPhone
+      },
+      billing_address: {
+        first_name:   firstName,
+        last_name:    lastName,
+        address1:     cleanAddress,
+        city:         cleanCity,
+        country:      'Pakistan',
+        country_code: 'PK',
+        phone:        cleanPhone
+      },
+      note:            noteText,
+      note_attributes: noteAttributes,
+      tags:            'WhatsApp-In-Funnel, Trace-CRO-Funnels',
+      use_customer_default_address: false
+    };
+    if (cleanEmail) draftOrderBody.email = cleanEmail;
+
     const payload = {
-      draft_order: {
-        email:      cleanEmail,
-        phone:      cleanPhone,
-        line_items: items.map(item => ({
-          variant_id: item.id,
-          quantity:   item.quantity || 1
-        })),
-        customer: customerObj,
-        shipping_address: {
-          first_name:   firstName,
-          last_name:    lastName,
-          address1:     cleanAddress,
-          city:         cleanCity,
-          country:      'Pakistan',
-          country_code: 'PK',
-          phone:        cleanPhone
-        },
-        billing_address: {
-          first_name:   firstName,
-          last_name:    lastName,
-          address1:     cleanAddress,
-          city:         cleanCity,
-          country:      'Pakistan',
-          country_code: 'PK',
-          phone:        cleanPhone
-        },
-        note:            noteText,
-        note_attributes: noteAttributes,
-        tags:            'WhatsApp-In-Funnel, Trace-CRO-Funnels',
-        use_customer_default_address: false
-      }
+      draft_order: draftOrderBody
     };
 
     // 6. POST to Shopify Admin API with 8-second AbortController timeout
