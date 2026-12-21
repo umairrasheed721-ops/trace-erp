@@ -4736,7 +4736,9 @@ function maskApiKey(rawKey) {
 
 function sanitizeAiDraftScope(rawScope) {
   const s = String(rawScope || 'sale').trim().toLowerCase();
-  if (s === 'purchase' || s === 'daybook') return s;
+  if (s === 'purchase' || s === 'daybook' || s === 'sale') return s;
+  // Support strict date-isolated AI scan drafts (e.g. daybook_2026-12-08) to prevent cross-date bleed
+  if (/^(daybook|sale|purchase)_\d{4}-\d{2}-\d{2}$/.test(s)) return s;
   return 'sale';
 }
 
@@ -4780,12 +4782,29 @@ function getAiScanDraft(scope = 'sale') {
 function saveAiScanDraft(scope = 'sale', draftPayload = {}, actor = '') {
   const cleanScope = sanitizeAiDraftScope(scope);
   const sanitized = stripBase64FromDraft(draftPayload || {});
+  const dateMatch = cleanScope.match(/_(\d{4}-\d{2}-\d{2})$/);
   const payload = {
     ...sanitized,
     scope: cleanScope,
+    ...(dateMatch ? { draft_date: dateMatch[1] } : {}),
     updated_at_ms: Number(sanitized.updated_at_ms) || Date.now()
   };
   setSettingValue(`ai_scan_draft_${cleanScope}`, JSON.stringify(payload), actor);
+  // Keep date-scoped Day Book drafts bounded (max 14 most recent dates) for Railway DB/RAM efficiency
+  if (cleanScope.startsWith('daybook_')) {
+    try {
+      db.prepare(`
+        DELETE FROM wholesale_settings
+        WHERE setting_key LIKE 'ai_scan_draft_daybook_%'
+          AND setting_key NOT IN (
+            SELECT setting_key FROM wholesale_settings
+            WHERE setting_key LIKE 'ai_scan_draft_daybook_%'
+            ORDER BY updated_at DESC
+            LIMIT 14
+          )
+      `).run();
+    } catch (_) {}
+  }
   return { saved: true, scope: cleanScope, updated_at_ms: payload.updated_at_ms };
 }
 

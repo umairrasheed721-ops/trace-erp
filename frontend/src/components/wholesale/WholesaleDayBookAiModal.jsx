@@ -25,19 +25,32 @@ export default function WholesaleDayBookAiModal({
   const fileInputRef = useRef(null)
   const cameraInputRef = useRef(null)
   const hydratedRef = useRef(false)
+  const loadedDraftDateRef = useRef(selectedDate || '')
   const lastLoadedMsRef = useRef(0)
   const [showMobileTools, setShowMobileTools] = useState(false)
   const [showMobilePhoto, setShowMobilePhoto] = useState(true)
-  const localDraftKey = 'trace_ws_ai_draft_daybook'
-  const initDraft = useMemo(() => {
-    if (initialSheet?.photo_url) return null
+
+  // Strict Per-Date Draft Isolation: each Day Book date has its own isolated local & server draft key
+  const getDraftScopeForDate = (dt) => (dt ? `daybook_${dt}` : 'daybook')
+  const getLocalDraftKeyForDate = (dt) => `trace_ws_ai_draft_${getDraftScopeForDate(dt)}`
+  const readLocalDraftForDate = (dt) => {
+    if (!dt) return null
     try {
-      const raw = localStorage.getItem(localDraftKey)
-      return raw ? JSON.parse(raw) : null
+      const raw = localStorage.getItem(getLocalDraftKeyForDate(dt))
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object') return null
+      if (parsed.draft_date && parsed.draft_date !== dt) return null
+      return parsed
     } catch (_) {
       return null
     }
-  }, [initialSheet?.photo_url])
+  }
+
+  const initDraft = useMemo(() => {
+    if (initialSheet?.photo_url) return null
+    return readLocalDraftForDate(selectedDate)
+  }, [initialSheet?.photo_url, selectedDate])
 
   const [scanning, setScanning] = useState(false)
   const [savingAll, setSavingAll] = useState(false)
@@ -47,10 +60,14 @@ export default function WholesaleDayBookAiModal({
   const [photoUrl, setPhotoUrl] = useState(() => initialSheet?.photo_url || initDraft?.photoUrl || '')
   // Strictly lock Entry Date to the currently selected Day Book date (never auto-override from AI or stale draft!)
   const [entryDate, setEntryDate] = useState(() => selectedDate)
-  useEffect(() => {
-    if (selectedDate) setEntryDate(selectedDate)
-  }, [selectedDate])
+  const [dateConfirmed, setDateConfirmed] = useState(() => Boolean(
+    initialSheet?.photo_url ||
+    (Array.isArray(initDraft?.entries) && initDraft.entries.length > 0) ||
+    initDraft?.photoUrl
+  ))
   const activeEntryDate = entryDate || selectedDate
+  const draftScope = getDraftScopeForDate(activeEntryDate)
+  const localDraftKey = getLocalDraftKeyForDate(activeEntryDate)
   const [writtenIn, setWrittenIn] = useState(() => Number(initDraft?.writtenIn) || 0)
   const [writtenOut, setWrittenOut] = useState(() => Number(initDraft?.writtenOut) || 0)
   const [crossCheckSummary, setCrossCheckSummary] = useState(() => initDraft?.crossCheckSummary || '')
@@ -65,7 +82,45 @@ export default function WholesaleDayBookAiModal({
   const [existingDaybook, setExistingDaybook] = useState([])
   const [existingBills, setExistingBills] = useState([])
 
-  // Live fetch already-saved Day Book entries & Cash Bills for entryDate so duplicates & cross-date drafts are detected accurately!
+  // Safe date switch: never carry scanned rows from one date onto another date!
+  const handleChangeEntryDate = (newDate) => {
+    if (!newDate || newDate === activeEntryDate) return
+    if (entries.length > 0 || photoUrl) {
+      const ok = window.confirm(
+        `⚠️ Current scanned working ${fmtDate(activeEntryDate)} ki hai.\n\nDate change kar ke ${fmtDate(newDate)} karne par ${fmtDate(newDate)} ka apna alag draft load hoga (${fmtDate(activeEntryDate)} ki working safe rahegi — cross-date post nahi hogi).\n\nContinue karein?`
+      )
+      if (!ok) return
+    }
+    hydratedRef.current = false
+    loadedDraftDateRef.current = ''
+    setEntries([])
+    setPhotoUrl('')
+    setWrittenIn(0)
+    setWrittenOut(0)
+    setCrossCheckSummary('')
+    setStepIdx(0)
+    setErrorMsg('')
+    setDateConfirmed(false)
+    setEntryDate(newDate)
+  }
+
+  useEffect(() => {
+    if (selectedDate && selectedDate !== entryDate) {
+      hydratedRef.current = false
+      loadedDraftDateRef.current = ''
+      setEntries([])
+      setPhotoUrl('')
+      setWrittenIn(0)
+      setWrittenOut(0)
+      setCrossCheckSummary('')
+      setStepIdx(0)
+      setErrorMsg('')
+      setDateConfirmed(Boolean(initialSheet?.photo_url))
+      setEntryDate(selectedDate)
+    }
+  }, [selectedDate])
+
+  // Live fetch already-saved Day Book entries & Cash Bills for entryDate so duplicates are detected accurately!
   const refreshExistingForDate = async (targetDateStr) => {
     const dt = targetDateStr || entryDate || selectedDate
     if (!token || !dt) return
@@ -84,9 +139,15 @@ export default function WholesaleDayBookAiModal({
     refreshExistingForDate(entryDate || selectedDate)
   }, [entryDate, selectedDate, token])
 
-  // Smart Date-Aware Saved Check:
-  // A row is ONLY locked as "Saved" if it was actually saved onto the CURRENT activeEntryDate!
-  // Rows from a previous date (e.g. 08/12) or legacy drafts not found on activeEntryDate (e.g. 18/12) auto-unlock for immediate posting.
+  // Hard Cross-Date Lock: rows saved or scanned for another date NEVER auto-unlock for posting onto activeEntryDate!
+  const isCrossDateLockedRow = (r) => {
+    if (!r) return false
+    if (r.status === 'saved' && r.saved_date && r.saved_date !== activeEntryDate) return true
+    if (r.scanned_for_date && r.scanned_for_date !== activeEntryDate) return true
+    return false
+  }
+
+  // Row is ONLY marked "Saved" if it was actually saved onto the CURRENT activeEntryDate
   const isRowSavedOnActiveDate = (r) => {
     if (!r || r.status !== 'saved') return false
     if (r.saved_date) return r.saved_date === activeEntryDate
@@ -102,6 +163,22 @@ export default function WholesaleDayBookAiModal({
     ))
   }
 
+  const triggerCameraPick = () => {
+    if (!dateConfirmed && entries.length === 0 && !photoUrl) {
+      addToast(`📅 Pehle Target Date (${fmtDate(activeEntryDate)}) confirm karein phir photo upload karein!`, 'info')
+      return
+    }
+    cameraInputRef.current?.click()
+  }
+
+  const triggerGalleryPick = () => {
+    if (!dateConfirmed && entries.length === 0 && !photoUrl) {
+      addToast(`📅 Pehle Target Date (${fmtDate(activeEntryDate)}) confirm karein phir photo upload karein!`, 'info')
+      return
+    }
+    fileInputRef.current?.click()
+  }
+
   const runScan = async ({ imageBase64 = '', imageUrl = '' }) => {
     setScanning(true)
     setErrorMsg('')
@@ -115,6 +192,9 @@ export default function WholesaleDayBookAiModal({
           : { image_url: imageUrl, entry_date: activeTargetDate }
       })
       const d = res.data || {}
+      loadedDraftDateRef.current = activeTargetDate
+      hydratedRef.current = true
+      setDateConfirmed(true)
       setPhotoUrl(d.photo_url || imageUrl || '')
       setWrittenIn(Number(d.written_total_in) || 0)
       setWrittenOut(Number(d.written_total_out) || 0)
@@ -137,6 +217,7 @@ export default function WholesaleDayBookAiModal({
           return {
             ...e,
             seq_no: batchBase + idx + 1,
+            scanned_for_date: activeTargetDate,
             initial_party_id: e.party_id || '',
             learn_alias: !e.party_id && !String(e.party_name_raw || '').includes('—'),
             description: mergedDesc,
@@ -160,19 +241,47 @@ export default function WholesaleDayBookAiModal({
 
   useEffect(() => {
     if (initialSheet?.photo_url) {
+      loadedDraftDateRef.current = activeEntryDate
       hydratedRef.current = true
+      setDateConfirmed(true)
       runScan({ imageUrl: initialSheet.photo_url })
       return undefined
     }
-    lastLoadedMsRef.current = Number(initDraft?.updated_at_ms) || 0
+    const targetDt = activeEntryDate
+    const scopeForDt = getDraftScopeForDate(targetDt)
+    const local = readLocalDraftForDate(targetDt)
+    if (local && ((Array.isArray(local.entries) && local.entries.length > 0) || local.photoUrl)) {
+      setEntries(Array.isArray(local.entries) ? local.entries : [])
+      setPhotoUrl(local.photoUrl || '')
+      setWrittenIn(Number(local.writtenIn) || 0)
+      setWrittenOut(Number(local.writtenOut) || 0)
+      setCrossCheckSummary(local.crossCheckSummary || '')
+      if (local.reviewMode) setReviewMode(local.reviewMode)
+      if (Number.isFinite(Number(local.stepIdx))) setStepIdx(Number(local.stepIdx))
+      setDateConfirmed(true)
+      lastLoadedMsRef.current = Number(local.updated_at_ms) || 0
+    } else {
+      setEntries([])
+      setPhotoUrl('')
+      setWrittenIn(0)
+      setWrittenOut(0)
+      setCrossCheckSummary('')
+      setStepIdx(0)
+      setDateConfirmed(false)
+      lastLoadedMsRef.current = 0
+    }
+    loadedDraftDateRef.current = targetDt
+
     let cancelled = false
     ;(async () => {
       try {
-        const res = await wsFetch('/ai-scan-draft?scope=daybook', { token })
+        const res = await wsFetch(`/ai-scan-draft?scope=${encodeURIComponent(scopeForDt)}`, { token })
         const remote = res?.data
-        if (!cancelled && remote && Array.isArray(remote.entries) && remote.entries.length > 0) {
+        const remoteMatchesDate = !remote?.draft_date || remote.draft_date === targetDt
+        if (!cancelled && remote && remoteMatchesDate && Array.isArray(remote.entries) && remote.entries.length > 0) {
           const remoteMs = Number(remote.updated_at_ms) || 0
-          if (remoteMs > lastLoadedMsRef.current || entries.length === 0) {
+          const localHasRows = Boolean(local && Array.isArray(local.entries) && local.entries.length > 0)
+          if (remoteMs > lastLoadedMsRef.current || !localHasRows) {
             setEntries(remote.entries)
             if (remote.photoUrl) setPhotoUrl(remote.photoUrl)
             setWrittenIn(Number(remote.writtenIn) || 0)
@@ -180,6 +289,7 @@ export default function WholesaleDayBookAiModal({
             setCrossCheckSummary(remote.crossCheckSummary || '')
             if (remote.reviewMode) setReviewMode(remote.reviewMode)
             if (Number.isFinite(Number(remote.stepIdx))) setStepIdx(Number(remote.stepIdx))
+            setDateConfirmed(true)
             lastLoadedMsRef.current = remoteMs
           }
         }
@@ -187,13 +297,15 @@ export default function WholesaleDayBookAiModal({
       if (!cancelled) hydratedRef.current = true
     })()
     return () => { cancelled = true }
-  }, [initialSheet?.photo_url])
+  }, [initialSheet?.photo_url, activeEntryDate, token])
 
   useEffect(() => {
     if (scanning) return undefined
+    if (!hydratedRef.current || loadedDraftDateRef.current !== activeEntryDate) return undefined
     if (entries.length === 0 && !photoUrl) return undefined
     const cleanPhoto = photoUrl && !String(photoUrl).startsWith('data:') ? photoUrl : ''
     const draftObj = {
+      draft_date: activeEntryDate,
       photoUrl: cleanPhoto,
       writtenIn,
       writtenOut,
@@ -204,29 +316,29 @@ export default function WholesaleDayBookAiModal({
       updated_at_ms: Date.now()
     }
     try { localStorage.setItem(localDraftKey, JSON.stringify(draftObj)) } catch (_) {}
-    if (!hydratedRef.current) return undefined
     const timer = setTimeout(() => {
       wsFetch('/ai-scan-draft', {
         method: 'POST',
         token,
-        body: { scope: 'daybook', draft: draftObj }
+        body: { scope: draftScope, draft: draftObj }
       }).catch(() => {})
     }, 600)
     return () => clearTimeout(timer)
-  }, [entries, photoUrl, writtenIn, writtenOut, crossCheckSummary, reviewMode, stepIdx, scanning, token])
+  }, [entries, photoUrl, writtenIn, writtenOut, crossCheckSummary, reviewMode, stepIdx, scanning, token, activeEntryDate, localDraftKey, draftScope])
 
   const handleClearDayBookDraft = async () => {
     if (scanning || savingAll) return
-    if (!window.confirm(`Kya aap Day Book AI Scanner ki saved working (${entries.length} entries) clear karna chahte hain?`)) return
+    if (!window.confirm(`Kya aap ${fmtDate(activeEntryDate)} ki Day Book AI Scanner working (${entries.length} entries) clear karna chahte hain?`)) return
     setEntries([])
     setPhotoUrl('')
     setWrittenIn(0)
     setWrittenOut(0)
     setCrossCheckSummary('')
     setStepIdx(0)
+    setDateConfirmed(false)
     try { localStorage.removeItem(localDraftKey) } catch (_) {}
-    try { await wsFetch('/ai-scan-draft?scope=daybook', { method: 'DELETE', token }) } catch (_) {}
-    addToast('🧹 Day Book AI working clear ho gayi', 'info')
+    try { await wsFetch(`/ai-scan-draft?scope=${encodeURIComponent(draftScope)}`, { method: 'DELETE', token }) } catch (_) {}
+    addToast(`🧹 ${fmtDate(activeEntryDate)} Day Book AI working clear ho gayi`, 'info')
   }
 
   const handleFilePick = async (file) => {
@@ -273,6 +385,7 @@ export default function WholesaleDayBookAiModal({
     const clone = {
       ...row,
       uid: `dbk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      scanned_for_date: activeEntryDate,
       status: 'ready',
       saved_date: '',
       saved_count: 0,
@@ -288,10 +401,12 @@ export default function WholesaleDayBookAiModal({
   }
 
   const addBlankRow = () => {
+    setDateConfirmed(true)
     setEntries((prev) => [
       ...prev,
       {
         uid: `dbk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        scanned_for_date: activeEntryDate,
         direction: 'in',
         payment_mode: 'cash',
         party_id: '',
@@ -312,21 +427,24 @@ export default function WholesaleDayBookAiModal({
     let calcOut = 0
     let readyCount = 0
     let savedCount = 0
-    let unlockedFromOtherDateCount = 0
+    let crossDateBlockedCount = 0
+    let crossDateSourceDate = ''
     for (const r of entries) {
       const amt = Number(r.amount) || 0
       if (r.direction === 'out') calcOut += amt
       else calcIn += amt
+      if (isCrossDateLockedRow(r)) {
+        crossDateBlockedCount += 1
+        if (!crossDateSourceDate) crossDateSourceDate = r.saved_date || r.scanned_for_date || ''
+        continue
+      }
       const savedHere = isRowSavedOnActiveDate(r)
       if (savedHere) savedCount += 1
-      else {
-        readyCount += 1
-        if (r.status === 'saved') unlockedFromOtherDateCount += 1
-      }
+      else readyCount += 1
     }
     const inMismatch = writtenIn > 0 && Math.abs(calcIn - writtenIn) > 1
     const outMismatch = writtenOut > 0 && Math.abs(calcOut - writtenOut) > 1
-    return { calcIn, calcOut, readyCount, savedCount, unlockedFromOtherDateCount, inMismatch, outMismatch }
+    return { calcIn, calcOut, readyCount, savedCount, crossDateBlockedCount, crossDateSourceDate, inMismatch, outMismatch }
   }, [entries, writtenIn, writtenOut, activeEntryDate, existingDaybook, existingLoadedForDate])
 
   const aiLineRankMap = useMemo(() => {
@@ -451,6 +569,13 @@ export default function WholesaleDayBookAiModal({
   const duplicateCount = duplicateInfoByUid.size
 
   const handleSaveOne = async (row, silent = false, forceDuplicate = false) => {
+    if (isCrossDateLockedRow(row)) {
+      const srcDt = row.saved_date || row.scanned_for_date || 'doosri date'
+      const msg = `🚫 Cross-date block: ye row ${fmtDate(srcDt)} ki hai, ${fmtDate(activeEntryDate)} par post nahi ho sakti!`
+      updateEntry(row.uid, { error: msg })
+      if (!silent) addToast(msg, 'error')
+      return { ok: false, merged: false }
+    }
     const amt = Number(row.amount)
     if (!Number.isFinite(amt) || amt <= 0) {
       if (!silent) addToast('Valid amount enter karein', 'error')
@@ -518,12 +643,29 @@ export default function WholesaleDayBookAiModal({
 
   const handleSaveAll = async (forceRePostAll = false) => {
     const pending = forceRePostAll
-      ? entries
-      : entries.filter((r) => !isRowSavedOnActiveDate(r))
-    if (pending.length === 0) return
+      ? entries.filter((r) => !isCrossDateLockedRow(r))
+      : entries.filter((r) => !isRowSavedOnActiveDate(r) && !isCrossDateLockedRow(r))
+    if (pending.length === 0) {
+      if (totals.crossDateBlockedCount > 0) {
+        addToast(`🚫 ${totals.crossDateBlockedCount} entries doosri date ki hain — Cross-Date Safety Lock ne post block kar diya!`, 'error')
+      }
+      return
+    }
+    let pendingIn = 0
+    let pendingOut = 0
+    for (const p of pending) {
+      const a = Number(p.amount) || 0
+      if (p.direction === 'out') pendingOut += a
+      else pendingIn += a
+    }
     if (forceRePostAll) {
       const ok = window.confirm(
-        `Kya aap saari ${pending.length} entries ko ${fmtDate(activeEntryDate)} par DUPLICATE / dobara post karna chahte hain?`
+        `📅 Target Date: ${fmtDate(activeEntryDate)}\n\nKya aap saari ${pending.length} entries ko ${fmtDate(activeEntryDate)} par DUPLICATE / dobara post karna chahte hain?`
+      )
+      if (!ok) return
+    } else {
+      const ok = window.confirm(
+        `📅 Confirm Target Date: ${fmtDate(activeEntryDate)}\n\nKya ye ${pending.length} Day Book entries (🟢 IN: ${fmtRs(pendingIn)} • 🔴 OUT: ${fmtRs(pendingOut)}) waqai ${fmtDate(activeEntryDate)} ke register page ki hain?\n\nOK dabane par ye sab ${fmtDate(activeEntryDate)} Day Book aur Party Ledgers mein post ho jayengi.`
       )
       if (!ok) return
     }
@@ -585,14 +727,22 @@ export default function WholesaleDayBookAiModal({
             {/* Compact 1-Line Mobile Top Bar (~48px) */}
             <div style={{ flexShrink: 0, padding: '8px 10px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ fontWeight: 800, fontSize: '0.86rem', whiteSpace: 'nowrap' }}>🤖 AI Day Book</span>
-                {entries.length > 0 ? (
-                  <span style={{ fontSize: '0.67rem', fontWeight: 800, padding: '2px 7px', borderRadius: 10, whiteSpace: 'nowrap', background: 'rgba(34,197,94,0.16)', color: 'var(--green)' }}>
-                    {totals.savedCount}/{entries.length} Saved
-                  </span>
-                ) : (
-                  <span style={{ fontSize: '0.67rem', fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                    {fmtDate(entryDate)}
+                <span style={{ fontWeight: 800, fontSize: '0.84rem', whiteSpace: 'nowrap' }}>🤖 AI Day Book</span>
+                <span style={{
+                  fontSize: '0.66rem',
+                  fontWeight: 800,
+                  padding: '2px 6px',
+                  borderRadius: 8,
+                  whiteSpace: 'nowrap',
+                  background: entryDate !== selectedDate ? 'rgba(245,158,11,0.18)' : 'rgba(99,102,241,0.18)',
+                  color: entryDate !== selectedDate ? '#f59e0b' : '#a5b4fc',
+                  border: `1px solid ${entryDate !== selectedDate ? 'rgba(245,158,11,0.45)' : 'rgba(99,102,241,0.4)'}`
+                }}>
+                  📅 {fmtDate(activeEntryDate)}
+                </span>
+                {entries.length > 0 && (
+                  <span style={{ fontSize: '0.66rem', fontWeight: 800, padding: '2px 6px', borderRadius: 10, whiteSpace: 'nowrap', background: 'rgba(34,197,94,0.16)', color: 'var(--green)' }}>
+                    {totals.savedCount}/{entries.length}
                   </span>
                 )}
               </div>
@@ -601,9 +751,9 @@ export default function WholesaleDayBookAiModal({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => cameraInputRef.current?.click()}
+                  onClick={triggerCameraPick}
                   disabled={scanning || savingAll}
-                  style={{ padding: '5px 8px', fontSize: '0.74rem', background: '#6366f1', borderColor: '#6366f1' }}
+                  style={{ padding: '5px 8px', fontSize: '0.74rem', background: '#6366f1', borderColor: '#6366f1', opacity: (!dateConfirmed && entries.length === 0 && !photoUrl) ? 0.55 : 1 }}
                   title="Camera se register photo lein"
                 >
                   📷
@@ -611,9 +761,9 @@ export default function WholesaleDayBookAiModal({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={triggerGalleryPick}
                   disabled={scanning || savingAll}
-                  style={{ padding: '5px 8px', fontSize: '0.74rem', background: '#8b5cf6', borderColor: '#8b5cf6' }}
+                  style={{ padding: '5px 8px', fontSize: '0.74rem', background: '#8b5cf6', borderColor: '#8b5cf6', opacity: (!dateConfirmed && entries.length === 0 && !photoUrl) ? 0.55 : 1 }}
                   title="Gallery se photo select karein"
                 >
                   🖼️
@@ -665,19 +815,19 @@ export default function WholesaleDayBookAiModal({
                     className="form-input"
                     style={{ padding: '4px 8px', width: 138, fontSize: '0.75rem' }}
                     value={entryDate}
-                    onChange={(e) => e.target.value && setEntryDate(e.target.value)}
+                    onChange={(e) => e.target.value && handleChangeEntryDate(e.target.value)}
                   />
                   {entryDate !== selectedDate ? (
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       style={{ fontSize: '0.7rem', padding: '3px 7px', color: '#f59e0b' }}
-                      onClick={() => setEntryDate(selectedDate)}
+                      onClick={() => handleChangeEntryDate(selectedDate)}
                     >
                       Reset → {fmtDate(selectedDate)}
                     </button>
                   ) : (
-                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--green)' }}>🔒 Locked</span>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--green)' }}>🔒 Per-Date Isolated</span>
                   )}
                 </div>
 
@@ -745,25 +895,36 @@ export default function WholesaleDayBookAiModal({
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span>🤖 AI Day Book Register Scanner (Roznamcha IN / OUT)</span>
+                  <span style={{
+                    fontSize: '0.72rem',
+                    fontWeight: 800,
+                    padding: '3px 10px',
+                    borderRadius: 10,
+                    background: entryDate !== selectedDate ? 'rgba(245,158,11,0.18)' : 'rgba(99,102,241,0.18)',
+                    color: entryDate !== selectedDate ? '#d97706' : '#818cf8',
+                    border: `1px solid ${entryDate !== selectedDate ? 'rgba(245,158,11,0.5)' : 'rgba(99,102,241,0.45)'}`
+                  }}>
+                    📅 Target Date: {fmtDate(activeEntryDate)}
+                  </span>
                   {(entries.length > 0 || photoUrl) && (
                     <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 10, background: 'rgba(34,197,94,0.14)', color: 'var(--green)', border: '1px solid rgba(34,197,94,0.35)' }}>
-                      💾 Auto-Saved (Refresh-Safe)
+                      💾 {fmtDate(activeEntryDate)} Draft Auto-Saved
                     </span>
                   )}
                 </h3>
                 <p style={{ margin: 0, marginTop: 2, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                  Register page ki photo upload karein — AI har Cash/Online IN/OUT, Kharch, aur Party automatically read kar lega.
+                  Har date ka apna isolated AI draft hota hai — pehle target date confirm karein phir roznaamcha page upload karein.
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={triggerGalleryPick}
                   disabled={scanning || savingAll}
-                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1' }}
+                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1', opacity: (!dateConfirmed && entries.length === 0 && !photoUrl) ? 0.55 : 1 }}
                 >
-                  {scanning ? '🤖 Scanning Page...' : '📸 Upload / Scan Another Page'}
+                  {scanning ? '🤖 Scanning Page...' : `📸 Scan Page (${fmtDate(activeEntryDate)})`}
                 </button>
                 {entries.length > 0 && (
                   <button
@@ -809,20 +970,20 @@ export default function WholesaleDayBookAiModal({
                   className="form-input"
                   style={{ padding: '4px 8px', width: 140 }}
                   value={entryDate}
-                  onChange={(e) => e.target.value && setEntryDate(e.target.value)}
+                  onChange={(e) => e.target.value && handleChangeEntryDate(e.target.value)}
                 />
                 {entryDate !== selectedDate ? (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
                     style={{ fontSize: '0.7rem', padding: '2px 7px', color: '#f59e0b' }}
-                    onClick={() => setEntryDate(selectedDate)}
+                    onClick={() => handleChangeEntryDate(selectedDate)}
                   >
                     ⚠️ Reset to {fmtDate(selectedDate)}
                   </button>
                 ) : (
                   <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(34,197,94,0.14)', color: 'var(--green)' }}>
-                    🔒 Locked (No AI Date)
+                    🔒 Date-Isolated (Zero Cross-Date Bleed)
                   </span>
                 )}
               </div>
@@ -869,34 +1030,106 @@ export default function WholesaleDayBookAiModal({
         {/* Main Content */}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', padding: isMobile ? 10 : 16 }}>
           {!photoUrl && !scanning && entries.length === 0 ? (
-            <div style={{ padding: isMobile ? '32px 14px' : 54, textAlign: 'center', color: 'var(--text-muted)' }}>
-              <div style={{ fontSize: '2.5rem', marginBottom: 10 }}>📖</div>
-              <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)' }}>
-                Day Book Register Page ki Photo Upload Karein
+            <div style={{ padding: isMobile ? '22px 12px' : '38px 24px', textAlign: 'center', color: 'var(--text-muted)', maxWidth: 520, margin: '0 auto' }}>
+              <div style={{ fontSize: '2.3rem', marginBottom: 8 }}>📖</div>
+              <div style={{ fontWeight: 800, fontSize: '1.02rem', color: 'var(--text-primary)' }}>
+                {dateConfirmed ? `Day Book Page Upload Karein (${fmtDate(activeEntryDate)})` : 'Step 1: Target Day Book Date Confirm Karein'}
               </div>
-              <p style={{ fontSize: '0.82rem', maxWidth: 460, margin: '8px auto 18px' }}>
-                Handwritten Day Book page par likhi saari Cash IN, Online IN, Party Payments aur Shop Expenses AI automatically list bana kar verify kar dega.
-              </p>
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-                {isMobile && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => cameraInputRef.current?.click()}
-                    style={{ background: 'linear-gradient(135deg, #16a34a, #15803d)', borderColor: '#16a34a', fontWeight: 800 }}
-                  >
-                    📷 Open Camera
-                  </button>
+
+              {/* Compulsory Step 1: Date Confirmation Card */}
+              <div style={{
+                margin: '14px auto 18px',
+                padding: isMobile ? '12px' : '14px 18px',
+                borderRadius: 12,
+                background: dateConfirmed ? 'rgba(34,197,94,0.08)' : 'rgba(99,102,241,0.10)',
+                border: `1.5px solid ${dateConfirmed ? 'rgba(34,197,94,0.45)' : 'rgba(99,102,241,0.5)'}`,
+                textAlign: 'left'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: dateConfirmed ? 0 : 10 }}>
+                  <div>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: dateConfirmed ? 'var(--green)' : '#818cf8', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                      {dateConfirmed ? '✅ Target Date Confirmed' : '🔒 Compulsory Date Check'}
+                    </div>
+                    <div style={{ fontSize: '1.08rem', fontWeight: 900, color: 'var(--text-primary)', marginTop: 2 }}>
+                      📅 {fmtDate(activeEntryDate)}
+                    </div>
+                  </div>
+                  {dateConfirmed ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: '0.72rem', fontWeight: 700 }}
+                      onClick={() => setDateConfirmed(false)}
+                    >
+                      ✏️ Change Date
+                    </button>
+                  ) : (
+                    <input
+                      type="date"
+                      className="form-input"
+                      style={{ padding: '6px 10px', width: 155, fontWeight: 800, fontSize: '0.84rem' }}
+                      value={entryDate}
+                      onChange={(e) => e.target.value && handleChangeEntryDate(e.target.value)}
+                    />
+                  )}
+                </div>
+
+                {!dateConfirmed && (
+                  <>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: 12 }}>
+                      Verify karein ke aap jo Roznamcha page scan kar rahe hain wo waqai <strong>{fmtDate(activeEntryDate)}</strong> ka hi hai — is se ghalat date par entry post hone ka chance 0% ho jata hai.
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => setDateConfirmed(true)}
+                        style={{ flex: 1, justifyContent: 'center', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.86rem', padding: '9px 14px' }}
+                      >
+                        ✅ Confirm Date ({fmtDate(activeEntryDate)}) & Unlock Scanner
+                      </button>
+                      {entryDate !== selectedDate && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ color: '#f59e0b', fontWeight: 700 }}
+                          onClick={() => handleChangeEntryDate(selectedDate)}
+                        >
+                          Reset → {fmtDate(selectedDate)}
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => fileInputRef.current?.click()}
-                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1', fontWeight: 800 }}
-                >
-                  🖼️ {isMobile ? 'Choose from Gallery' : 'Choose Register Page Photo'}
-                </button>
               </div>
+
+              {dateConfirmed && (
+                <>
+                  <p style={{ fontSize: '0.8rem', maxWidth: 440, margin: '0 auto 14px' }}>
+                    <strong>{fmtDate(activeEntryDate)}</strong> ke register page ki photo upload karein — AI har Cash/Online IN/OUT, Kharch, aur Party automatically read kar lega.
+                  </p>
+                  <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                    {isMobile && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={triggerCameraPick}
+                        style={{ background: 'linear-gradient(135deg, #16a34a, #15803d)', borderColor: '#16a34a', fontWeight: 800 }}
+                      >
+                        📷 Open Camera ({fmtDate(activeEntryDate)})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={triggerGalleryPick}
+                      style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', borderColor: '#6366f1', fontWeight: 800 }}
+                    >
+                      🖼️ {isMobile ? 'Choose from Gallery' : `Upload ${fmtDate(activeEntryDate)} Register Page`}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : (photoUrl ? 'minmax(260px, 34%) 1fr' : '1fr'), gap: isMobile ? 10 : 16, alignItems: 'start' }}>
@@ -951,14 +1184,14 @@ export default function WholesaleDayBookAiModal({
                   </div>
                 )}
 
-                {!scanning && totals.unlockedFromOtherDateCount > 0 && (
+                {!scanning && totals.crossDateBlockedCount > 0 && (
                   <div style={{
                     padding: '9px 12px',
                     marginBottom: 10,
                     borderRadius: 9,
-                    background: 'rgba(245,158,11,0.12)',
-                    border: '1px solid rgba(245,158,11,0.4)',
-                    color: '#d97706',
+                    background: 'rgba(239,68,68,0.12)',
+                    border: '1px solid rgba(239,68,68,0.45)',
+                    color: 'var(--red)',
                     fontSize: '0.77rem',
                     fontWeight: 700,
                     display: 'flex',
@@ -968,16 +1201,16 @@ export default function WholesaleDayBookAiModal({
                     flexWrap: 'wrap'
                   }}>
                     <span>
-                      📌 {totals.unlockedFromOtherDateCount} entries abhi <strong>{fmtDate(activeEntryDate)}</strong> par post nahi huin (purane draft se auto-unlock kar di gayi hain).
+                      🚫 <strong>Cross-Date Safety Lock:</strong> {totals.crossDateBlockedCount} entries doosri date ({fmtDate(totals.crossDateSourceDate)}) ki hain — ye <strong>{fmtDate(activeEntryDate)}</strong> par post nahi ho saktin!
                     </span>
                     <button
                       type="button"
-                      className="btn btn-primary btn-sm"
+                      className="btn btn-secondary btn-sm"
                       disabled={savingAll}
-                      onClick={() => handleSaveAll(false)}
-                      style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.74rem' }}
+                      onClick={handleClearDayBookDraft}
+                      style={{ borderColor: 'rgba(239,68,68,0.5)', color: 'var(--red)', fontWeight: 800, fontSize: '0.74rem' }}
                     >
-                      {savingAll ? 'Posting...' : `📤 Post All to ${fmtDate(activeEntryDate)} (${totals.readyCount})`}
+                      🗑️ Clear Stale Draft
                     </button>
                   </div>
                 )}
@@ -986,6 +1219,7 @@ export default function WholesaleDayBookAiModal({
                   const safeIdx = Math.min(stepIdx, Math.max(0, entries.length - 1))
                   const row = entries[safeIdx]
                   if (!row) return null
+                  const isCrossLocked = isCrossDateLockedRow(row)
                   const isSaved = isRowSavedOnActiveDate(row)
                   const isSaving = row.status === 'saving'
                   return (
@@ -1007,7 +1241,8 @@ export default function WholesaleDayBookAiModal({
                               {row.direction === 'out' ? '🔴 OUT' : '🟢 IN'} Line #{aiLineRankMap.get(row.uid).lineNo} / {aiLineRankMap.get(row.uid).total}
                             </span>
                           )}
-                          {isSaved && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--green)', background: 'rgba(34,197,94,0.12)', padding: '2px 8px', borderRadius: 6 }}>✅ Saved</span>}
+                          {isSaved && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--green)', background: 'rgba(34,197,94,0.12)', padding: '2px 8px', borderRadius: 6 }}>✅ Saved ({fmtDate(activeEntryDate)})</span>}
+                          {isCrossLocked && <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--red)', background: 'rgba(239,68,68,0.14)', padding: '2px 8px', borderRadius: 6 }}>🔒 Blocked ({fmtDate(row.saved_date || row.scanned_for_date)} Entry)</span>}
                           {row.status === 'error' && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--red)' }}>⚠️ {row.error}</span>}
                           {crossCheckSummary && (
                             <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#6366f1', background: 'rgba(99,102,241,0.1)', padding: '2px 8px', borderRadius: 6 }}>
@@ -1286,7 +1521,11 @@ export default function WholesaleDayBookAiModal({
                           >
                             ⏭️ Skip / Next
                           </button>
-                          {isSaved ? (
+                          {isCrossLocked ? (
+                            <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--red)', padding: '5px 10px', borderRadius: 7, background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)' }}>
+                              🔒 Cross-Date Blocked ({fmtDate(row.saved_date || row.scanned_for_date)})
+                            </span>
+                          ) : isSaved ? (
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
@@ -1354,6 +1593,7 @@ export default function WholesaleDayBookAiModal({
                       </thead>
                       <tbody>
                         {entries.map((r, rIdx) => {
+                          const isCrossLocked = isCrossDateLockedRow(r)
                           const isSaved = isRowSavedOnActiveDate(r)
                           const isSaving = r.status === 'saving'
                           const lr = aiLineRankMap.get(r.uid)
@@ -1363,8 +1603,8 @@ export default function WholesaleDayBookAiModal({
                               key={r.uid}
                               style={{
                                 borderTop: '1px solid var(--border)',
-                                background: isSaved ? 'rgba(34,197,94,0.06)' : r.status === 'error' ? 'rgba(239,68,68,0.06)' : 'transparent',
-                                opacity: isSaved ? 0.72 : 1
+                                background: isCrossLocked ? 'rgba(239,68,68,0.08)' : isSaved ? 'rgba(34,197,94,0.06)' : r.status === 'error' ? 'rgba(239,68,68,0.06)' : 'transparent',
+                                opacity: (isSaved || isCrossLocked) ? 0.72 : 1
                               }}
                             >
                               <td style={{ padding: '6px 8px', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
@@ -1504,7 +1744,11 @@ export default function WholesaleDayBookAiModal({
                                 )}
                               </td>
                               <td style={{ padding: '6px 8px', textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
-                                {isSaved ? (
+                                {isCrossLocked ? (
+                                  <span style={{ color: 'var(--red)', fontWeight: 800, fontSize: '0.7rem' }}>
+                                    🔒 {fmtDate(r.saved_date || r.scanned_for_date)}
+                                  </span>
+                                ) : isSaved ? (
                                   <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', alignItems: 'center' }}>
                                     <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: '0.72rem' }}>
                                       ✅ Saved{Number(r.saved_count) > 1 ? ` ×${r.saved_count}` : ''}
@@ -1678,6 +1922,7 @@ export default function WholesaleDayBookAiModal({
         {isMobile && !scanning && entries.length > 0 && (() => {
           const safeIdx = Math.min(stepIdx, Math.max(0, entries.length - 1))
           const row = entries[safeIdx]
+          const isCrossLocked = row ? isCrossDateLockedRow(row) : false
           const isSaved = row ? isRowSavedOnActiveDate(row) : false
           const isSaving = row?.status === 'saving'
           return (
@@ -1747,7 +1992,11 @@ export default function WholesaleDayBookAiModal({
                   >
                     ◀️
                   </button>
-                  {isSaved ? (
+                  {isCrossLocked ? (
+                    <div style={{ flex: 1, textAlign: 'center', padding: '8px 10px', borderRadius: 8, background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.4)', color: 'var(--red)', fontWeight: 800, fontSize: '0.76rem' }}>
+                      🔒 Cross-Date Blocked ({fmtDate(row.saved_date || row.scanned_for_date)})
+                    </div>
+                  ) : isSaved ? (
                     <button
                       type="button"
                       className="btn btn-primary"
