@@ -78,14 +78,26 @@ export default function WholesaleDayBookTab({
   const [layoutMode, setLayoutMode] = useState(() => {
     try {
       const saved = localStorage.getItem('trace_ws_daybook_layout')
-      return saved === 'list' ? 'list' : 'side_by_side'
+      if (saved === 'list' || saved === 'as_recorded' || saved === 'side_by_side') return saved
+      return 'side_by_side'
     } catch (_) {
       return 'side_by_side'
+    }
+  })
+  const [asRecordedSubLayout, setAsRecordedSubLayout] = useState(() => {
+    try {
+      const saved = localStorage.getItem('trace_ws_daybook_recorded_sub')
+      return saved === 'side_by_side' ? 'side_by_side' : 'list'
+    } catch (_) {
+      return 'list'
     }
   })
   useEffect(() => {
     try { localStorage.setItem('trace_ws_daybook_layout', layoutMode) } catch (_) {}
   }, [layoutMode])
+  useEffect(() => {
+    try { localStorage.setItem('trace_ws_daybook_recorded_sub', asRecordedSubLayout) } catch (_) {}
+  }, [asRecordedSubLayout])
 
   const sheets = daybookData?.sheets || []
   const [localEntries, setLocalEntries] = useState(() => daybookData?.entries || [])
@@ -190,6 +202,10 @@ export default function WholesaleDayBookTab({
     [filteredEntries]
   )
 
+  const isAsRecorded = layoutMode === 'as_recorded'
+  const displayEntries = isAsRecorded ? filteredEntries : regularEntries
+  const showSideBySide = (layoutMode === 'side_by_side' || (isAsRecorded && asRecordedSubLayout === 'side_by_side')) && dirFilter === 'all'
+
   // Group all Cross-paired entries into unified pairs for the dedicated bottom Cross section
   const crossPairsList = useMemo(() => {
     if (modeFilter === 'cash' || modeFilter === 'discount') return []
@@ -237,7 +253,7 @@ export default function WholesaleDayBookTab({
     let outCount = 0
     let inSum = 0
     let outSum = 0
-    for (const e of regularEntries) {
+    for (const e of displayEntries) {
       const amt = Number(e.amount) || 0
       if (e.direction === 'out') {
         outCount += 1
@@ -248,7 +264,7 @@ export default function WholesaleDayBookTab({
       }
     }
     return { inCount, outCount, inSum, outSum }
-  }, [regularEntries])
+  }, [displayEntries])
 
   const handleUploadRegisterSheet = async (file) => {
     if (!file) return
@@ -433,9 +449,9 @@ export default function WholesaleDayBookTab({
 
   const moveVisibleRow = async (fromIdx, toIdx) => {
     if (isDayClosed) return
-    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= regularEntries.length || toIdx >= regularEntries.length) return
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= displayEntries.length || toIdx >= displayEntries.length) return
 
-    const reorderedVisible = [...regularEntries]
+    const reorderedVisible = [...displayEntries]
     const [moved] = reorderedVisible.splice(fromIdx, 1)
     reorderedVisible.splice(toIdx, 0, moved)
 
@@ -1146,7 +1162,7 @@ export default function WholesaleDayBookTab({
             <div style={{ padding: '8px 14px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, fontSize: '0.76rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 800, color: 'var(--text-primary)' }}>
-                  📋 Entries: {regularEntries.length}{regularEntries.length !== entries.length ? ` of ${entries.length}` : ''}
+                  📋 Entries: {displayEntries.length}{displayEntries.length !== entries.length ? ` of ${entries.length}` : ''}
                 </span>
                 <span style={{ fontWeight: 700, color: 'var(--green)' }}>
                   🟢 IN: {filteredStats.inCount} ({fmtRs(filteredStats.inSum)})
@@ -1154,17 +1170,58 @@ export default function WholesaleDayBookTab({
                 <span style={{ fontWeight: 700, color: 'var(--red)' }}>
                   🔴 OUT: {filteredStats.outCount} ({fmtRs(filteredStats.outSum)})
                 </span>
-                {crossPairsList.length > 0 && (
+                {isAsRecorded ? (
+                  <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#6366f1', background: 'rgba(99,102,241,0.14)', border: '1px solid rgba(99,102,241,0.35)', padding: '2px 8px', borderRadius: 99 }}>
+                    📖 Register Tally — As Recorded (Cross Inline)
+                  </span>
+                ) : crossPairsList.length > 0 ? (
                   <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#6366f1', background: 'rgba(99,102,241,0.12)', padding: '2px 8px', borderRadius: 99 }}>
                     🔁 {crossPairsList.length} Cross Pairs neeche
                   </span>
-                )}
+                ) : null}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                {!isDayClosed && layoutMode === 'list' && regularEntries.length > 1 && (
+                {!isDayClosed && !showSideBySide && displayEntries.length > 1 && (
                   <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', fontWeight: 600 }}>
                     ⠿ Row drag kar ke tarteeb badlein
                   </span>
+                )}
+                {isAsRecorded && dirFilter === 'all' && (
+                  <div style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(99,102,241,0.4)' }}>
+                    <button
+                      type="button"
+                      onClick={() => setAsRecordedSubLayout('list')}
+                      style={{
+                        padding: '3px 8px',
+                        border: 'none',
+                        fontSize: '0.69rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        background: asRecordedSubLayout === 'list' ? '#6366f1' : 'var(--bg-surface)',
+                        color: asRecordedSubLayout === 'list' ? '#fff' : '#6366f1'
+                      }}
+                      title="Tamam lines 1, 2, 3 sequential order mein dekhein"
+                    >
+                      ☰ Line-by-Line
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAsRecordedSubLayout('side_by_side')}
+                      style={{
+                        padding: '3px 8px',
+                        border: 'none',
+                        borderLeft: '1px solid rgba(99,102,241,0.35)',
+                        fontSize: '0.69rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        background: asRecordedSubLayout === 'side_by_side' ? '#6366f1' : 'var(--bg-surface)',
+                        color: asRecordedSubLayout === 'side_by_side' ? '#fff' : '#6366f1'
+                      }}
+                      title="IN aur OUT columns side-by-side (Cross inline)"
+                    >
+                      ◫ IN | OUT
+                    </button>
+                  </div>
                 )}
                 <div style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border)' }}>
                   <button
@@ -1179,7 +1236,7 @@ export default function WholesaleDayBookTab({
                       background: layoutMode === 'side_by_side' ? 'var(--brand)' : 'var(--bg-surface)',
                       color: layoutMode === 'side_by_side' ? '#fff' : 'var(--text-secondary)'
                     }}
-                    title="IN (Left) aur OUT (Right) side-by-side dekhein"
+                    title="IN (Left) aur OUT (Right) side-by-side dekhein (Cross neeche)"
                   >
                     ◫ Side-by-Side (IN | OUT)
                   </button>
@@ -1196,17 +1253,34 @@ export default function WholesaleDayBookTab({
                       background: layoutMode === 'list' ? 'var(--brand)' : 'var(--bg-surface)',
                       color: layoutMode === 'list' ? '#fff' : 'var(--text-secondary)'
                     }}
-                    title="Classic single table list view (drag reorder ke liye)"
+                    title="Classic single table list view (Cross neeche)"
                   >
                     ☰ List View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLayoutMode('as_recorded')}
+                    style={{
+                      padding: '4px 10px',
+                      border: 'none',
+                      borderLeft: '1px solid var(--border)',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      background: isAsRecorded ? '#6366f1' : 'var(--bg-surface)',
+                      color: isAsRecorded ? '#fff' : 'var(--text-secondary)'
+                    }}
+                    title="Register se tally karne ke liye tamam entries (Cross samait) exact recorded line-wise order mein dekhein"
+                  >
+                    📖 As Recorded
                   </button>
                 </div>
               </div>
             </div>
 
-            {layoutMode === 'side_by_side' && dirFilter === 'all' ? (() => {
-              const sideInRows = regularEntries.filter((e) => e.direction !== 'out')
-              const sideOutRows = regularEntries.filter((e) => e.direction === 'out')
+            {showSideBySide ? (() => {
+              const sideInRows = displayEntries.filter((e) => e.direction !== 'out')
+              const sideOutRows = displayEntries.filter((e) => e.direction === 'out')
               const renderSideColumn = (rows, sideDir) => {
                 const isOutCol = sideDir === 'out'
                 const colTotal = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0)
@@ -1289,6 +1363,11 @@ export default function WholesaleDayBookTab({
                                           title={e.cross_counterpart_name ? `Cross ${isOutCol ? '← From' : '→ To'}: ${e.cross_counterpart_name}` : 'Cross Linked'}
                                         >
                                           🔁 Cross{e.cross_counterpart_name ? ` ${isOutCol ? '←' : '→'} ${e.cross_counterpart_name.slice(0, 15)}` : ''}
+                                        </span>
+                                      )}
+                                      {e.cross_pair_id && e.cross_slip_missing && slipPhotos.length === 0 && (
+                                        <span style={{ padding: '1px 6px', borderRadius: 6, fontSize: '0.62rem', fontWeight: 800, background: 'rgba(245,158,11,0.16)', color: '#d97706' }}>
+                                          ⚠️ Slip Missing
                                         </span>
                                       )}
                                     </div>
@@ -1408,9 +1487,9 @@ export default function WholesaleDayBookTab({
                     <th style={{ padding: '10px 8px', width: 32, textAlign: 'center' }}>
                       <input
                         type="checkbox"
-                        checked={regularEntries.length > 0 && regularEntries.every((x) => selectedEntryIds.has(x.id))}
+                        checked={displayEntries.length > 0 && displayEntries.every((x) => selectedEntryIds.has(x.id))}
                         onChange={(ev) => {
-                          if (ev.target.checked) setSelectedEntryIds(new Set(regularEntries.map((x) => x.id)))
+                          if (ev.target.checked) setSelectedEntryIds(new Set(displayEntries.map((x) => x.id)))
                           else setSelectedEntryIds(new Set())
                         }}
                         title="Select all visible entries for Bulk Move / Delete"
@@ -1428,17 +1507,17 @@ export default function WholesaleDayBookTab({
                   </tr>
                 </thead>
                 <tbody>
-                  {regularEntries.length === 0 ? (
+                  {displayEntries.length === 0 ? (
                     <tr>
                       <td colSpan={10} style={{ padding: 34, textAlign: 'center', color: 'var(--text-muted)' }}>
-                        {crossPairsList.length > 0
+                        {!isAsRecorded && crossPairsList.length > 0
                           ? 'Baaqi tamam entries neeche Cross Entries section mein move ho chuki hain.'
                           : 'Is date par koi Day Book IN / OUT entry nahi hai.'}
                       </td>
                     </tr>
                   ) : (
-                    regularEntries.map((e, idx) => {
-                      const serialNo = sortOrder === 'asc' ? idx + 1 : regularEntries.length - idx
+                    displayEntries.map((e, idx) => {
+                      const serialNo = sortOrder === 'asc' ? idx + 1 : displayEntries.length - idx
                       const regRank = lineRankById.get(e.id)
                       const linkedParty = e.party_id ? partyByIdMap.get(Number(e.party_id)) : null
                       const partyBalBadge = linkedParty ? formatBalanceBadge(linkedParty.net_balance) : null
@@ -1451,7 +1530,7 @@ export default function WholesaleDayBookTab({
                             : { bg: 'var(--bg-elevated)', color: 'var(--text-primary)', label: '💵 CASH' }
                       const isDragging = draggingId === e.id
                       const isDragOver = dragOverId === e.id && draggingId !== e.id
-                      const canReorder = !isDayClosed && regularEntries.length > 1
+                      const canReorder = !isDayClosed && displayEntries.length > 1
                       const isRowChecked = selectedEntryIds.has(e.id)
                       return (
                         <tr
@@ -1479,7 +1558,7 @@ export default function WholesaleDayBookTab({
                             setDraggingId(null)
                             setDragOverId(null)
                             if (!srcId || srcId === e.id) return
-                            const fromIdx = regularEntries.findIndex((x) => x.id === srcId)
+                            const fromIdx = displayEntries.findIndex((x) => x.id === srcId)
                             const toIdx = idx
                             moveVisibleRow(fromIdx, toIdx)
                           }}
@@ -1489,7 +1568,7 @@ export default function WholesaleDayBookTab({
                           }}
                           style={{
                             borderTop: isDragOver ? '2.5px solid #8b5cf6' : '1px solid var(--border)',
-                            background: isDragOver ? 'rgba(139,92,246,0.09)' : isRowChecked ? 'rgba(99,102,241,0.07)' : isDragging ? 'rgba(139,92,246,0.05)' : undefined,
+                            background: isDragOver ? 'rgba(139,92,246,0.09)' : isRowChecked ? 'rgba(99,102,241,0.07)' : isDragging ? 'rgba(139,92,246,0.05)' : (e.cross_pair_id ? 'rgba(99,102,241,0.045)' : undefined),
                             opacity: isDragging ? 0.55 : 1,
                             fontSize: '0.82rem',
                             transition: 'background 0.12s ease'
@@ -1548,12 +1627,12 @@ export default function WholesaleDayBookTab({
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={idx === regularEntries.length - 1}
+                                    disabled={idx === displayEntries.length - 1}
                                     onClick={() => moveVisibleRow(idx, idx + 1)}
                                     title="1 line neeche karein"
                                     style={{
                                       border: 'none', background: 'transparent', padding: '0 2px', fontSize: '0.56rem',
-                                      cursor: idx === regularEntries.length - 1 ? 'default' : 'pointer', opacity: idx === regularEntries.length - 1 ? 0.25 : 0.7, color: 'var(--text-secondary)', lineHeight: 1
+                                      cursor: idx === displayEntries.length - 1 ? 'default' : 'pointer', opacity: idx === displayEntries.length - 1 ? 0.25 : 0.7, color: 'var(--text-secondary)', lineHeight: 1
                                     }}
                                   >
                                     ▼
@@ -1649,7 +1728,16 @@ export default function WholesaleDayBookTab({
                               const slipPhotos = Array.isArray(e.all_photos) && e.all_photos.length > 0
                                 ? e.all_photos
                                 : (e.photo_url ? [e.photo_url] : [])
-                              if (slipPhotos.length === 0) return '—'
+                              if (slipPhotos.length === 0) {
+                                if (e.cross_pair_id && e.cross_slip_missing) {
+                                  return (
+                                    <span style={{ padding: '2px 6px', borderRadius: 8, fontSize: '0.64rem', fontWeight: 800, background: 'rgba(245,158,11,0.16)', color: '#d97706', whiteSpace: 'nowrap' }}>
+                                      ⚠️ Missing
+                                    </span>
+                                  )
+                                }
+                                return '—'
+                              }
                               return (
                                 <button
                                   type="button"
@@ -1726,8 +1814,8 @@ export default function WholesaleDayBookTab({
           </div>
           )}
 
-          {/* Dedicated Bottom Section: 🔁 Marked Cross Entries (Hidden from regular IN|OUT list above) */}
-          {(crossPairsList.length > 0 || modeFilter === 'cross') && (
+          {/* Dedicated Bottom Section: 🔁 Marked Cross Entries (Hidden in As-Recorded Register Tally mode!) */}
+          {((!isAsRecorded && crossPairsList.length > 0) || modeFilter === 'cross') && (
             <div
               style={{
                 marginTop: modeFilter === 'cross' ? 0 : 14,

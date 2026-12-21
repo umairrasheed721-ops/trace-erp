@@ -201,6 +201,12 @@ export default function WholesaleMobileApp({
   const [billSearch, setBillSearch] = useState('')
   const [billVerifyFilter, setBillVerifyFilter] = useState('all') // 'all' | 'pending' | 'verified'
   const [dbDirFilter, setDbDirFilter] = useState('all') // 'all' | 'in' | 'out' | 'cash' | 'online'
+  const [dbAsRecorded, setDbAsRecorded] = useState(() => {
+    try { return localStorage.getItem('trace_ws_mobile_db_as_recorded') === '1' } catch (_) { return false }
+  })
+  useEffect(() => {
+    try { localStorage.setItem('trace_ws_mobile_db_as_recorded', dbAsRecorded ? '1' : '0') } catch (_) {}
+  }, [dbAsRecorded])
   const [dbSearch, setDbSearch] = useState('')
   const [editingDbEntry, setEditingDbEntry] = useState(null)
   const [editingDbMode, setEditingDbMode] = useState('edit') // 'edit' | 'duplicate'
@@ -343,7 +349,7 @@ export default function WholesaleMobileApp({
   const daybookEntries = useMemo(() => {
     const list = Array.isArray(daybookData?.entries) ? daybookData.entries : []
     return list.filter((e) => {
-      if (e.cross_pair_id) return false // Cross-marked entries show in dedicated bottom Cross section!
+      if (!dbAsRecorded && e.cross_pair_id) return false // Cross-marked entries show in dedicated bottom Cross section unless As Recorded tally mode is active!
       if (dbDirFilter === 'in' && e.direction !== 'in') return false
       if (dbDirFilter === 'out' && e.direction !== 'out') return false
       if (dbDirFilter === 'cash' && e.payment_mode !== 'cash') return false
@@ -353,7 +359,7 @@ export default function WholesaleMobileApp({
       }
       return true
     })
-  }, [daybookData, dbDirFilter, dbSearch])
+  }, [daybookData, dbDirFilter, dbSearch, dbAsRecorded])
 
   const mobileCrossPairs = useMemo(() => {
     if (dbDirFilter === 'cash') return []
@@ -2141,7 +2147,47 @@ export default function WholesaleMobileApp({
                   {f.label}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => setDbAsRecorded((v) => !v)}
+                style={{
+                  flexShrink: 0,
+                  padding: '6px 12px',
+                  borderRadius: 99,
+                  border: `1px solid ${dbAsRecorded ? '#6366f1' : 'rgba(99,102,241,0.4)'}`,
+                  background: dbAsRecorded ? '#6366f1' : 'rgba(99,102,241,0.08)',
+                  color: dbAsRecorded ? '#fff' : '#6366f1',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: 'pointer'
+                }}
+                title="Tamam entries (Cross samait) exact register recorded order mein dekhein"
+              >
+                📖 As Recorded
+              </button>
             </div>
+
+            {dbAsRecorded && (
+              <div style={{
+                padding: '7px 10px',
+                borderRadius: 10,
+                background: 'rgba(99,102,241,0.10)',
+                border: '1px solid rgba(99,102,241,0.35)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                color: '#6366f1'
+              }}>
+                <span>📖 Register Order (Cross Inline) • {daybookEntries.length} lines</span>
+                <span style={{ fontFamily: 'monospace' }}>
+                  IN: {fmtRs(daybookEntries.filter((x) => x.direction !== 'out').reduce((s, x) => s + (Number(x.amount) || 0), 0))} • OUT: {fmtRs(daybookEntries.filter((x) => x.direction === 'out').reduce((s, x) => s + (Number(x.amount) || 0), 0))}
+                </span>
+              </div>
+            )}
 
             {/* Mobile Bulk Select -> Move to Date / Bulk Delete Bar */}
             {daybookEntries.length > 0 && (
@@ -2288,7 +2334,7 @@ export default function WholesaleMobileApp({
                         />
                         <div style={{ minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)' }}>#{e.seq_no || idx + 1}</span>
+                            <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)' }}>#{dbAsRecorded ? idx + 1 : (e.seq_no || idx + 1)}</span>
                             <span
                               style={{
                                 fontSize: '0.65rem',
@@ -2313,6 +2359,20 @@ export default function WholesaleMobileApp({
                                 }}
                               >
                                 🔁 Cross{e.cross_counterpart_name ? ` ${isOut ? '←' : '→'} ${e.cross_counterpart_name.slice(0, 14)}` : ''}
+                              </span>
+                            )}
+                            {e.cross_pair_id && e.cross_slip_missing && !(Array.isArray(e.all_photos) && e.all_photos.length > 0) && !e.photo_url && (
+                              <span
+                                style={{
+                                  fontSize: '0.62rem',
+                                  fontWeight: 800,
+                                  padding: '2px 7px',
+                                  borderRadius: 99,
+                                  background: 'rgba(245,158,11,0.16)',
+                                  color: '#d97706'
+                                }}
+                              >
+                                ⚠️ Slip Missing
                               </span>
                             )}
                           </div>
@@ -2448,8 +2508,8 @@ export default function WholesaleMobileApp({
               })
             )}
 
-            {/* Mobile Dedicated Bottom Section: 🔁 Cross Entries */}
-            {mobileCrossPairs.length > 0 && (
+            {/* Mobile Dedicated Bottom Section: 🔁 Cross Entries (Hidden when As Recorded register order is ON) */}
+            {!dbAsRecorded && mobileCrossPairs.length > 0 && (
               <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{
                   padding: '8px 12px',
