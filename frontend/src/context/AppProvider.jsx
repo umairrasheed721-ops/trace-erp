@@ -13,7 +13,14 @@ export default function AppProvider({ children }) {
   const [user, setUser] = useState(() => {
     try { return JSON.parse(localStorage.getItem('trace_user')) } catch(e) { return null }
   })
-  const [permissions, setPermissions] = useState([])
+  const [permissions, setPermissions] = useState(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem('trace_permissions'))
+      return Array.isArray(cached) ? cached : []
+    } catch (_) {
+      return []
+    }
+  })
   const [syncHistory, setSyncHistory] = useState([])
   const [isFocusMode, setIsFocusMode] = useState(() => localStorage.getItem('trace_focus_mode') === 'true')
 
@@ -34,6 +41,7 @@ export default function AppProvider({ children }) {
   const logout = () => {
     localStorage.removeItem('trace_token')
     localStorage.removeItem('trace_user')
+    localStorage.removeItem('trace_permissions')
     try {
       sessionStorage.removeItem('command_center_filters')
     } catch (_) {}
@@ -64,12 +72,16 @@ export default function AppProvider({ children }) {
     fetch('/api/users/permissions', {
       headers: { 'Authorization': `Bearer ${token}` }
     })
-      .then(r => r.json())
+      .then(r => (r.ok ? r.json() : null))
       .then(data => {
-        if (Array.isArray(data)) setPermissions(data)
-        else setPermissions([])
+        if (Array.isArray(data)) {
+          setPermissions(data)
+          try { localStorage.setItem('trace_permissions', JSON.stringify(data)) } catch (_) {}
+        }
       })
-      .catch(() => setPermissions([]))
+      .catch(() => {
+        // Keep cached permissions intact when offline (read-only PWA basement mode)
+      })
   }
 
   const fetchSyncHistory = () => {

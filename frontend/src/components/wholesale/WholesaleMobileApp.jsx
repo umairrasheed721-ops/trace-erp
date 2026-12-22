@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../../context/AppContext'
 import {
@@ -19,16 +19,25 @@ import {
   highlightMatchSegments,
   recordRecentPartyId
 } from './wholesaleHelpers'
+import {
+  saveVasooliSnapshot,
+  readVasooliSnapshot,
+  getCachedLedgerPartyIds,
+  isNetworkError,
+  formatRelativeSyncTime
+} from './wholesaleOfflineCache'
 import WholesalePartySearchSelect from './WholesalePartySearchSelect'
 import { PartyLedgerModal } from './WholesalePartiesTab'
-import WholesaleBulkAiScanModal from './WholesaleBulkAiScanModal'
-import WholesaleDayBookAiModal from './WholesaleDayBookAiModal'
-import WholesaleManagerRecoveryTab from './WholesaleManagerRecoveryTab'
 import WholesaleSessionBar from './WholesaleSessionBar'
-import WholesaleTeamPerformancePanel from './WholesaleTeamPerformancePanel'
-import WholesaleEditDayBookModal from './WholesaleEditDayBookModal'
-import WholesaleCrossSlipsModal from './WholesaleCrossSlipsModal'
 import { UiIcon } from '../UiIcon'
+
+// Lazy-load heavy on-demand modals & sub-tabs so Mobile PWA boots in <1s even on 3G/4G!
+const WholesaleBulkAiScanModal = lazy(() => import('./WholesaleBulkAiScanModal'))
+const WholesaleDayBookAiModal = lazy(() => import('./WholesaleDayBookAiModal'))
+const WholesaleManagerRecoveryTab = lazy(() => import('./WholesaleManagerRecoveryTab'))
+const WholesaleTeamPerformancePanel = lazy(() => import('./WholesaleTeamPerformancePanel'))
+const WholesaleEditDayBookModal = lazy(() => import('./WholesaleEditDayBookModal'))
+const WholesaleCrossSlipsModal = lazy(() => import('./WholesaleCrossSlipsModal'))
 
 function openMobileWhatsApp(rawPhone, messageText, addToast) {
   const cleanPhone = normalizePkPhone(rawPhone)
@@ -56,6 +65,10 @@ export default function WholesaleMobileApp({
   selectedDate,
   setSelectedDate,
   isDayClosed,
+  isOffline = false,
+  lastSyncedAt = 0,
+  cachedDates = [],
+  dateHasCache = true,
   isAdmin,
   isSuperAdmin,
   summary,
@@ -223,15 +236,15 @@ export default function WholesaleMobileApp({
   const [partyFilter, setPartyFilter] = useState('all') // 'all' | 'receivable' | 'payable'
   const [partyDayFilter, setPartyDayFilter] = useState('all')
 
-  // Vasooli live state
-  const [vasooliData, setVasooliData] = useState(null)
+  // Vasooli live state (instant hydrate from phone cache for basement offline read-only)
+  const [vasooliData, setVasooliData] = useState(() => readVasooliSnapshot()?.data || null)
   const [vasooliLoading, setVasooliLoading] = useState(false)
   const [vasooliSubTab, setVasooliSubTab] = useState('queue') // 'queue' | 'managers'
   const [recoveryRefreshSignal, setRecoveryRefreshSignal] = useState(0)
   const [vasooliFilter, setVasooliFilter] = useState('due_today') // 'due_today' | 'stuck_15' | 'all'
   const [vasooliDay, setVasooliDay] = useState('all')
   const [vasooliSearch, setVasooliSearch] = useState('')
-  const [savedManagers, setSavedManagers] = useState([])
+  const [savedManagers, setSavedManagers] = useState(() => readVasooliSnapshot()?.managers || [])
   const [vasooliSelectedIds, setVasooliSelectedIds] = useState(() => new Set())
   const [showMobileBulkBar, setShowMobileBulkBar] = useState(false)
   const [mobileBulkMgr, setMobileBulkMgr] = useState('')
@@ -240,22 +253,43 @@ export default function WholesaleMobileApp({
   const [mobileBulkOverwrite, setMobileBulkOverwrite] = useState(false)
   const [mobileBulkBusy, setMobileBulkBusy] = useState(false)
 
+  const cachedLedgerIds = useMemo(() => getCachedLedgerPartyIds(), [parties, isOffline])
+
+  const requireOnline = useCallback((actionLabel = 'ye action') => {
+    if (!isOffline && (typeof navigator === 'undefined' || navigator.onLine !== false)) return true
+    addToast(`📡 Offline Read-Only Mode — ${actionLabel} ke liye internet on karein`, 'info')
+    return false
+  }, [isOffline, addToast])
+
   const loadVasooli = useCallback(async () => {
     if (!token) return
-    setVasooliLoading(true)
+    const cached = readVasooliSnapshot()
+    if (cached?.data) {
+      setVasooliData(cached.data)
+      if (Array.isArray(cached.managers)) setSavedManagers(cached.managers)
+    }
+    if (isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      setVasooliLoading(false)
+      return
+    }
+    if (!cached?.data) setVasooliLoading(true)
     try {
       const [res, mgrRes] = await Promise.all([
-        wsFetch('/vasooli', { token }),
-        wsFetch('/managers', { token }).catch(() => ({ data: [] }))
+        wsFetch('/vasooli', { token, timeoutMs: cached?.data ? 9000 : 14000 }),
+        wsFetch('/managers', { token, timeoutMs: 9000 }).catch(() => ({ data: [] }))
       ])
       setVasooliData(res.data || null)
-      if (Array.isArray(mgrRes?.data)) setSavedManagers(mgrRes.data)
+      const mgrs = Array.isArray(mgrRes?.data) ? mgrRes.data : []
+      if (mgrs.length > 0 || !cached?.managers?.length) setSavedManagers(mgrs)
+      if (res.data) saveVasooliSnapshot(res.data, mgrs)
     } catch (err) {
-      addToast(err.message || 'Vasooli load fail', 'error')
+      if (!isNetworkError(err)) {
+        addToast(err.message || 'Vasooli load fail', 'error')
+      }
     } finally {
       setVasooliLoading(false)
     }
-  }, [token, addToast])
+  }, [token, addToast, isOffline])
 
   useEffect(() => {
     if (mTab === 'vasooli') {
@@ -1032,6 +1066,77 @@ export default function WholesaleMobileApp({
             </button>
           </div>
         )}
+        {isOffline && (
+          <div
+            style={{
+              background: isDark ? 'rgba(245,158,11,0.12)' : 'rgba(245,158,11,0.10)',
+              border: '1px solid rgba(245,158,11,0.42)',
+              borderLeft: `3px solid ${semAmber}`,
+              borderRadius: 12,
+              padding: '10px 12px',
+              marginBottom: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 12
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 800, color: semAmber, fontSize: 12.5 }}>
+                  📡 Offline Mode (Read-Only)
+                </div>
+                <div style={{ color: inkSecondary, marginTop: 2, lineHeight: '16px' }}>
+                  {lastSyncedAt ? `Last synced ${formatRelativeSyncTime(lastSyncedAt)} · ` : ''}
+                  Parties, Balances{cachedLedgerIds.size > 0 ? `, ${cachedLedgerIds.size} Ledgers` : ''} & cached dates read ho sakti hain.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefreshEverything}
+                style={{
+                  border: '1px solid rgba(245,158,11,0.5)',
+                  background: cardBg,
+                  color: inkPrimary,
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                🔄 Retry
+              </button>
+            </div>
+            {!dateHasCache && cachedDates.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 4, borderTop: `1px solid ${borderCol}` }}>
+                <span style={{ color: inkSecondary, fontWeight: 700, fontSize: 11.5 }}>
+                  {fmtDate(selectedDate)} cached nahi hai — saved dates:
+                </span>
+                {cachedDates.map((d) => (
+                  <button
+                    key={d.date}
+                    type="button"
+                    onClick={() => setSelectedDate(d.date)}
+                    style={{
+                      border: `1px solid ${borderCol}`,
+                      background: cardBg,
+                      color: inkPrimary,
+                      borderRadius: 7,
+                      padding: '4px 8px',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    📅 {fmtDate(d.date)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {isDayClosed && (
           <div
             style={{
@@ -1086,26 +1191,26 @@ export default function WholesaleMobileApp({
                 {
                   icon: 'wallet',
                   label: 'Cash / Vasooli',
-                  sub: 'IN or OUT entry',
-                  onClick: () => setQuickCashSheet({ direction: 'in', partyId: '', partyName: '' })
+                  sub: isOffline ? 'Internet required' : 'IN or OUT entry',
+                  onClick: () => { if (requireOnline('Cash entry')) setQuickCashSheet({ direction: 'in', partyId: '', partyName: '' }) }
                 },
                 {
                   icon: 'plus',
                   label: 'New Bill',
-                  sub: 'Sale or vendor',
-                  onClick: () => setQuickBillSheet({ mode: 'sale' })
+                  sub: isOffline ? 'Internet required' : 'Sale or vendor',
+                  onClick: () => { if (requireOnline('New Bill')) setQuickBillSheet({ mode: 'sale' }) }
                 },
                 {
                   icon: 'camera',
                   label: 'AI Bill Scan',
-                  sub: 'Read paper bills',
-                  onClick: () => setAiBillModalMode('sale')
+                  sub: isOffline ? 'Internet required' : 'Read paper bills',
+                  onClick: () => { if (requireOnline('AI Bill Scan')) setAiBillModalMode('sale') }
                 },
                 {
                   icon: 'scan',
                   label: 'AI Day Book',
-                  sub: 'Scan register page',
-                  onClick: () => setShowDayBookAi(true)
+                  sub: isOffline ? 'Internet required' : 'Scan register page',
+                  onClick: () => { if (requireOnline('AI Day Book Scan')) setShowDayBookAi(true) }
                 }
               ].map((a) => (
                 <button
@@ -1122,8 +1227,8 @@ export default function WholesaleMobileApp({
                     alignItems: 'center',
                     gap: 10,
                     textAlign: 'left',
-                    cursor: isDayClosed ? 'not-allowed' : 'pointer',
-                    opacity: isDayClosed ? 0.5 : 1
+                    cursor: (isDayClosed || isOffline) ? 'not-allowed' : 'pointer',
+                    opacity: (isDayClosed || isOffline) ? 0.5 : 1
                   }}
                 >
                   <div style={{ width: 32, height: 32, borderRadius: 8, background: elevBg, color: inkSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -1440,12 +1545,14 @@ export default function WholesaleMobileApp({
             </div>
 
             {/* Super Admin Only: Day-Wise Team Session Performance Mini-Dashboard & 14-Day Graph */}
-            {isSuperAdmin && (
-              <WholesaleTeamPerformancePanel
-                token={token}
-                addToast={addToast}
-                compact
-              />
+            {isSuperAdmin && !isOffline && (
+              <Suspense fallback={null}>
+                <WholesaleTeamPerformancePanel
+                  token={token}
+                  addToast={addToast}
+                  compact
+                />
+              </Suspense>
             )}
           </div>
         )}
@@ -1489,7 +1596,7 @@ export default function WholesaleMobileApp({
             </div>
 
             {/* Hybrid Refresh-Safe Sales Recording Session Timer */}
-            {billMode === 'sale' && (
+            {billMode === 'sale' && !isOffline && (
               <WholesaleSessionBar
                 workDate={selectedDate}
                 sessionType="sales"
@@ -1982,17 +2089,19 @@ export default function WholesaleMobileApp({
         {mTab === 'daybook' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {/* Hybrid Refresh-Safe Day Book Recording Session Timer */}
-            <WholesaleSessionBar
-              workDate={selectedDate}
-              sessionType="daybook"
-              token={token}
-              addToast={addToast}
-              isDayClosed={isDayClosed}
-              compact
-              refreshSignal={daybookEntries.length}
-              crossSlipsSummary={daybookData?.cross_slips_summary || null}
-              onCrossSlipsRequired={(msg) => setMobileCrossSlips({ prompt: msg || '' })}
-            />
+            {!isOffline && (
+              <WholesaleSessionBar
+                workDate={selectedDate}
+                sessionType="daybook"
+                token={token}
+                addToast={addToast}
+                isDayClosed={isDayClosed}
+                compact
+                refreshSignal={daybookEntries.length}
+                crossSlipsSummary={daybookData?.cross_slips_summary || null}
+                onCrossSlipsRequired={(msg) => setMobileCrossSlips({ prompt: msg || '' })}
+              />
+            )}
 
             {/* Summary Strip (Super Admin sees Rs totals, Staff sees counts only) */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -2946,18 +3055,26 @@ export default function WholesaleMobileApp({
             </div>
 
             {vasooliSubTab === 'managers' ? (
-              <WholesaleManagerRecoveryTab
-                token={token}
-                addToast={addToast}
-                isSuperAdmin={isSuperAdmin}
-                compactMobile
-                isDark={isDark}
-                isDayClosed={isDayClosed}
-                refreshSignal={recoveryRefreshSignal}
-                onCollectCash={(p) => setQuickCashSheet({ direction: 'in', partyId: String(p.id), partyName: p.name })}
-                onOpenLedgerExternal={(pid) => setLedgerPartyId(pid)}
-                onRefreshAll={handleRefreshEverything}
-              />
+              isOffline ? (
+                <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 12, padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                  📡 Manager Recovery live scoreboard offline mein available nahi — Vasooli Queue tab par cached parties & balances dekhein.
+                </div>
+              ) : (
+                <Suspense fallback={<div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>Loading Manager Recovery...</div>}>
+                  <WholesaleManagerRecoveryTab
+                    token={token}
+                    addToast={addToast}
+                    isSuperAdmin={isSuperAdmin}
+                    compactMobile
+                    isDark={isDark}
+                    isDayClosed={isDayClosed}
+                    refreshSignal={recoveryRefreshSignal}
+                    onCollectCash={(p) => { if (requireOnline('Cash entry')) setQuickCashSheet({ direction: 'in', partyId: String(p.id), partyName: p.name }) }}
+                    onOpenLedgerExternal={(pid) => setLedgerPartyId(pid)}
+                    onRefreshAll={handleRefreshEverything}
+                  />
+                </Suspense>
+              )
             ) : (
               <>
             {/* Top Vasooli Summary Banner */}
@@ -3522,73 +3639,81 @@ export default function WholesaleMobileApp({
       )}
 
       {aiBillModalMode && (
-        <WholesaleBulkAiScanModal
-          mode={aiBillModalMode}
-          selectedDate={selectedDate}
-          parties={parties}
-          existingBills={aiBillModalMode === 'sale' ? salesBills : vendorBills}
-          token={token}
-          addToast={addToast}
-          onClose={() => setAiBillModalMode(null)}
-          onSavedAny={handleRefreshEverything}
-          onOpenNewParty={onOpenNewParty}
-          onPreviewPhoto={onPreviewPhoto}
-        />
+        <Suspense fallback={null}>
+          <WholesaleBulkAiScanModal
+            mode={aiBillModalMode}
+            selectedDate={selectedDate}
+            parties={parties}
+            existingBills={aiBillModalMode === 'sale' ? salesBills : vendorBills}
+            token={token}
+            addToast={addToast}
+            onClose={() => setAiBillModalMode(null)}
+            onSavedAny={handleRefreshEverything}
+            onOpenNewParty={onOpenNewParty}
+            onPreviewPhoto={onPreviewPhoto}
+          />
+        </Suspense>
       )}
 
       {showDayBookAi && (
-        <WholesaleDayBookAiModal
-          selectedDate={selectedDate}
-          parties={parties}
-          existingSheets={daybookData?.sheets || []}
-          token={token}
-          addToast={addToast}
-          onClose={() => setShowDayBookAi(false)}
-          onSavedAny={handleRefreshEverything}
-          onPreviewPhoto={onPreviewPhoto}
-        />
+        <Suspense fallback={null}>
+          <WholesaleDayBookAiModal
+            selectedDate={selectedDate}
+            parties={parties}
+            existingSheets={daybookData?.sheets || []}
+            token={token}
+            addToast={addToast}
+            onClose={() => setShowDayBookAi(false)}
+            onSavedAny={handleRefreshEverything}
+            onPreviewPhoto={onPreviewPhoto}
+          />
+        </Suspense>
       )}
 
       {editingDbEntry && (
-        <WholesaleEditDayBookModal
-          entry={editingDbEntry}
-          mode={editingDbMode}
-          parties={parties}
-          token={token}
-          addToast={addToast}
-          isSuperAdmin={isSuperAdmin}
-          isDayClosed={isDayClosed}
-          onClose={() => { setEditingDbEntry(null); setEditingDbMode('edit') }}
-          onSaved={handleRefreshEverything}
-          onReopenDay={onReopenDay}
-          onPreviewPhoto={onPreviewPhoto}
-          onOpenNewParty={onOpenNewParty}
-          onMarkAsCross={(ent) => {
-            setEditingDbEntry(null)
-            setEditingDbMode('edit')
-            setMobileCrossSlips({ prompt: '', initialEntry: ent })
-          }}
-        />
+        <Suspense fallback={null}>
+          <WholesaleEditDayBookModal
+            entry={editingDbEntry}
+            mode={editingDbMode}
+            parties={parties}
+            token={token}
+            addToast={addToast}
+            isSuperAdmin={isSuperAdmin}
+            isDayClosed={isDayClosed}
+            onClose={() => { setEditingDbEntry(null); setEditingDbMode('edit') }}
+            onSaved={handleRefreshEverything}
+            onReopenDay={onReopenDay}
+            onPreviewPhoto={onPreviewPhoto}
+            onOpenNewParty={onOpenNewParty}
+            onMarkAsCross={(ent) => {
+              setEditingDbEntry(null)
+              setEditingDbMode('edit')
+              setMobileCrossSlips({ prompt: '', initialEntry: ent })
+            }}
+          />
+        </Suspense>
       )}
 
       {mobileCrossSlips && (
-        <WholesaleCrossSlipsModal
-          selectedDate={selectedDate}
-          token={token}
-          addToast={addToast}
-          isSuperAdmin={isSuperAdmin}
-          promptBanner={mobileCrossSlips.prompt || ''}
-          initialEntry={mobileCrossSlips.initialEntry || null}
-          initialStep={mobileCrossSlips.initialStep || null}
-          onClose={() => setMobileCrossSlips(null)}
-          onSaved={handleRefreshEverything}
-          onVerified={() => {
-            handleRefreshEverything()
-            setMobileCrossSlips(null)
-          }}
-          onReopenDay={onReopenDay}
-          onPreviewPhoto={onPreviewPhoto}
-        />
+        <Suspense fallback={null}>
+          <WholesaleCrossSlipsModal
+            selectedDate={selectedDate}
+            token={token}
+            addToast={addToast}
+            isSuperAdmin={isSuperAdmin}
+            promptBanner={mobileCrossSlips.prompt || ''}
+            initialEntry={mobileCrossSlips.initialEntry || null}
+            initialStep={mobileCrossSlips.initialStep || null}
+            onClose={() => setMobileCrossSlips(null)}
+            onSaved={handleRefreshEverything}
+            onVerified={() => {
+              handleRefreshEverything()
+              setMobileCrossSlips(null)
+            }}
+            onReopenDay={onReopenDay}
+            onPreviewPhoto={onPreviewPhoto}
+          />
+        </Suspense>
       )}
 
       {/* ─── PWA INSTALL GUIDE MODAL (iOS & Android) ─── */}

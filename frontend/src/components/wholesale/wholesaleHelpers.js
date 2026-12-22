@@ -254,22 +254,49 @@ export function printHtmlDocument(title, bodyHtml) {
   win.document.close()
 }
 
-export async function wsFetch(path, { method = 'GET', body, token } = {}) {
+export async function wsFetch(path, { method = 'GET', body, token, timeoutMs = 0 } = {}) {
+  const upperMethod = String(method || 'GET').toUpperCase()
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const err = new Error(
+      upperMethod === 'GET'
+        ? 'Internet off hai — offline cached data show ho raha hai'
+        : '📡 Offline Read-Only Mode — save ya edit karne ke liye internet on karein'
+    )
+    err.isNetworkError = true
+    throw err
+  }
   const headers = {
     Authorization: `Bearer ${token || localStorage.getItem('trace_token') || ''}`
   }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
-  const res = await fetch(`/api/wholesale${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined
-  })
+  const controller = timeoutMs > 0 && typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
+  let res
+  try {
+    res = await fetch(`/api/wholesale${path}`, {
+      method: upperMethod,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(controller ? { signal: controller.signal } : {})
+    })
+  } catch (fetchErr) {
+    const err = new Error(
+      fetchErr?.name === 'AbortError'
+        ? 'Network timed out — offline cached view active'
+        : (fetchErr?.message || 'Network error')
+    )
+    err.isNetworkError = true
+    throw err
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
   const json = await res.json().catch(() => ({}))
   if (!res.ok || json.success === false) {
     const err = new Error(json.message || json.error || `Request failed (HTTP ${res.status})`)
     if (json.code) err.code = json.code
+    if (res.status === 502 || res.status === 503 || res.status === 504) err.isNetworkError = true
     err.payload = json
     throw err
   }

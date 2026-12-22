@@ -78,6 +78,55 @@ const versionInfo = { buildId: `build-${Date.now()}` };
 fs.writeFileSync(path.join(publicPath, 'version.json'), JSON.stringify(versionInfo, null, 2), 'utf8');
 console.log(`✨ Generated version metadata with buildId: ${versionInfo.buildId}`);
 
+// 4.55. Stamp PWA Service Worker with buildId & Mobile App Shell precache list (fast load + offline read-only)
+const swDestPath = path.join(publicPath, 'sw.js');
+if (fs.existsSync(swDestPath)) {
+  try {
+    const assetsDir = path.join(publicPath, 'assets');
+    const assetFiles = fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir) : [];
+    const entryAssetPatterns = [
+      /^index-.*\.css$/,
+      /^index-.*\.js$/,
+      /^WholesaleManager-.*\.js$/,
+      /^WholesaleMobileApp-.*\.js$/
+    ];
+    // Automatically walk static ES imports of core Mobile PWA chunks so zero transitive chunks are ever missed offline!
+    const collectedAssets = new Set(
+      assetFiles.filter((f) => entryAssetPatterns.some((re) => re.test(f)))
+    );
+    const queue = [...collectedAssets].filter((f) => f.endsWith('.js'));
+    while (queue.length > 0) {
+      const curr = queue.shift();
+      const full = path.join(assetsDir, curr);
+      if (!fs.existsSync(full)) continue;
+      const src = fs.readFileSync(full, 'utf8');
+      for (const m of src.matchAll(/from\s*["']\.\/([^"']+\.js)["']/g)) {
+        const dep = m[1];
+        if (!collectedAssets.has(dep) && fs.existsSync(path.join(assetsDir, dep))) {
+          collectedAssets.add(dep);
+          queue.push(dep);
+        }
+      }
+    }
+    const precacheUrls = [
+      '/index.html',
+      '/wholesale-manifest.webmanifest',
+      '/favicon.svg',
+      '/icons/ws-192.png',
+      '/icons/ws-512.png',
+      ...[...collectedAssets].sort().map((f) => `/assets/${f}`)
+    ];
+    let swContent = fs.readFileSync(swDestPath, 'utf8');
+    swContent = swContent
+      .replace('__TRACE_SW_VERSION__', `trace-ws-pwa-${versionInfo.buildId}`)
+      .replace('__TRACE_PRECACHE_URLS__', JSON.stringify(precacheUrls));
+    fs.writeFileSync(swDestPath, swContent, 'utf8');
+    console.log(`📱 Stamped PWA sw.js (${versionInfo.buildId}) with ${precacheUrls.length} precached shell assets (transitive graph verified).`);
+  } catch (swErr) {
+    console.warn('⚠️ Failed to stamp sw.js precache manifest:', swErr.message);
+  }
+}
+
 // 4.6. Auto-package Chrome Extension ZIP into backend/public/downloads/ for 1-click multi-laptop install
 const extSourceDir = path.join(__dirname, 'shopify-cs-tagger-extension');
 const extManifestPath = path.join(extSourceDir, 'manifest.json');

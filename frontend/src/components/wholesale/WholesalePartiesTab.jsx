@@ -16,6 +16,12 @@ import {
   highlightMatchSegments,
   recordRecentPartyId
 } from './wholesaleHelpers'
+import {
+  savePartyLedgerSnapshot,
+  readPartyLedgerSnapshot,
+  isNetworkError,
+  formatRelativeSyncTime
+} from './wholesaleOfflineCache'
 
 function HighlightMatch({ text, query }) {
   if (!query || !query.trim()) return text
@@ -568,8 +574,10 @@ export function PartyFormModal({ initialParty, defaultType = 'customer', parties
 export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewPhoto, isSuperAdmin = false, onChanged = null }) {
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
-  const [ledger, setLedger] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const initialLedgerSnap = readPartyLedgerSnapshot(partyId)
+  const [ledger, setLedger] = useState(() => initialLedgerSnap?.data || null)
+  const [loading, setLoading] = useState(() => !initialLedgerSnap?.data)
+  const [offlineLedgerMeta, setOfflineLedgerMeta] = useState(null) // { savedAt } | { uncached: true } | null
   const [deletingUid, setDeletingUid] = useState('')
   const [isMobile, setIsMobile] = useState(() => {
     try {
@@ -612,15 +620,50 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
   }
 
   const loadLedger = async () => {
-    setLoading(true)
+    const isUnfiltered = !fromDate && !toDate
+    const cachedSnap = isUnfiltered ? readPartyLedgerSnapshot(partyId) : null
+    if (cachedSnap?.data) {
+      setLedger(cachedSnap.data)
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (cachedSnap?.data) {
+        setOfflineLedgerMeta({ savedAt: cachedSnap.savedAt })
+      } else {
+        setLedger(null)
+        setOfflineLedgerMeta({ uncached: true })
+      }
+      setLoading(false)
+      return
+    }
+
     try {
       const qs = new URLSearchParams()
       if (fromDate) qs.set('from', fromDate)
       if (toDate) qs.set('to', toDate)
-      const res = await wsFetch(`/parties/${partyId}/ledger?${qs.toString()}`, { token })
+      const res = await wsFetch(`/parties/${partyId}/ledger?${qs.toString()}`, {
+        token,
+        timeoutMs: cachedSnap?.data ? 8000 : 14000
+      })
       setLedger(res.data)
+      setOfflineLedgerMeta(null)
+      if (isUnfiltered && res.data) {
+        savePartyLedgerSnapshot(partyId, res.data)
+      }
     } catch (err) {
-      addToast(err.message, 'error')
+      if (isNetworkError(err)) {
+        if (cachedSnap?.data) {
+          setOfflineLedgerMeta({ savedAt: cachedSnap.savedAt })
+        } else {
+          setLedger(null)
+          setOfflineLedgerMeta({ uncached: true })
+        }
+      } else {
+        addToast(err.message, 'error')
+      }
     } finally {
       setLoading(false)
     }
@@ -1130,9 +1173,29 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
             </div>
           )}
 
+          {offlineLedgerMeta && !offlineLedgerMeta.uncached && (
+            <div style={{ padding: '7px 10px', borderRadius: 9, background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', color: '#d97706', fontSize: '0.74rem', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>📡 Offline Snapshot ({formatRelativeSyncTime(offlineLedgerMeta.savedAt)}) — Read-Only</span>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 8px', fontSize: '0.7rem' }} onClick={loadLedger}>🔄</button>
+            </div>
+          )}
+
           {loading ? (
             <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
               Loading Khata Statement...
+            </div>
+          ) : !ledger ? (
+            <div style={{ padding: '36px 18px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem', background: 'var(--bg-surface)', borderRadius: 12, border: '1px solid var(--border)' }}>
+              <div style={{ fontSize: '1.8rem', marginBottom: 8 }}>📡</div>
+              <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 6 }}>
+                Offline — Full Statement Cached Nahi Hai
+              </div>
+              <div>
+                Is party ka net balance Parties list mein mojood hai. Full transaction statement dekhne ke liye internet aane par Retry dabayein (ek baar khulne ke baad phone mein cache ho jayega).
+              </div>
+              <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 14 }} onClick={loadLedger}>
+                🔄 Retry
+              </button>
             </div>
           ) : mobileViewMode === 'table' ? (
             <div style={{ overflowX: 'auto', background: 'var(--bg-surface)', borderRadius: 12, border: '1px solid var(--border)' }}>
@@ -1362,7 +1425,7 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                               </button>
                             )
                           })()}
-                          {canDeleteNonDaybook && (
+                          {canDeleteNonDaybook && !offlineLedgerMeta && (
                             <button
                               type="button"
                               disabled={deletingUid === r.uid}
@@ -1509,8 +1572,25 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
 
         {/* Statement Table */}
         <div style={{ flex: 1, overflowY: 'auto' }}>
+          {offlineLedgerMeta && !offlineLedgerMeta.uncached && (
+            <div style={{ padding: '8px 20px', background: 'rgba(245,158,11,0.12)', borderBottom: '1px solid rgba(245,158,11,0.35)', color: '#d97706', fontSize: '0.78rem', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>📡 Offline Snapshot ({formatRelativeSyncTime(offlineLedgerMeta.savedAt)}) — Read-Only</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={loadLedger}>🔄 Retry</button>
+            </div>
+          )}
           {loading ? (
             <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Khata Statement...</div>
+          ) : !ledger ? (
+            <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+              <div style={{ fontSize: '1.8rem', marginBottom: 8 }}>📡</div>
+              <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 4 }}>
+                Offline — Is Party ka Full Ledger Cached Nahi Hai
+              </div>
+              <div>Signal aane par Retry dabayein (ek baar khulne ke baad automatically cache ho jayega).</div>
+              <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 12 }} onClick={loadLedger}>
+                🔄 Retry
+              </button>
+            </div>
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-elevated)', zIndex: 2 }}>
@@ -1602,7 +1682,7 @@ export function PartyLedgerModal({ partyId, token, addToast, onClose, onPreviewP
                             (r.source === 'daybook' && (/^Bill #/i.test(String(r.ref_no || '')) || /^Bill #\S+\s+—/i.test(String(r.description || ''))))
                           return (
                             <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                              {canDeleteNonDaybook ? (
+                              {canDeleteNonDaybook && !offlineLedgerMeta ? (
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
