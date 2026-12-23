@@ -13,10 +13,12 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
     pickupAddressCode = '',
     pickupAddress = '',
     defaultRemarks = '',
+    defaultOrderType = 'Normal',
     perOrderRemarks = {},
     perOrderPickup = {},
     perOrderCity = {},
     perOrderCod = {},
+    perOrderOrderType = {},
   } = bookingOptions || {};
   let success = 0, failed = 0;
   const failedOrders = [];
@@ -130,6 +132,13 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
               : (pickupAddress || pickupAddressCode || order.pickup_address_code || order.instaworld_pickup_address || ''))
       ).trim();
 
+      const VALID_POSTEX_TYPES = ['Normal', 'Reversed', 'Replacement', 'Overland'];
+      const rawType = Object.prototype.hasOwnProperty.call(perOrderOrderType, idKey) && String(perOrderOrderType[idKey] || '').trim() !== ''
+        ? String(perOrderOrderType[idKey]).trim()
+        : String(defaultOrderType || order.postex_order_type || 'Normal').trim();
+      const resolvedOrderType = VALID_POSTEX_TYPES.find(t => t.toLowerCase() === rawType.toLowerCase())
+        || (rawType.toLowerCase() === 'reverse' ? 'Reversed' : 'Normal');
+
       // 4. API Call (Instaworld courier param intentionally kept as 'TCS' per user instruction)
       let trackingNumber;
       if (courier === 'PostEx') {
@@ -137,6 +146,7 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
           pickupAddressCode: resolvedPickup,
           remarks: resolvedRemarks,
           codAmount: finalCod,
+          orderType: resolvedOrderType,
         });
       } else if (isInstaworld) {
         let apiKey = order.instaworld_key;
@@ -163,9 +173,9 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
       db.prepare(`
         UPDATE orders
         SET tracking_number = ?, courier = ?, delivery_status = 'Booked',
-            city = ?, courier_remarks = ?, pickup_address_code = ?, booked_cod_amount = ?, status_date = datetime('now')
+            city = ?, courier_remarks = ?, pickup_address_code = ?, booked_cod_amount = ?, postex_order_type = ?, status_date = datetime('now')
         WHERE id = ?
-      `).run(trackingNumber, dbCourier, order.city, resolvedRemarks, resolvedPickup, bookedCodToSave, id);
+      `).run(trackingNumber, dbCourier, order.city, resolvedRemarks, resolvedPickup, bookedCodToSave, courier === 'PostEx' ? resolvedOrderType : (order.postex_order_type || 'Normal'), id);
       try {
         const { allocateOrderFifoOnDispatch } = require('../services/poLedgerService');
         allocateOrderFifoOnDispatch(id, 'BulkBook');
@@ -234,10 +244,12 @@ router.post('/book', (req, res) => {
     pickup_address_code = '',
     pickup_address = '',
     default_remarks = '',
+    default_order_type = 'Normal',
     per_order_remarks = {},
     per_order_pickup = {},
     per_order_city = {},
     per_order_cod = {},
+    per_order_order_type = {},
   } = b;
   if (!ids || !ids.length || !courier) return res.status(400).json({ error: 'ids and courier required' });
 
@@ -245,15 +257,17 @@ router.post('/book', (req, res) => {
   const order = db.prepare('SELECT store_id FROM orders WHERE id = ?').get(ids[0]);
   if (!order) return res.status(404).json({ error: 'Order not found' });
 
-  // Spin up background loop with batch + per-order pickup locations, cities, custom COD & courier slip remarks
+  // Spin up background loop with batch + per-order pickup locations, cities, custom COD, order type & courier slip remarks
   processBulkBooking(order.store_id, ids, courier, {
     pickupAddressCode: pickup_address_code,
     pickupAddress: pickup_address,
     defaultRemarks: default_remarks,
+    defaultOrderType: default_order_type,
     perOrderRemarks: per_order_remarks && typeof per_order_remarks === 'object' ? per_order_remarks : {},
     perOrderPickup: per_order_pickup && typeof per_order_pickup === 'object' ? per_order_pickup : {},
     perOrderCity: per_order_city && typeof per_order_city === 'object' ? per_order_city : {},
     perOrderCod: per_order_cod && typeof per_order_cod === 'object' ? per_order_cod : {},
+    perOrderOrderType: per_order_order_type && typeof per_order_order_type === 'object' ? per_order_order_type : {},
   }).catch(console.error);
 
   // Return immediate 202 Accepted

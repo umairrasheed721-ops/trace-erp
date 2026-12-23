@@ -238,10 +238,14 @@ export default function useOrderSave({
     const finalPickup = bookingOverrides.pickupAddressCode !== undefined
       ? String(bookingOverrides.pickupAddressCode || '').trim()
       : String(editingOrder.pickup_address_code || '').trim();
+    const finalOrderType = bookingOverrides.orderType !== undefined
+      ? String(bookingOverrides.orderType || 'Normal').trim()
+      : String(editingOrder.postex_order_type || 'Normal').trim();
 
     const isPrepaid = ['paid', 'partially_paid'].includes(String(editingOrder.payment_status || '').toLowerCase());
     const codLabel = isPrepaid ? 'Rs. 0 (Prepaid Order)' : `Rs. ${Math.round(liveTotal).toLocaleString()} COD`;
     const extraInfo = [
+      !isInsta && finalOrderType ? `Order Type: ${finalOrderType}` : null,
       finalPickup ? `Pickup: ${finalPickup}` : null,
       finalRemarks ? `Slip Remarks: ${finalRemarks}` : null,
     ].filter(Boolean).join('\n');
@@ -257,7 +261,7 @@ export default function useOrderSave({
 
       const payload = isInsta
         ? { account_type: accountType, pickup_address: finalPickup, remarks: finalRemarks }
-        : { pickup_address_code: finalPickup, remarks: finalRemarks };
+        : { pickup_address_code: finalPickup, remarks: finalRemarks, order_type: finalOrderType };
 
       const res = await fetch(endpoint, {
         method: 'POST',

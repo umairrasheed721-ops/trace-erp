@@ -56,13 +56,15 @@ const CourierBooking = React.memo(({
   const [pickupLocations, setPickupLocations] = React.useState([]);
   const [pickupLoading, setPickupLoading] = React.useState(false);
   const [localPickupCode, setLocalPickupCode] = React.useState('');
+  const [localOrderType, setLocalOrderType] = React.useState('Normal');
   const [localRemarks, setLocalRemarks] = React.useState('');
   const [savingDispatchMeta, setSavingDispatchMeta] = React.useState(false);
 
   React.useEffect(() => {
     setLocalRemarks(editingOrder?.courier_remarks || activeStore?.default_courier_remarks || '');
     setLocalPickupCode(editingOrder?.pickup_address_code || activeStore?.postex_pickup_code || '');
-  }, [editingOrder?.id, editingOrder?.courier_remarks, editingOrder?.pickup_address_code, activeStore?.postex_pickup_code, activeStore?.default_courier_remarks]);
+    setLocalOrderType(editingOrder?.postex_order_type || 'Normal');
+  }, [editingOrder?.id, editingOrder?.courier_remarks, editingOrder?.pickup_address_code, editingOrder?.postex_order_type, activeStore?.postex_pickup_code, activeStore?.default_courier_remarks]);
 
   const fetchPickupLocations = React.useCallback(async (forceRefresh = false) => {
     const targetStoreId = activeStore?.id || editingOrder?.store_id;
@@ -544,24 +546,45 @@ const CourierBooking = React.memo(({
                 </div>
 
                 {hasPostex && (
-                  <div>
-                    <label className="eom-label" style={{ fontSize: '0.7rem' }}>PostEx Pickup Location</label>
-                    <select
-                      value={localPickupCode}
-                      onChange={(e) => setLocalPickupCode(e.target.value)}
-                      className="eom-select"
-                      style={{ fontSize: '0.78rem' }}
-                    >
-                      <option value="">— Store / PostEx Account Default —</option>
-                      {pickupLocations.map((loc) => (
-                        <option key={loc.addressCode || loc.address} value={loc.addressCode}>
-                          {formatPickupOptionLabel(loc)}
-                        </option>
-                      ))}
-                      {localPickupCode && !pickupLocations.some(l => l.addressCode === localPickupCode) && (
-                        <option value={localPickupCode}>Code: {localPickupCode}</option>
-                      )}
-                    </select>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 8 }}>
+                    <div>
+                      <label className="eom-label" style={{ fontSize: '0.7rem' }}>PostEx Pickup Location</label>
+                      <select
+                        value={localPickupCode}
+                        onChange={(e) => setLocalPickupCode(e.target.value)}
+                        className="eom-select"
+                        style={{ fontSize: '0.78rem' }}
+                      >
+                        <option value="">— Store / PostEx Account Default —</option>
+                        {pickupLocations.map((loc) => (
+                          <option key={loc.addressCode || loc.address} value={loc.addressCode}>
+                            {formatPickupOptionLabel(loc)}
+                          </option>
+                        ))}
+                        {localPickupCode && !pickupLocations.some(l => l.addressCode === localPickupCode) && (
+                          <option value={localPickupCode}>Code: {localPickupCode}</option>
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="eom-label" style={{ fontSize: '0.7rem' }}>PostEx Order Type</label>
+                      <select
+                        value={localOrderType}
+                        onChange={(e) => setLocalOrderType(e.target.value)}
+                        className="eom-select"
+                        style={{
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          borderColor: localOrderType !== 'Normal' ? '#f97316' : undefined,
+                          color: localOrderType !== 'Normal' ? '#ea580c' : undefined,
+                        }}
+                      >
+                        <option value="Normal">Normal</option>
+                        <option value="Reversed">Reversed</option>
+                        <option value="Replacement">Replacement</option>
+                        <option value="Overland">Overland</option>
+                      </select>
+                    </div>
                   </div>
                 )}
 
@@ -648,7 +671,7 @@ const CourierBooking = React.memo(({
               {(hasPostex || !hasAnyCourierConfigured) && (
                 <button
                   type="button"
-                  onClick={() => handleBookCourier('PostEx', { pickupAddressCode: localPickupCode, remarks: localRemarks })}
+                  onClick={() => handleBookCourier('PostEx', { pickupAddressCode: localPickupCode, remarks: localRemarks, orderType: localOrderType })}
                   disabled={bookingCourier}
                   style={{
                     background: 'var(--bg-elevated)', color: 'var(--text-primary)',

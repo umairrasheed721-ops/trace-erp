@@ -1,7 +1,7 @@
 // TRACE Wholesale PWA Service Worker — Fast App Shell + Offline Read-Only Support
 // Version & Precache list are auto-stamped by build_script.js on every production build so deploys NEVER stay stale.
-const SW_VERSION = 'trace-ws-pwa-build-1797916928114';
-const PRECACHE_URLS = ["/index.html","/wholesale-manifest.webmanifest","/favicon.svg","/icons/ws-192.png","/icons/ws-512.png","/assets/UiIcon-Ba3j0A-C.js","/assets/WholesaleManager-fK8cMJfR.js","/assets/WholesaleMobileApp-BE8eK0Ds.js","/assets/WholesalePartySearchSelect-liOqov48.js","/assets/WholesaleSessionBar-Dq1P4-SH.js","/assets/index-B6DX5yE4.js","/assets/index-Lvsjy2nL.css"];
+const SW_VERSION = 'trace-ws-pwa-build-1798023926683';
+const PRECACHE_URLS = ["/index.html","/wholesale-manifest.webmanifest","/favicon.svg","/icons/ws-192.png","/icons/ws-512.png","/assets/UiIcon-DjaOTdxp.js","/assets/WholesaleManager-YbVa58YD.js","/assets/WholesaleMobileApp-B3k6c7jz.js","/assets/WholesalePartySearchSelect-COwTtmAP.js","/assets/WholesaleSessionBar-7tDGtutQ.js","/assets/index-AOXrl9rL.js","/assets/index-Lvsjy2nL.css"];
 const NAV_NETWORK_TIMEOUT_MS = 2500;
 
 self.addEventListener('install', (event) => {

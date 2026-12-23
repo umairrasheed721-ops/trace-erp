@@ -54,8 +54,8 @@ function renderCourierWordmark(courierKey, courierLabel) {
 function renderSingleLabelHtml(label, shipperOverride = null) {
   const refCode = String(label.order_ref || '').trim();
   const trackCode = String(label.tracking_number || '').trim();
-  const refBarcodeSvg = refCode ? renderCode128Svg(refCode, { height: 27, quietModules: 5 }) : '';
-  const trackBarcodeSvg = trackCode ? renderCode128Svg(trackCode, { height: 27, quietModules: 5 }) : '';
+  const refBarcodeSvg = refCode ? renderCode128Svg(refCode, { height: 22, quietModules: 4 }) : '';
+  const trackBarcodeSvg = trackCode ? renderCode128Svg(trackCode, { height: 22, quietModules: 4 }) : '';
 
   const shipperName = (shipperOverride?.shipper_name || '').trim() || label.shipper_name || 'TRACE.PK';
   const shipperContact = (shipperOverride?.shipper_contact || '').trim() || label.shipper_contact || '—';
@@ -267,13 +267,13 @@ export function buildShippingLabelsHtml(labels, { showCutLines = true, shipperOv
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 1mm 1.5mm 1.5mm;
-      height: 12.5mm;
+      padding: 0.8mm 1.5mm 1.2mm;
+      height: 11.8mm;
       flex-shrink: 0;
-      gap: 3mm;
+      gap: 2.5mm;
     }
     .hdr-logo {
-      width: 20%;
+      width: 19%;
       display: flex;
       align-items: center;
     }
@@ -285,21 +285,21 @@ export function buildShippingLabelsHtml(labels, { showCutLines = true, shipperOv
     .logo-text {
       font-family: 'Arial Black', Arial, sans-serif;
       font-weight: 900;
-      font-size: 21px;
+      font-size: 25px;
       letter-spacing: -0.04em;
       color: #000;
     }
     .insta-logo .logo-text {
-      font-size: 16.5px;
+      font-size: 18px;
       letter-spacing: -0.03em;
     }
     .other-logo .logo-text {
-      font-size: 16px;
+      font-size: 17px;
     }
     .logo-dot {
       display: inline-block;
-      width: 5.5px;
-      height: 5.5px;
+      width: 6px;
+      height: 6px;
       margin-left: 1.5px;
       border-radius: 0.5px;
     }
@@ -313,28 +313,29 @@ export function buildShippingLabelsHtml(labels, { showCutLines = true, shipperOv
       align-items: center;
       justify-content: center;
     }
-    .hdr-bc-ref { width: 22%; }
-    .hdr-bc-track { width: 32%; }
-    .bc-wrap { width: 100%; max-width: 100%; }
+    .hdr-bc-ref { width: 20%; }
+    .hdr-bc-track { width: 30%; }
+    .hdr-bc-ref .bc-wrap { width: 26mm; max-width: 100%; margin: 0 auto; }
+    .hdr-bc-track .bc-wrap { width: 37mm; max-width: 100%; margin: 0 auto; }
     .bc-caption {
-      font-size: 9px;
+      font-size: 10px;
       font-weight: 700;
       color: #000;
-      letter-spacing: 0.03em;
-      margin-top: 1px;
+      letter-spacing: 0.02em;
+      margin-top: 1.5px;
       line-height: 1;
     }
     .bc-missing {
-      font-size: 8.5px;
+      font-size: 9px;
       font-weight: 800;
       color: #dc2626;
       border: 1px dashed #dc2626;
       padding: 3px 8px;
     }
     .hdr-hub {
-      width: 18%;
+      width: 22%;
       text-align: center;
-      font-size: 11.5px;
+      font-size: 12.5px;
       font-weight: 800;
       color: #000;
       letter-spacing: 0.02em;
@@ -346,12 +347,12 @@ export function buildShippingLabelsHtml(labels, { showCutLines = true, shipperOv
       border-collapse: collapse;
       table-layout: fixed;
       border: 1px solid #b5b5b5;
-      font-size: 9.2px;
-      line-height: 1.22;
+      font-size: 10.8px;
+      line-height: 1.16;
     }
     .label-table th, .label-table td {
       border: 1px solid #c2c2c2;
-      padding: 2.2px 4.5px;
+      padding: 1.8px 4px;
       vertical-align: middle;
       overflow: hidden;
       word-wrap: break-word;
@@ -361,35 +362,35 @@ export function buildShippingLabelsHtml(labels, { showCutLines = true, shipperOv
       color: #000 !important;
       font-weight: 700;
       text-align: center;
-      font-size: 9.8px;
-      padding: 2.5px 4px;
+      font-size: 11px;
+      padding: 2.2px 4px;
     }
     .lbl {
       color: #111;
       font-weight: 400;
-      font-size: 8.8px;
-      line-height: 1.15;
+      font-size: 10px;
+      line-height: 1.12;
     }
     .val-bold {
       color: #000;
       font-weight: 700;
-      font-size: 9.2px;
-      line-height: 1.18;
+      font-size: 11px;
+      line-height: 1.15;
     }
     .mono { font-family: Arial, Helvetica, sans-serif; letter-spacing: 0.01em; }
-    .amt-val { font-size: 9.6px; }
-    .addr-sm { font-size: 8.1px; line-height: 1.15; }
-    .addr-xs { font-size: 7.4px; line-height: 1.12; }
-    .remarks-val { font-size: 8.6px; line-height: 1.18; }
+    .amt-val { font-size: 11.2px; }
+    .addr-sm { font-size: 9.8px; line-height: 1.14; }
+    .addr-xs { font-size: 8.8px; line-height: 1.10; }
+    .remarks-val { font-size: 10.2px; line-height: 1.15; }
     .qr-cell {
       text-align: center;
       vertical-align: middle !important;
-      padding: 3px !important;
+      padding: 2.5px !important;
       background: #fff;
     }
     .qr-box {
-      width: 21.5mm;
-      height: 21.5mm;
+      width: 19.5mm;
+      height: 19.5mm;
       margin: 0 auto;
       display: flex;
       align-items: center;
@@ -401,8 +402,8 @@ export function buildShippingLabelsHtml(labels, { showCutLines = true, shipperOv
       display: block;
     }
     .qr-placeholder {
-      width: 20mm;
-      height: 20mm;
+      width: 19mm;
+      height: 19mm;
       border: 1px dashed #999;
       margin: 0 auto;
       display: flex;
@@ -412,18 +413,18 @@ export function buildShippingLabelsHtml(labels, { showCutLines = true, shipperOv
       color: #666;
     }
     .details-row td {
-      padding: 3px 4.5px;
-      vertical-align: top;
-      min-height: 8.5mm;
+      padding: 2.2px 4px;
+      vertical-align: middle;
+      min-height: 7.5mm;
     }
     .details-val {
       font-weight: 700;
-      font-size: 8.8px;
-      line-height: 1.22;
+      font-size: 10.5px;
+      line-height: 1.16;
       color: #000;
     }
-    .details-val.sm { font-size: 8.1px; line-height: 1.16; }
-    .details-val.xs { font-size: 7.4px; line-height: 1.12; }
+    .details-val.sm { font-size: 9.5px; line-height: 1.14; }
+    .details-val.xs { font-size: 8.6px; line-height: 1.10; }
 
     .cut-line {
       height: 3.8mm;

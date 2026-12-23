@@ -541,7 +541,7 @@ exports.bookPostex = async (req, res) => {
   const { fulfillShopifyOrder } = require('../engines/shopify');
   const { getBestMatch } = require('../engines/logistics');
 
-  const { pickup_address_code, remarks, weight, city, cod_amount } = req.body || {};
+  const { pickup_address_code, remarks, weight, city, cod_amount, order_type } = req.body || {};
 
   try {
     const order = db.prepare(`
@@ -591,21 +591,27 @@ exports.bookPostex = async (req, res) => {
     }
     const bookingPayload = { ...order, price: finalCod, is_prepaid: finalCod === 0 };
 
-    // 1. Create booking in PostEx (with Pickup Location, Slip Remarks & Optional Custom COD)
+    const VALID_POSTEX_TYPES = ['Normal', 'Reversed', 'Replacement', 'Overland'];
+    const rawOrderType = String(order_type !== undefined ? order_type : (order.postex_order_type || 'Normal')).trim();
+    const resolvedOrderType = VALID_POSTEX_TYPES.find(t => t.toLowerCase() === rawOrderType.toLowerCase())
+      || (rawOrderType.toLowerCase() === 'reverse' ? 'Reversed' : 'Normal');
+
+    // 1. Create booking in PostEx (with Pickup Location, Slip Remarks, Order Type & Optional Custom COD)
     const trackingNumber = await createPostExOrder(order, bookingPayload, {
       pickupAddressCode: resolvedPickup,
       remarks: resolvedRemarks,
       codAmount: finalCod,
+      orderType: resolvedOrderType,
       weight,
     });
 
-    // 2. Update local database (persist tracking, city, remarks, pickup code & booked_cod_amount — NEVER overwrite order.price)
+    // 2. Update local database (persist tracking, city, remarks, pickup code, order_type & booked_cod_amount — NEVER overwrite order.price)
     db.prepare(`
       UPDATE orders
       SET tracking_number = ?, courier = ?, delivery_status = 'Booked',
-          city = ?, courier_remarks = ?, pickup_address_code = ?, booked_cod_amount = ?, status_date = datetime('now')
+          city = ?, courier_remarks = ?, pickup_address_code = ?, booked_cod_amount = ?, postex_order_type = ?, status_date = datetime('now')
       WHERE id = ?
-    `).run(trackingNumber, 'PostEx', order.city, resolvedRemarks, resolvedPickup, bookedCodToSave, req.params.id);
+    `).run(trackingNumber, 'PostEx', order.city, resolvedRemarks, resolvedPickup, bookedCodToSave, resolvedOrderType, req.params.id);
 
     // 2b. Autopilot FIFO batch consume & cost lock
     try {

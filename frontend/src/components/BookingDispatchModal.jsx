@@ -332,6 +332,8 @@ function SmartCitySelect({
   );
 }
 
+const POSTEX_ORDER_TYPES = ['Normal', 'Reversed', 'Replacement', 'Overland'];
+
 function getCourierMeta(courier) {
   if (courier === 'PostEx') {
     return { isPostEx: true, icon: '🚀', label: 'PostEx Courier', accent: '#f97316', accountType: null };
@@ -382,9 +384,11 @@ export default function BookingDispatchModal({
   const [savingDefault, setSavingDefault] = useState(false);
 
   const [batchRemark, setBatchRemark] = useState('');
+  const [batchOrderType, setBatchOrderType] = useState('Normal');
   const [includedIds, setIncludedIds] = useState({});
   const [remarksById, setRemarksById] = useState({});
   const [pickupById, setPickupById] = useState({});
+  const [orderTypeById, setOrderTypeById] = useState({});
   const [cityById, setCityById] = useState({});
   const [codById, setCodById] = useState({});
   const [editingCodId, setEditingCodId] = useState(null);
@@ -418,6 +422,7 @@ export default function BookingDispatchModal({
     const nextIncluded = {};
     const nextRemarks = {};
     const nextPickup = {};
+    const nextOrderType = {};
     const nextCity = {};
     const nextCod = {};
 
@@ -428,6 +433,7 @@ export default function BookingDispatchModal({
         ? String(o.courier_remarks)
         : defaultRem;
       nextPickup[o.id] = o.pickup_address_code || '';
+      nextOrderType[o.id] = o.postex_order_type || 'Normal';
       nextCity[o.id] = o.city || '';
       if (o.booked_cod_amount !== null && o.booked_cod_amount !== undefined && Number.isFinite(Number(o.booked_cod_amount))) {
         nextCod[o.id] = String(o.booked_cod_amount);
@@ -437,10 +443,12 @@ export default function BookingDispatchModal({
     setIncludedIds(nextIncluded);
     setRemarksById(nextRemarks);
     setPickupById(nextPickup);
+    setOrderTypeById(nextOrderType);
     setCityById(nextCity);
     setCodById(nextCod);
     setEditingCodId(null);
     setBatchRemark(defaultRem);
+    setBatchOrderType('Normal');
     setPickupCode(activeStore?.postex_pickup_code || '');
     setManualPickupCode('');
     setInstaPickupAddress(activeStore?.instaworld_pickup_address || '');
@@ -681,13 +689,14 @@ export default function BookingDispatchModal({
         const ord = readyOrders[0];
         const ordRemark = String(remarksById[ord.id] || '').trim();
         const ordPickup = String(pickupById[ord.id] || resolvedBatchPickup || '').trim();
+        const ordType = String(orderTypeById[ord.id] || batchOrderType || 'Normal').trim();
         const ordCity = String(cityById[ord.id] !== undefined ? cityById[ord.id] : (ord.city || '')).trim();
         const codInfo = getOrderCodInfo(ord);
         const endpoint = meta.isPostEx
           ? `${apiUrl}/api/orders/${ord.id}/book-postex`
           : `${apiUrl}/api/orders/${ord.id}/book-instaworld`;
         const payload = meta.isPostEx
-          ? { pickup_address_code: ordPickup, remarks: ordRemark, city: ordCity }
+          ? { pickup_address_code: ordPickup, remarks: ordRemark, city: ordCity, order_type: ordType }
           : { account_type: meta.accountType, pickup_address: ordPickup, remarks: ordRemark, city: ordCity };
         if (codInfo.isCustom) {
           payload.cod_amount = codInfo.effectiveCod;
@@ -720,6 +729,7 @@ export default function BookingDispatchModal({
       const perOrderPickup = {};
       const perOrderCity = {};
       const perOrderCod = {};
+      const perOrderOrderType = {};
       readyOrders.forEach((o) => {
         perOrderRemarks[String(o.id)] = String(remarksById[o.id] || '').trim();
         const p = String(pickupById[o.id] || '').trim();
@@ -728,6 +738,9 @@ export default function BookingDispatchModal({
         if (c) perOrderCity[String(o.id)] = c;
         const codInfo = getOrderCodInfo(o);
         if (codInfo.isCustom) perOrderCod[String(o.id)] = codInfo.effectiveCod;
+        if (meta.isPostEx) {
+          perOrderOrderType[String(o.id)] = String(orderTypeById[o.id] || batchOrderType || 'Normal').trim();
+        }
       });
 
       const res = await fetch(`${apiUrl}/api/bulk/book`, {
@@ -739,10 +752,12 @@ export default function BookingDispatchModal({
           pickup_address_code: meta.isPostEx ? resolvedBatchPickup : '',
           pickup_address: !meta.isPostEx ? resolvedBatchPickup : '',
           default_remarks: batchRemark.trim(),
+          default_order_type: meta.isPostEx ? batchOrderType : 'Normal',
           per_order_remarks: perOrderRemarks,
           per_order_pickup: perOrderPickup,
           per_order_city: perOrderCity,
           per_order_cod: perOrderCod,
+          per_order_order_type: perOrderOrderType,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -907,6 +922,37 @@ export default function BookingDispatchModal({
                     style={{ width: 190, fontSize: '0.82rem', padding: '8px 10px' }}
                   />
                 )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: '0.73rem', fontWeight: 800, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                    📦 Order Type:
+                  </span>
+                  <select
+                    value={batchOrderType}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      setBatchOrderType(nextType);
+                      setOrderTypeById(prev => {
+                        const updated = { ...prev };
+                        orders.forEach(o => { updated[o.id] = nextType; });
+                        return updated;
+                      });
+                    }}
+                    title="PostEx Order Type for all orders in this batch (can also override per order below)"
+                    className="form-input"
+                    style={{
+                      width: 150,
+                      fontSize: '0.82rem',
+                      fontWeight: 700,
+                      padding: '8px 10px',
+                      borderColor: batchOrderType !== 'Normal' ? '#f97316' : undefined,
+                      color: batchOrderType !== 'Normal' ? '#ea580c' : undefined,
+                    }}
+                  >
+                    {POSTEX_ORDER_TYPES.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
             ) : (
               <input
@@ -1380,6 +1426,27 @@ export default function BookingDispatchModal({
                           </button>
                         );
                       })}
+                      {meta.isPostEx && (
+                        <select
+                          value={orderTypeById[order.id] || batchOrderType || 'Normal'}
+                          onChange={(e) => setOrderTypeById(prev => ({ ...prev, [order.id]: e.target.value }))}
+                          title="PostEx Order Type for this order (Normal / Reversed / Replacement / Overland)"
+                          className="form-input"
+                          style={{
+                            width: 122,
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '4px 6px',
+                            borderColor: (orderTypeById[order.id] || batchOrderType || 'Normal') !== 'Normal' ? '#f97316' : undefined,
+                            color: (orderTypeById[order.id] || batchOrderType || 'Normal') !== 'Normal' ? '#ea580c' : undefined,
+                            background: (orderTypeById[order.id] || batchOrderType || 'Normal') !== 'Normal' ? 'rgba(249,115,22,0.1)' : undefined,
+                          }}
+                        >
+                          {POSTEX_ORDER_TYPES.map((t) => (
+                            <option key={t} value={t}>{t}</option>
+                          ))}
+                        </select>
+                      )}
                       {meta.isPostEx && locations.length > 1 && (
                         <select
                           value={pickupById[order.id] || ''}

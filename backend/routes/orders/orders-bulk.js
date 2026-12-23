@@ -1598,7 +1598,7 @@ router.post('/shipping-labels', async (req, res) => {
         amount: amountNum,
         amount_formatted: `${amountNum.toFixed(2)}/-`,
         date_formatted: formatPktDateSlash(o.status_date || o.order_date),
-        order_type: 'Normal',
+        order_type: String(o.postex_order_type || 'Normal').trim() || 'Normal',
         order_details: orderDetails,
         qr_svg: qrSvg,
       });

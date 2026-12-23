@@ -63,6 +63,16 @@ async function createPostExOrder(store, order, options = {}) {
       ? Math.max(0, Math.round(Number(options.codAmount) * 100) / 100)
       : (parseFloat(order.price) || 0);
 
+    const VALID_ORDER_TYPES = ['Normal', 'Reversed', 'Replacement', 'Overland'];
+    const rawOrderType = String(
+      options.orderType !== undefined
+        ? options.orderType
+        : (order.postex_order_type || 'Normal')
+    ).trim();
+    const matchedOrderType = VALID_ORDER_TYPES.find(
+      t => t.toLowerCase() === rawOrderType.toLowerCase()
+    ) || (rawOrderType.toLowerCase() === 'reverse' ? 'Reversed' : 'Normal');
+
     const payload = {
       customerName: order.customer_name,
       customerPhone: order.phone,
@@ -71,7 +81,7 @@ async function createPostExOrder(store, order, options = {}) {
       orderDetail: order.product_titles || 'General Items',
       orderRefNumber: order.ref_number || String(order.shopify_order_id),
       invoicePayment,
-      orderType: 'COD', // Default to Cash on Delivery
+      orderType: matchedOrderType,
       items: itemsQty,
       itemsCount: itemsQty,
       weight: parseFloat(options.weight || order.postex_weight) || 0.5

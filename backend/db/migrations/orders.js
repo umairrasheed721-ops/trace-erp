@@ -1952,6 +1952,19 @@ module.exports = [
     } catch (e) {
       console.error('Migration #70 failed:', e.message);
     }
+  },
+
+  // 71. Persist PostEx Order Type (Normal / Reversed / Replacement / Overland) on orders for booking & shipping labels
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
+      if (!cols.includes('postex_order_type')) {
+        db.exec(`ALTER TABLE orders ADD COLUMN postex_order_type TEXT DEFAULT 'Normal'`);
+        console.log('✅ [Migration #71] Added postex_order_type column to orders.');
+      }
+    } catch (e) {
+      console.error('Migration #71 failed:', e.message);
+    }
   }
 ];
 
