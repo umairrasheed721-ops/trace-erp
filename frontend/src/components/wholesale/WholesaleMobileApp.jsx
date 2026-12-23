@@ -93,6 +93,7 @@ export default function WholesaleMobileApp({
   unverifiedQueueMeta = null,
   onOpenUnverifiedDates = null,
   onOpenQuickFinder = null,
+  onOpenBillChecker = null,
   externalTabJump = null
 }) {
   const navigate = useNavigate()
@@ -126,6 +127,14 @@ export default function WholesaleMobileApp({
   // Also auto-detect & compensate if Android Chrome has per-origin "Desktop site" (~980px portrait viewport) stuck ON!
   const [desktopSiteOnPhone, setDesktopSiteOnPhone] = useState(false)
   const [dismissDesktopSiteTip, setDismissDesktopSiteTip] = useState(false)
+  const WHATS_NEW_KEY = 'trace_ws_whatsnew_hisab_check_v1'
+  const [showHisabUpdateBanner, setShowHisabUpdateBanner] = useState(() => {
+    try { return localStorage.getItem(WHATS_NEW_KEY) !== '1' } catch (_) { return true }
+  })
+  const dismissHisabUpdateBanner = () => {
+    setShowHisabUpdateBanner(false)
+    try { localStorage.setItem(WHATS_NEW_KEY, '1') } catch (_) {}
+  }
   useEffect(() => {
     const htmlEl = document.documentElement
     const bodyEl = document.body
@@ -808,6 +817,32 @@ export default function WholesaleMobileApp({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            {typeof onOpenBillChecker === 'function' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!requireOnline('Hisab Check AI scan')) return
+                  dismissHisabUpdateBanner()
+                  onOpenBillChecker()
+                }}
+                aria-label="Hisab Check Bill Calculator"
+                title="🧮 Hisab Check (Instant Bill Calculator — Zero Save)"
+                style={{
+                  ...topIconBtnStyle,
+                  width: 'auto',
+                  padding: '0 8px',
+                  gap: 4,
+                  background: 'rgba(6,182,212,0.14)',
+                  borderColor: 'rgba(6,182,212,0.42)',
+                  color: '#06b6d4',
+                  fontSize: 12,
+                  fontWeight: 800
+                }}
+              >
+                <span>🧮</span>
+                <span style={{ fontSize: 11 }}>Hisab</span>
+              </button>
+            )}
             {typeof onOpenQuickFinder === 'function' && (
               <button
                 type="button"
@@ -1086,6 +1121,90 @@ export default function WholesaleMobileApp({
             >
               <UiIcon name="x" size={14} />
             </button>
+          </div>
+        )}
+        {showHisabUpdateBanner && typeof onOpenBillChecker === 'function' && (
+          <div
+            style={{
+              background: isDark ? 'rgba(6,182,212,0.12)' : 'rgba(6,182,212,0.09)',
+              border: '1px solid rgba(6,182,212,0.42)',
+              borderLeft: '3px solid #06b6d4',
+              borderRadius: 12,
+              padding: '10px 12px',
+              marginBottom: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 800, color: '#06b6d4' }}>
+                  ✨ Naya Update Aa Gaya: 🧮 Hisab Check
+                </div>
+                <div style={{ fontSize: 12, color: inkSecondary, marginTop: 2, lineHeight: '17px' }}>
+                  Ab kisi bhi random bill ki photo scan kar ke on-the-spot <strong>Qty × Rate, Wapsi aur Total</strong> verify karein — baghair record save ya session count kiye!
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissHisabUpdateBanner}
+                aria-label="Dismiss update notification"
+                style={{
+                  border: `1px solid ${borderCol}`,
+                  background: cardBg,
+                  color: inkSecondary,
+                  borderRadius: 6,
+                  width: 26,
+                  height: 26,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                <UiIcon name="x" size={13} />
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissHisabUpdateBanner()
+                  if (requireOnline('Hisab Check AI scan')) onOpenBillChecker()
+                }}
+                style={{
+                  flex: 1,
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#0891b2',
+                  color: '#fff',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  cursor: 'pointer'
+                }}
+              >
+                🧮 Try Hisab Check Now
+              </button>
+              <button
+                type="button"
+                onClick={dismissHisabUpdateBanner}
+                style={{
+                  padding: '7px 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${borderCol}`,
+                  background: cardBg,
+                  color: inkSecondary,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                OK
+              </button>
+            </div>
           </div>
         )}
         {isOffline && (

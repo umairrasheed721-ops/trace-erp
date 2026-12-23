@@ -101,13 +101,18 @@ const VIEWER_ALLOWED_GET_PATTERNS = [
 
 function enforceWholesaleViewerGuard(req, res, next) {
   if (req.user?.role !== 'wholesale_viewer') return next();
-  if (String(req.method || '').toUpperCase() !== 'GET') {
+  const method = String(req.method || '').toUpperCase();
+  const p = String(req.path || '');
+  // Allow ephemeral, zero-recording "Hisab Check" bill calculator for ALL roles including Viewer
+  if (method === 'POST' && /^\/bills\/quick-check\/?$/.test(p)) {
+    return next();
+  }
+  if (method !== 'GET') {
     return res.status(403).json({
       success: false,
       message: '👁️ Read-Only Viewer: koi entry add, edit ya delete nahi ho sakti'
     });
   }
-  const p = String(req.path || '');
   const allowed = VIEWER_ALLOWED_GET_PATTERNS.some((re) => re.test(p));
   if (!allowed) {
     return res.status(403).json({
@@ -260,6 +265,22 @@ router.post('/ai-settings/test', async (req, res) => {
     }
     const data = await svc.testGeminiApiKey(req.body || {});
     res.json({ success: true, data, message: `✅ Key verified! Connected to ${data.model}` });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// Ephemeral On-The-Spot Bill Formula & Math Checker ("Hisab Check")
+// ZERO DB writes, ZERO ledger hits, ZERO work-session activity, ZERO Drive/disk photo uploads — open to ALL roles!
+router.post('/bills/quick-check', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const data = await svc.scanHandwrittenBill({
+      image_base64: body.image_base64,
+      mode: body.mode === 'purchase' ? 'purchase' : 'sale',
+      skipPhotoSave: true
+    });
+    res.json({ success: true, data: { ...data, non_recording: true } });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

@@ -36,6 +36,7 @@ const WholesaleManagerRecoveryTab = lazy(() => import('../components/wholesale/W
 const WholesaleUnverifiedDatesModal = lazy(() => import('../components/wholesale/WholesaleUnverifiedDatesModal'))
 const WholesaleTeamPerformancePanel = lazy(() => import('../components/wholesale/WholesaleTeamPerformancePanel'))
 const WholesaleEditBillModal = lazy(() => import('../components/wholesale/WholesaleEditBillModal'))
+const WholesaleBillCheckerModal = lazy(() => import('../components/wholesale/WholesaleBillCheckerModal'))
 const WholesaleVasooliTab = lazy(() => import('../components/wholesale/WholesaleOpsTabs').then((m) => ({ default: m.WholesaleVasooliTab })))
 const WholesaleChequesTab = lazy(() => import('../components/wholesale/WholesaleOpsTabs').then((m) => ({ default: m.WholesaleChequesTab })))
 const WholesaleAnalyticsTab = lazy(() => import('../components/wholesale/WholesaleOpsTabs').then((m) => ({ default: m.WholesaleAnalyticsTab })))
@@ -108,6 +109,7 @@ export default function WholesaleManager() {
   const [lightbox, setLightbox] = useState(null) // { photos: string[], index: number, title }
   const [showUnverifiedModal, setShowUnverifiedModal] = useState(false)
   const [showQuickFinder, setShowQuickFinder] = useState(false)
+  const [showBillChecker, setShowBillChecker] = useState(false)
   const [quickLedgerPartyId, setQuickLedgerPartyId] = useState(null)
   const [editingBillModal, setEditingBillModal] = useState(null) // { bill, isDayClosed }
   const [unverifiedQueueMeta, setUnverifiedQueueMeta] = useState(null)
@@ -411,6 +413,7 @@ export default function WholesaleManager() {
           unverifiedQueueMeta={unverifiedQueueMeta}
           onOpenUnverifiedDates={() => setShowUnverifiedModal(true)}
           onOpenQuickFinder={() => setShowQuickFinder(true)}
+          onOpenBillChecker={() => setShowBillChecker(true)}
           externalTabJump={mobileTabJump}
         />
       ) : (
@@ -569,6 +572,21 @@ export default function WholesaleManager() {
               📱 WA App
             </button>
           </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowBillChecker(true)}
+            title="🧮 Hisab Check — Random bill ki photo scan kar ke on-the-spot Qty × Rate, Wapsi aur Total verify karein (Zero Save / Zero Session)"
+            style={{
+              borderColor: 'rgba(6,182,212,0.5)',
+              background: 'rgba(6,182,212,0.10)',
+              color: '#06b6d4',
+              fontWeight: 800
+            }}
+          >
+            🧮 Hisab Check
+          </button>
 
           <button
             type="button"
@@ -1162,6 +1180,16 @@ export default function WholesaleManager() {
             setShowUnverifiedModal(false)
             setEditingBillModal({ bill, isDayClosed: opts?.isDayClosed ?? false })
           }}
+        />
+      )}
+
+      {/* Ephemeral Zero-Recording Bill Calculator & Math Verifier (Open to ALL Roles) */}
+      {showBillChecker && (
+        <WholesaleBillCheckerModal
+          token={token}
+          addToast={addToast}
+          onClose={() => setShowBillChecker(false)}
+          onPreviewPhoto={openLightbox}
         />
       )}
 

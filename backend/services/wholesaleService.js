@@ -5057,7 +5057,7 @@ function verifyExtractedBillMath(parsed) {
   };
 }
 
-async function scanHandwrittenBill({ image_base64, mode = 'sale' } = {}) {
+async function scanHandwrittenBill({ image_base64, mode = 'sale', skipPhotoSave = false } = {}) {
   const settings = getWholesaleAiSettings(false);
   if (!settings.has_key) {
     throw new Error('Gemini API Key configured nahi hai. Super Admin "⚙️ AI Key" button se key add karein.');
@@ -5076,8 +5076,10 @@ async function scanHandwrittenBill({ image_base64, mode = 'sale' } = {}) {
   const mimeType = match[1].toLowerCase();
   const base64Body = match[2];
 
-  // Save compressed photo immediately so operator doesn't have to upload twice
-  const photoUrl = await savePhotoSmart(image_base64, mode === 'purchase' ? 'ai_vendor_bill' : 'ai_sale_bill');
+  // Save compressed photo for recording scans; skip completely for ephemeral "Hisab Check" quick checks (zero Drive/disk waste!)
+  const photoUrl = skipPhotoSave
+    ? ''
+    : await savePhotoSmart(image_base64, mode === 'purchase' ? 'ai_vendor_bill' : 'ai_sale_bill');
 
   // Provide active party directory + learned Urdu/handwritten alias memory so Gemini matches Urdu names on first go
   const activeParties = listParties().map((p) => ({
