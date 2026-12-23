@@ -67,7 +67,9 @@ import KeyboardShortcutsModal from './components/KeyboardShortcutsModal'
 
 function AppContent() {
   const { token, user, permissions, sidebarCollapsed, toasts } = useApp()
-  const isWholesaleOnly = user?.role === 'wholesale' && !(Array.isArray(permissions) && permissions.some(p => p.role_name === 'wholesale' && p.page_id === '/'))
+  const isWholesaleOnly =
+    user?.role === 'wholesale_viewer' ||
+    (user?.role === 'wholesale' && !(Array.isArray(permissions) && permissions.some(p => p.role_name === 'wholesale' && p.page_id === '/')))
   const [showShortcutsModal, setShowShortcutsModal] = React.useState(false)
 
   // ⌨️ Global Keyboard Hotkeys Engine

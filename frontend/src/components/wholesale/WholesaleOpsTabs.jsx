@@ -21,6 +21,7 @@ export function WholesaleVasooliTab({
   token,
   addToast,
   isSuperAdmin = false,
+  readOnly = false,
   onRefreshAll,
   onOpenManagerRecovery = null,
   onEditParty = null,
@@ -343,6 +344,7 @@ export function WholesaleVasooliTab({
   const handleSendCustomerReminder = async (party) => {
     const msg = buildPartyReminderText(party)
     await openWhatsAppDirect(party.phone, msg, addToast)
+    if (readOnly) return
     try {
       await wsFetch(`/parties/${party.id}/mark-reminded`, { method: 'POST', token })
       await loadVasooli()
@@ -604,8 +606,8 @@ export function WholesaleVasooliTab({
         })}
       </div>
 
-      {/* Always-Visible Quick Day-Wise & Selection Bulk Manager / Day Assignment Bar */}
-      {filtered.length > 0 && (() => {
+      {/* Always-Visible Quick Day-Wise & Selection Bulk Manager / Day Assignment Bar (Hidden for Read-Only Viewer) */}
+      {!readOnly && filtered.length > 0 && (() => {
         const isManualSel = selectedPartyIds.size > 0
         const unassignedInView = filtered.filter((p) => !String(p.assigned_manager_name || '').trim()).length
         const scopeBadge = isManualSel
@@ -777,20 +779,22 @@ export function WholesaleVasooliTab({
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--bg-elevated)', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'left' }}>
-                <th style={{ padding: '10px 8px', width: 32, textAlign: 'center' }}>
-                  <input
-                    type="checkbox"
-                    checked={filtered.length > 0 && filtered.every((p) => selectedPartyIds.has(p.id))}
-                    onChange={(e) => {
-                      if (e.target.checked) setSelectedPartyIds(new Set(filtered.map((p) => p.id)))
-                      else setSelectedPartyIds(new Set())
-                    }}
-                    title="Select visible parties for bulk Vasooli Day assignment"
-                  />
-                </th>
+                {!readOnly && (
+                  <th style={{ padding: '10px 8px', width: 32, textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      checked={filtered.length > 0 && filtered.every((p) => selectedPartyIds.has(p.id))}
+                      onChange={(e) => {
+                        if (e.target.checked) setSelectedPartyIds(new Set(filtered.map((p) => p.id)))
+                        else setSelectedPartyIds(new Set())
+                      }}
+                      title="Select visible parties for bulk Vasooli Day assignment"
+                    />
+                  </th>
+                )}
                 <th style={{ padding: '10px 14px' }}>Party Name</th>
-                <th style={{ padding: '10px 10px' }}>Manager (1-Click Set)</th>
-                <th style={{ padding: '10px 10px' }}>Vasooli Day (1-Click Set)</th>
+                <th style={{ padding: '10px 10px' }}>{readOnly ? 'Manager' : 'Manager (1-Click Set)'}</th>
+                <th style={{ padding: '10px 10px' }}>{readOnly ? 'Vasooli Day' : 'Vasooli Day (1-Click Set)'}</th>
                 <th style={{ padding: '10px 12px' }}>Last Payment / Aging</th>
                 <th style={{ padding: '10px 12px', textAlign: 'right' }}>Balance (Lene Hain)</th>
                 <th style={{ padding: '10px 10px', textAlign: 'center' }}>Status</th>
@@ -811,20 +815,22 @@ export function WholesaleVasooliTab({
                     : [{ name: curMgr, phone: p.assigned_manager_phone || '' }, ...savedManagers]
                   return (
                     <tr key={p.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.83rem' }}>
-                      <td style={{ padding: '10px 8px', textAlign: 'center' }}>
-                        <input
-                          type="checkbox"
-                          checked={selectedPartyIds.has(p.id)}
-                          onChange={(e) => {
-                            setSelectedPartyIds((prev) => {
-                              const next = new Set(prev)
-                              if (e.target.checked) next.add(p.id)
-                              else next.delete(p.id)
-                              return next
-                            })
-                          }}
-                        />
-                      </td>
+                      {!readOnly && (
+                        <td style={{ padding: '10px 8px', textAlign: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={selectedPartyIds.has(p.id)}
+                            onChange={(e) => {
+                              setSelectedPartyIds((prev) => {
+                                const next = new Set(prev)
+                                if (e.target.checked) next.add(p.id)
+                                else next.delete(p.id)
+                                return next
+                              })
+                            }}
+                          />
+                        </td>
+                      )}
                       <td style={{ padding: '10px 14px', fontWeight: 700 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <span
@@ -867,47 +873,59 @@ export function WholesaleVasooliTab({
                         </div>
                       </td>
                       <td style={{ padding: '10px 10px' }}>
-                        <select
-                          className="form-select"
-                          value={curMgr}
-                          onChange={(e) => handleUpdatePartyManager(p.id, e.target.value)}
-                          style={{
-                            padding: '3px 8px',
-                            fontSize: '0.73rem',
-                            fontWeight: 700,
-                            width: 148,
-                            borderColor: curMgr ? 'rgba(168,85,247,0.45)' : undefined,
-                            color: curMgr ? '#a855f7' : 'var(--text-muted)'
-                          }}
-                        >
-                          <option value="">👤 Unassigned</option>
-                          {mgrOptions.map((m) => (
-                            <option key={m.name.toLowerCase()} value={m.name}>
-                              👤 {m.name}
-                            </option>
-                          ))}
-                        </select>
+                        {readOnly ? (
+                          <span style={{ fontSize: '0.74rem', fontWeight: 700, color: curMgr ? '#a855f7' : 'var(--text-muted)' }}>
+                            👤 {curMgr || 'Unassigned'}
+                          </span>
+                        ) : (
+                          <select
+                            className="form-select"
+                            value={curMgr}
+                            onChange={(e) => handleUpdatePartyManager(p.id, e.target.value)}
+                            style={{
+                              padding: '3px 8px',
+                              fontSize: '0.73rem',
+                              fontWeight: 700,
+                              width: 148,
+                              borderColor: curMgr ? 'rgba(168,85,247,0.45)' : undefined,
+                              color: curMgr ? '#a855f7' : 'var(--text-muted)'
+                            }}
+                          >
+                            <option value="">👤 Unassigned</option>
+                            {mgrOptions.map((m) => (
+                              <option key={m.name.toLowerCase()} value={m.name}>
+                                👤 {m.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                       </td>
                       <td style={{ padding: '10px 10px' }}>
-                        <select
-                          className="form-select"
-                          value={p.vasooli_day || ''}
-                          onChange={(e) => handleUpdatePartyVasooliDay(p.id, e.target.value)}
-                          style={{
-                            padding: '3px 8px',
-                            fontSize: '0.73rem',
-                            fontWeight: 700,
-                            width: 138,
-                            borderColor: p.vasooli_day ? 'rgba(99,102,241,0.45)' : undefined,
-                            color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)'
-                          }}
-                        >
-                          {WEEKDAY_OPTIONS.map((d) => (
-                            <option key={d.value || '__flex__'} value={d.value}>
-                              {d.value ? `📅 ${d.label}` : 'Flexible (7d+)'}
-                            </option>
-                          ))}
-                        </select>
+                        {readOnly ? (
+                          <span style={{ fontSize: '0.74rem', fontWeight: 700, color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)' }}>
+                            📅 {p.vasooli_day || 'Flexible (7d+)'}
+                          </span>
+                        ) : (
+                          <select
+                            className="form-select"
+                            value={p.vasooli_day || ''}
+                            onChange={(e) => handleUpdatePartyVasooliDay(p.id, e.target.value)}
+                            style={{
+                              padding: '3px 8px',
+                              fontSize: '0.73rem',
+                              fontWeight: 700,
+                              width: 138,
+                              borderColor: p.vasooli_day ? 'rgba(99,102,241,0.45)' : undefined,
+                              color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)'
+                            }}
+                          >
+                            {WEEKDAY_OPTIONS.map((d) => (
+                              <option key={d.value || '__flex__'} value={d.value}>
+                                {d.value ? `📅 ${d.label}` : 'Flexible (7d+)'}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                       </td>
                       <td style={{ padding: '10px 12px' }}>
                         <span style={{ color: agingColor, fontWeight: 700 }}>

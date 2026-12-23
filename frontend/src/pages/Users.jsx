@@ -13,11 +13,13 @@ const getAvatar = (username) => {
 }
 
 const ROLE_META = {
-  admin:     { label: 'Super Admin',        color: '#a855f7', bg: 'rgba(168,85,247,0.12)', icon: '👑' },
-  manager:   { label: 'Manager',            color: '#3b82f6', bg: 'rgba(59,130,246,0.12)',  icon: '🏢' },
-  agent:     { label: 'Agent',              color: '#22c55e', bg: 'rgba(34,197,94,0.12)',   icon: '👤' },
-  wholesale: { label: 'Wholesale Operator', color: '#f59e0b', bg: 'rgba(245,158,11,0.12)',  icon: '🏪' },
+  admin:            { label: 'Super Admin',        color: '#a855f7', bg: 'rgba(168,85,247,0.12)', icon: '👑' },
+  manager:          { label: 'Manager',            color: '#3b82f6', bg: 'rgba(59,130,246,0.12)',  icon: '🏢' },
+  agent:            { label: 'Agent',              color: '#22c55e', bg: 'rgba(34,197,94,0.12)',   icon: '👤' },
+  wholesale:        { label: 'Wholesale Operator', color: '#f59e0b', bg: 'rgba(245,158,11,0.12)',  icon: '🏪' },
+  wholesale_viewer: { label: 'Wholesale Viewer',   color: '#06b6d4', bg: 'rgba(6,182,212,0.12)',   icon: '👁️' },
 }
+const isWholesaleIsolatedRole = (r) => r === 'wholesale' || r === 'wholesale_viewer'
 
 // ─── Confirm Delete Modal ───
 function ConfirmDeleteModal({ user, onConfirm, onCancel, loading }) {
@@ -175,12 +177,13 @@ function UserFormModal({ editUser, stores, onClose, onSave, loading }) {
                 <option value="manager">🏢 Manager — No P&L / Settings</option>
                 <option value="agent">👤 Agent — Order Lookup Only</option>
                 <option value="wholesale">🏪 Wholesale Operator — Trace Wholesale Only</option>
+                <option value="wholesale_viewer">👁️ Wholesale Viewer — Parties & Vasooli (Read-Only)</option>
               </select>
             </div>
           </div>
 
           {/* Store Permissions */}
-          {form.role !== 'admin' && form.role !== 'wholesale' && (
+          {form.role !== 'admin' && !isWholesaleIsolatedRole(form.role) && (
             <div style={{
               background: 'var(--bg-surface)', border: '1px solid var(--border)',
               borderRadius: 'var(--radius-sm)', padding: '14px 16px', marginBottom: 22
@@ -216,7 +219,7 @@ function UserFormModal({ editUser, stores, onClose, onSave, loading }) {
           )}
 
           {/* Permissions */}
-          {form.role !== 'wholesale' ? (
+          {!isWholesaleIsolatedRole(form.role) ? (
             <div style={{
               background: 'var(--bg-surface)', border: '1px solid var(--border)',
               borderRadius: 'var(--radius-sm)', padding: '14px 16px', marginBottom: 22
@@ -242,6 +245,14 @@ function UserFormModal({ editUser, stores, onClose, onSave, loading }) {
                 />
                 <span style={{ fontSize: '0.82rem', color: 'var(--brand)' }}>⚡ Allow Final Status (Delivered / Return Received)</span>
               </label>
+            </div>
+          ) : form.role === 'wholesale_viewer' ? (
+            <div style={{
+              background: 'rgba(6,182,212,0.09)', border: '1px solid rgba(6,182,212,0.32)',
+              borderRadius: 'var(--radius-sm)', padding: '12px 16px', marginBottom: 22,
+              fontSize: '0.8rem', color: '#06b6d4', lineHeight: 1.5
+            }}>
+              👁️ <strong>Read-Only Wholesale Viewer:</strong> Yeh user sirf <strong>Parties & Khata</strong> aur <strong>Vasooli (+ Manager Recovery)</strong> dekh sakega — Call, WhatsApp Reminder aur PDF Print allow hai, jabke <strong>Home, Bills, Day Book</strong> aur tamam <strong>Add / Edit / Delete</strong> actions permanently locked rahenge.
             </div>
           ) : (
             <div style={{
@@ -322,7 +333,14 @@ function UserRow({ u, stores, currentUserId, onEdit, onDelete }) {
               </span>
             </div>
           )}
-          {u.role !== 'admin' && u.role !== 'wholesale' && (
+          {u.role === 'wholesale_viewer' && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+              <span style={{ fontSize: '0.63rem', background: 'rgba(6,182,212,0.12)', color: '#06b6d4', padding: '1px 6px', borderRadius: 4, border: '1px solid rgba(6,182,212,0.3)', fontWeight: 600 }}>
+                👁️ Parties & Vasooli (Read-Only)
+              </span>
+            </div>
+          )}
+          {u.role !== 'admin' && !isWholesaleIsolatedRole(u.role) && (
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
               {Array.isArray(u.allowed_stores) && u.allowed_stores.length > 0 ? (
                 u.allowed_stores.map(sid => {
@@ -468,6 +486,7 @@ export default function Users() {
     managers: users.filter(u => u.role === 'manager').length,
     agents: users.filter(u => u.role === 'agent').length,
     wholesale: users.filter(u => u.role === 'wholesale').length,
+    viewers: users.filter(u => u.role === 'wholesale_viewer').length,
   }
 
   return (
@@ -493,6 +512,7 @@ export default function Users() {
           { label: 'Managers', value: stats.managers, icon: '🏢', color: '#3b82f6' },
           { label: 'Agents', value: stats.agents, icon: '👤', color: '#22c55e' },
           { label: 'Wholesale', value: stats.wholesale, icon: '🏪', color: '#f59e0b' },
+          { label: 'Viewers', value: stats.viewers, icon: '👁️', color: '#06b6d4' },
         ].map(s => (
           <div key={s.label} style={{
             flex: '1 1 140px', background: 'var(--bg-surface)', border: '1px solid var(--border)',
@@ -542,6 +562,7 @@ export default function Users() {
             <option value="manager">Manager</option>
             <option value="agent">Agent</option>
             <option value="wholesale">Wholesale Operator</option>
+            <option value="wholesale_viewer">Wholesale Viewer (Read-Only)</option>
           </select>
           <button className="btn btn-secondary btn-sm" onClick={fetchUsers} title="Refresh">
             🔄 Refresh
@@ -652,7 +673,7 @@ function RoleAuthorityMatrix({ addToast, token }) {
     icon: item.icon
   }))
 
-  const roles = ['manager', 'agent', 'wholesale']
+  const roles = ['manager', 'agent', 'wholesale', 'wholesale_viewer']
 
   const hasAccess = (role, pageId) => {
     if (role === 'admin') return true
@@ -696,6 +717,7 @@ function RoleAuthorityMatrix({ addToast, token }) {
   const managerCount = Array.isArray(permissions) ? permissions.filter(p => p.role_name === 'manager').length : 0
   const agentCount = Array.isArray(permissions) ? permissions.filter(p => p.role_name === 'agent').length : 0
   const wholesaleCount = Array.isArray(permissions) ? permissions.filter(p => p.role_name === 'wholesale').length : 0
+  const viewerCount = Array.isArray(permissions) ? permissions.filter(p => p.role_name === 'wholesale_viewer').length : 0
 
   return (
     <div style={{
@@ -731,6 +753,9 @@ function RoleAuthorityMatrix({ addToast, token }) {
             <span style={{ fontSize: '0.72rem', background: 'rgba(245,158,11,0.12)', color: '#f59e0b', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>
               Wholesale: {wholesaleCount}/{pages.length}
             </span>
+            <span style={{ fontSize: '0.72rem', background: 'rgba(6,182,212,0.12)', color: '#06b6d4', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>
+              Viewer: {viewerCount}/{pages.length}
+            </span>
           </div>
           <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', transition: 'transform 0.2s', display: 'inline-block', transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}>▼</span>
         </div>
@@ -756,7 +781,7 @@ function RoleAuthorityMatrix({ addToast, token }) {
                       fontWeight: 600, fontSize: '0.72rem', minWidth: 140, padding: '12px 20px'
                     }}>
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                        <span>{ROLE_META[role]?.icon} {role.toUpperCase()} ACCESS</span>
+                        <span>{ROLE_META[role]?.icon} {(ROLE_META[role]?.label || role).toUpperCase()}</span>
                       </div>
                     </th>
                   ))}

@@ -69,6 +69,7 @@ export default function WholesaleMobileApp({
   lastSyncedAt = 0,
   cachedDates = [],
   dateHasCache = true,
+  isViewer = false,
   isAdmin,
   isSuperAdmin,
   summary,
@@ -98,11 +99,15 @@ export default function WholesaleMobileApp({
   const { user, theme, toggleTheme, logout } = useApp()
   const isDark = theme === 'dark'
 
-  // Strict RBAC default tab: Super Admin -> Home Overview, Staff -> Bills
-  const [mTab, setMTab] = useState(() => (isSuperAdmin ? 'home' : 'bills'))
+  // Strict RBAC default tab: Viewer -> Parties, Super Admin -> Home Overview, Staff -> Bills
+  const [mTab, setMTab] = useState(() => (isViewer ? 'parties' : (isSuperAdmin ? 'home' : 'bills')))
   useEffect(() => {
+    if (isViewer) {
+      if (mTab !== 'parties' && mTab !== 'vasooli') setMTab('parties')
+      return
+    }
     if (!isSuperAdmin && mTab === 'home') setMTab('bills')
-  }, [isSuperAdmin, mTab])
+  }, [isViewer, isSuperAdmin, mTab])
 
   useEffect(() => {
     if (externalTabJump?.tab) {
@@ -589,6 +594,7 @@ export default function WholesaleMobileApp({
   const handleVasooliReminder = async (party) => {
     const msg = buildPartyReminderText(party)
     openMobileWhatsApp(party.phone, msg, addToast)
+    if (isViewer) return
     try {
       await wsFetch(`/parties/${party.id}/mark-reminded`, { method: 'POST', token })
       loadVasooli()
@@ -672,7 +678,12 @@ export default function WholesaleMobileApp({
   const semBlue = isDark ? '#60a5fa' : '#2563eb'
   const fontMono = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
 
-  const navItems = isSuperAdmin
+  const navItems = isViewer
+    ? [
+        { id: 'parties', icon: 'users', label: 'Parties' },
+        { id: 'vasooli', icon: 'wallet', label: 'Vasooli', badge: vasooliData?.counts?.due_today || 0 }
+      ]
+    : isSuperAdmin
     ? [
         { id: 'home', icon: 'home', label: 'Home' },
         { id: 'bills', icon: 'receipt', label: 'Bills', badge: salesBills.length + vendorBills.length },
@@ -775,14 +786,23 @@ export default function WholesaleMobileApp({
                     flexShrink: 0
                   }}
                 >
-                  {isSuperAdmin ? 'Admin' : (user?.username || 'Staff')}
+                  {isSuperAdmin ? 'Admin' : isViewer ? '👁️ Viewer' : (user?.username || 'Staff')}
                 </span>
               </div>
               <div style={{ fontSize: 12, color: inkMuted, fontWeight: 400, marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: isDayClosed ? inkMuted : semGreen, flexShrink: 0 }} />
-                <span>{isDayClosed ? 'Closed' : 'Open'}</span>
-                <span>·</span>
-                <span style={{ fontFamily: fontMono, fontVariantNumeric: 'tabular-nums' }}>{fmtDate(selectedDate)}</span>
+                {isViewer ? (
+                  <>
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#06b6d4', flexShrink: 0 }} />
+                    <span>Read-Only · Parties & Vasooli</span>
+                  </>
+                ) : (
+                  <>
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: isDayClosed ? inkMuted : semGreen, flexShrink: 0 }} />
+                    <span>{isDayClosed ? 'Closed' : 'Open'}</span>
+                    <span>·</span>
+                    <span style={{ fontFamily: fontMono, fontVariantNumeric: 'tabular-nums' }}>{fmtDate(selectedDate)}</span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -899,7 +919,8 @@ export default function WholesaleMobileApp({
           </div>
         </div>
 
-        {/* Date Switcher Bar (strict 4px grid, 36px height) */}
+        {/* Date Switcher Bar (strict 4px grid, 36px height — hidden for Read-Only Viewer) */}
+        {!isViewer && (
         <div
           style={{
             marginTop: 12,
@@ -1013,6 +1034,7 @@ export default function WholesaleMobileApp({
             <span>{isDayClosed ? 'Report' : 'Close'}</span>
           </button>
         </div>
+        )}
       </div>
 
       {/* ─── MAIN SCROLLABLE CONTENT ─── */}
@@ -1137,7 +1159,7 @@ export default function WholesaleMobileApp({
             )}
           </div>
         )}
-        {isDayClosed && (
+        {isDayClosed && !isViewer && (
           <div
             style={{
               background: cardBg,
@@ -2788,14 +2810,16 @@ export default function WholesaleMobileApp({
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenNewParty('customer')}
-                className="btn btn-primary"
-                style={{ padding: '0 12px', fontWeight: 800, fontSize: '0.78rem', whiteSpace: 'nowrap' }}
-              >
-                ➕ Party
-              </button>
+              {!isViewer && onOpenNewParty && (
+                <button
+                  type="button"
+                  onClick={() => onOpenNewParty('customer')}
+                  className="btn btn-primary"
+                  style={{ padding: '0 12px', fontWeight: 800, fontSize: '0.78rem', whiteSpace: 'nowrap' }}
+                >
+                  ➕ Party
+                </button>
+              )}
             </div>
 
             {/* Balance Type + Day Filters */}
@@ -2943,7 +2967,7 @@ export default function WholesaleMobileApp({
                     </div>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: isViewer ? 'repeat(3, 1fr)' : 'repeat(4, 1fr)', gap: 6 }}>
                     <a
                       href={callHref || undefined}
                       onClick={(ev) => { if (!callHref) { ev.preventDefault(); addToast('Phone number saved nahi hai', 'error') } }}
@@ -2977,28 +3001,30 @@ export default function WholesaleMobileApp({
                     >
                       💚 WA
                     </button>
-                    <button
-                      type="button"
-                      disabled={isDayClosed}
-                      onClick={() => setQuickCashSheet({
-                        direction: (Number(p.net_balance) || 0) < 0 ? 'out' : 'in',
-                        partyId: String(p.id),
-                        partyName: p.name
-                      })}
-                      style={{
-                        padding: '7px 4px',
-                        borderRadius: 8,
-                        border: '1px solid rgba(99,102,241,0.35)',
-                        background: 'rgba(99,102,241,0.12)',
-                        color: 'var(--brand)',
-                        fontSize: '0.72rem',
-                        fontWeight: 800,
-                        cursor: isDayClosed ? 'not-allowed' : 'pointer',
-                        opacity: isDayClosed ? 0.5 : 1
-                      }}
-                    >
-                      💵 Cash
-                    </button>
+                    {!isViewer && (
+                      <button
+                        type="button"
+                        disabled={isDayClosed}
+                        onClick={() => setQuickCashSheet({
+                          direction: (Number(p.net_balance) || 0) < 0 ? 'out' : 'in',
+                          partyId: String(p.id),
+                          partyName: p.name
+                        })}
+                        style={{
+                          padding: '7px 4px',
+                          borderRadius: 8,
+                          border: '1px solid rgba(99,102,241,0.35)',
+                          background: 'rgba(99,102,241,0.12)',
+                          color: 'var(--brand)',
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          cursor: isDayClosed ? 'not-allowed' : 'pointer',
+                          opacity: isDayClosed ? 0.5 : 1
+                        }}
+                      >
+                        💵 Cash
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -3065,11 +3091,12 @@ export default function WholesaleMobileApp({
                     token={token}
                     addToast={addToast}
                     isSuperAdmin={isSuperAdmin}
+                    readOnly={isViewer}
                     compactMobile
                     isDark={isDark}
                     isDayClosed={isDayClosed}
                     refreshSignal={recoveryRefreshSignal}
-                    onCollectCash={(p) => { if (requireOnline('Cash entry')) setQuickCashSheet({ direction: 'in', partyId: String(p.id), partyName: p.name }) }}
+                    onCollectCash={isViewer ? null : (p) => { if (requireOnline('Cash entry')) setQuickCashSheet({ direction: 'in', partyId: String(p.id), partyName: p.name }) }}
                     onOpenLedgerExternal={(pid) => setLedgerPartyId(pid)}
                     onRefreshAll={handleRefreshEverything}
                   />
@@ -3182,8 +3209,8 @@ export default function WholesaleMobileApp({
               )}
             </div>
 
-            {/* Always-Visible Quick Day / Multi-Select Bulk Manager & Day Bar (Mobile Parity) */}
-            {filteredVasooli.length > 0 && (() => {
+            {/* Always-Visible Quick Day / Multi-Select Bulk Manager & Day Bar (Hidden for Read-Only Viewer) */}
+            {!isViewer && filteredVasooli.length > 0 && (() => {
               const isManualSel = vasooliSelectedIds.size > 0
               const unassignedCnt = filteredVasooli.filter((p) => !String(p.assigned_manager_name || '').trim()).length
               const isOpenPanel = showMobileBulkBar || isManualSel
@@ -3361,19 +3388,21 @@ export default function WholesaleMobileApp({
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={(ev) => {
-                            setVasooliSelectedIds((prev) => {
-                              const next = new Set(prev)
-                              if (ev.target.checked) next.add(p.id)
-                              else next.delete(p.id)
-                              return next
-                            })
-                          }}
-                          style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0 }}
-                        />
+                        {!isViewer && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(ev) => {
+                              setVasooliSelectedIds((prev) => {
+                                const next = new Set(prev)
+                                if (ev.target.checked) next.add(p.id)
+                                else next.delete(p.id)
+                                return next
+                              })
+                            }}
+                            style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0 }}
+                          />
+                        )}
                         <div style={{ minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <span
@@ -3417,64 +3446,97 @@ export default function WholesaleMobileApp({
                       </div>
                     </div>
 
-                    {/* Inline 1-Click Manager + Vasooli Day Quick Selectors */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                      <select
-                        value={curMgr}
-                        onChange={(ev) => handleUpdateVasooliManager(p.id, ev.target.value)}
-                        style={{
-                          fontSize: '0.71rem',
-                          fontWeight: 700,
-                          padding: '5px 7px',
-                          borderRadius: 7,
-                          background: elevBg,
-                          color: curMgr ? '#a855f7' : 'var(--text-muted)',
-                          border: `1px solid ${curMgr ? 'rgba(168,85,247,0.4)' : borderCol}`
-                        }}
-                      >
-                        <option value="">👤 Unassigned Mgr</option>
-                        {mgrOpts.map((m) => (
-                          <option key={m.name.toLowerCase()} value={m.name}>👤 {m.name}</option>
-                        ))}
-                      </select>
-                      <select
-                        value={p.vasooli_day || ''}
-                        onChange={(ev) => handleUpdateVasooliDay(p.id, ev.target.value)}
-                        style={{
-                          fontSize: '0.71rem',
-                          fontWeight: 700,
-                          padding: '5px 7px',
-                          borderRadius: 7,
-                          background: elevBg,
-                          color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)',
-                          border: `1px solid ${p.vasooli_day ? 'rgba(99,102,241,0.4)' : borderCol}`
-                        }}
-                      >
-                        {WEEKDAY_OPTIONS.map((w) => (
-                          <option key={w.value} value={w.value}>{w.value ? `📅 ${w.value}` : 'Flexible'}</option>
-                        ))}
-                      </select>
-                    </div>
+                    {/* Inline 1-Click Manager + Vasooli Day Quick Selectors (Read-Only Badges for Viewer) */}
+                    {isViewer ? (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '3px 8px', borderRadius: 7, background: elevBg, color: curMgr ? '#a855f7' : 'var(--text-muted)', border: `1px solid ${curMgr ? 'rgba(168,85,247,0.35)' : borderCol}` }}>
+                          👤 {curMgr || 'Unassigned Mgr'}
+                        </span>
+                        <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '3px 8px', borderRadius: 7, background: elevBg, color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)', border: `1px solid ${p.vasooli_day ? 'rgba(99,102,241,0.35)' : borderCol}` }}>
+                          📅 {p.vasooli_day || 'Flexible'}
+                        </span>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                        <select
+                          value={curMgr}
+                          onChange={(ev) => handleUpdateVasooliManager(p.id, ev.target.value)}
+                          style={{
+                            fontSize: '0.71rem',
+                            fontWeight: 700,
+                            padding: '5px 7px',
+                            borderRadius: 7,
+                            background: elevBg,
+                            color: curMgr ? '#a855f7' : 'var(--text-muted)',
+                            border: `1px solid ${curMgr ? 'rgba(168,85,247,0.4)' : borderCol}`
+                          }}
+                        >
+                          <option value="">👤 Unassigned Mgr</option>
+                          {mgrOpts.map((m) => (
+                            <option key={m.name.toLowerCase()} value={m.name}>👤 {m.name}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={p.vasooli_day || ''}
+                          onChange={(ev) => handleUpdateVasooliDay(p.id, ev.target.value)}
+                          style={{
+                            fontSize: '0.71rem',
+                            fontWeight: 700,
+                            padding: '5px 7px',
+                            borderRadius: 7,
+                            background: elevBg,
+                            color: p.vasooli_day ? '#818cf8' : 'var(--text-secondary)',
+                            border: `1px solid ${p.vasooli_day ? 'rgba(99,102,241,0.4)' : borderCol}`
+                          }}
+                        >
+                          {WEEKDAY_OPTIONS.map((w) => (
+                            <option key={w.value} value={w.value}>{w.value ? `📅 ${w.value}` : 'Flexible'}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.9fr 1fr', gap: 6 }}>
-                      <button
-                        type="button"
-                        disabled={isDayClosed}
-                        onClick={() => setQuickCashSheet({ direction: 'in', partyId: String(p.id), partyName: p.name })}
-                        style={{
-                          padding: '8px 6px',
-                          borderRadius: 8,
-                          border: 'none',
-                          background: '#059669',
-                          color: '#fff',
-                          fontSize: '0.76rem',
-                          fontWeight: 800,
-                          cursor: isDayClosed ? 'not-allowed' : 'pointer',
-                          opacity: isDayClosed ? 0.5 : 1
-                        }}
-                      >
-                        💵 Collect
-                      </button>
+                    <div style={{ display: 'grid', gridTemplateColumns: isViewer ? '1fr 0.9fr 1fr' : '1.2fr 0.9fr 1fr', gap: 6 }}>
+                      {isViewer ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            recordRecentPartyId(p.id)
+                            setLedgerPartyId(p.id)
+                          }}
+                          style={{
+                            padding: '8px 6px',
+                            borderRadius: 8,
+                            border: `1px solid ${borderCol}`,
+                            background: elevBg,
+                            color: 'var(--text-primary)',
+                            fontSize: '0.76rem',
+                            fontWeight: 800,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          📄 Ledger
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isDayClosed}
+                          onClick={() => setQuickCashSheet({ direction: 'in', partyId: String(p.id), partyName: p.name })}
+                          style={{
+                            padding: '8px 6px',
+                            borderRadius: 8,
+                            border: 'none',
+                            background: '#059669',
+                            color: '#fff',
+                            fontSize: '0.76rem',
+                            fontWeight: 800,
+                            cursor: isDayClosed ? 'not-allowed' : 'pointer',
+                            opacity: isDayClosed ? 0.5 : 1
+                          }}
+                        >
+                          💵 Collect
+                        </button>
+                      )}
                       <a
                         href={callHref || undefined}
                         onClick={(ev) => { if (!callHref) { ev.preventDefault(); addToast('Phone missing', 'error') } }}
@@ -3593,7 +3655,7 @@ export default function WholesaleMobileApp({
       </nav>
 
       {/* ─── BOTTOM SHEET: QUICK CASH / VASOOLI ENTRY ─── */}
-      {quickCashSheet && (
+      {!isViewer && quickCashSheet && (
         <MobileQuickCashSheet
           initial={quickCashSheet}
           selectedDate={selectedDate}
@@ -3609,7 +3671,7 @@ export default function WholesaleMobileApp({
       )}
 
       {/* ─── BOTTOM SHEET: QUICK BILL ENTRY ─── */}
-      {quickBillSheet && (
+      {!isViewer && quickBillSheet && (
         <MobileQuickBillSheet
           initialMode={quickBillSheet.mode}
           initialBillNumber={quickBillSheet.billNumber || ''}
@@ -3638,7 +3700,7 @@ export default function WholesaleMobileApp({
         />
       )}
 
-      {aiBillModalMode && (
+      {!isViewer && aiBillModalMode && (
         <Suspense fallback={null}>
           <WholesaleBulkAiScanModal
             mode={aiBillModalMode}
@@ -3655,7 +3717,7 @@ export default function WholesaleMobileApp({
         </Suspense>
       )}
 
-      {showDayBookAi && (
+      {!isViewer && showDayBookAi && (
         <Suspense fallback={null}>
           <WholesaleDayBookAiModal
             selectedDate={selectedDate}
@@ -3670,7 +3732,7 @@ export default function WholesaleMobileApp({
         </Suspense>
       )}
 
-      {editingDbEntry && (
+      {!isViewer && editingDbEntry && (
         <Suspense fallback={null}>
           <WholesaleEditDayBookModal
             entry={editingDbEntry}
@@ -3694,7 +3756,7 @@ export default function WholesaleMobileApp({
         </Suspense>
       )}
 
-      {mobileCrossSlips && (
+      {!isViewer && mobileCrossSlips && (
         <Suspense fallback={null}>
           <WholesaleCrossSlipsModal
             selectedDate={selectedDate}

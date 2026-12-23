@@ -76,7 +76,7 @@ function requireWholesaleAccess(req, res, next) {
   if (!req.user) {
     return res.status(401).json({ success: false, message: 'Authentication required' });
   }
-  if (req.user.role === 'admin' || req.user.role === 'wholesale') {
+  if (req.user.role === 'admin' || req.user.role === 'wholesale' || req.user.role === 'wholesale_viewer') {
     return next();
   }
   try {
@@ -88,7 +88,38 @@ function requireWholesaleAccess(req, res, next) {
   return res.status(403).json({ success: false, message: 'Trace Wholesale access permission required' });
 }
 
+// Strict Backend Read-Only & Scope Guard for 'wholesale_viewer' (Parties & Vasooli GET only)
+const VIEWER_ALLOWED_GET_PATTERNS = [
+  /^\/parties\/?$/,
+  /^\/parties\/\d+\/ledger\/?$/,
+  /^\/vasooli\/?$/,
+  /^\/managers\/?$/,
+  /^\/manager-weekly-recovery\/?$/,
+  /^\/tally-template\/?$/,
+  /^\/drive-photo\/.+$/
+];
+
+function enforceWholesaleViewerGuard(req, res, next) {
+  if (req.user?.role !== 'wholesale_viewer') return next();
+  if (String(req.method || '').toUpperCase() !== 'GET') {
+    return res.status(403).json({
+      success: false,
+      message: '👁️ Read-Only Viewer: koi entry add, edit ya delete nahi ho sakti'
+    });
+  }
+  const p = String(req.path || '');
+  const allowed = VIEWER_ALLOWED_GET_PATTERNS.some((re) => re.test(p));
+  if (!allowed) {
+    return res.status(403).json({
+      success: false,
+      message: '👁️ Wholesale Viewer sirf Parties aur Vasooli dekh sakta hai'
+    });
+  }
+  return next();
+}
+
 router.use(requireWholesaleAccess);
+router.use(enforceWholesaleViewerGuard);
 
 // ── Compressed Photo Upload & AI Handwritten Bill Scanner ────────────────────
 router.post('/upload-photo', async (req, res) => {

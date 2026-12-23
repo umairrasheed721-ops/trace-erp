@@ -1716,6 +1716,7 @@ export default function WholesalePartiesTab({
   parties = [],
   isAdmin,
   isSuperAdmin = false,
+  readOnly = false,
   tallyTemplate = '',
   onTallyTemplateSaved,
   token,
@@ -2032,9 +2033,11 @@ export default function WholesalePartiesTab({
           >
             📥 Excel ({filtered.length})
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => onOpenNewParty('customer')}>
-            ➕ Add Party
-          </button>
+          {!readOnly && onOpenNewParty && (
+            <button type="button" className="btn btn-primary" onClick={() => onOpenNewParty('customer')}>
+              ➕ Add Party
+            </button>
+          )}
           {selectedIds.size > 0 && (
             <button
               type="button"
@@ -2266,15 +2269,17 @@ export default function WholesalePartiesTab({
                           >
                             📲 Tally
                           </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => onEditParty(p)}
-                            title="Edit Party Profile (Name, Phone, City, Type, Initial Balance)"
-                          >
-                            ✏️
-                          </button>
-                          {isAdmin && (
+                          {!readOnly && onEditParty && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => onEditParty(p)}
+                              title="Edit Party Profile (Name, Phone, City, Type, Initial Balance)"
+                            >
+                              ✏️
+                            </button>
+                          )}
+                          {!readOnly && isAdmin && (
                             <button
                               type="button"
                               className="btn btn-danger btn-sm"

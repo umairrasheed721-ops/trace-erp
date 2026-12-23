@@ -49,6 +49,7 @@ export default function WholesaleManagerRecoveryTab({
   token,
   addToast,
   isSuperAdmin = false,
+  readOnly = false,
   compactMobile = false,
   isDark = false,
   isDayClosed = false,
@@ -225,9 +226,11 @@ export default function WholesaleManagerRecoveryTab({
     }
     const text = buildPartyReminderText(p)
     await openWhatsAppSmart(p.phone, text)
-    try {
-      await wsFetch(`/parties/${p.id}/reminded`, { method: 'POST', token })
-    } catch (_) {}
+    if (!readOnly) {
+      try {
+        await wsFetch(`/parties/${p.id}/reminded`, { method: 'POST', token })
+      } catch (_) {}
+    }
     addToast(`💚 ${p.name} ko payment reminder open kar diya!`, 'success')
   }
 
@@ -952,23 +955,25 @@ export default function WholesaleManagerRecoveryTab({
                                     <span style={{ fontSize: '0.65rem', fontWeight: 800, padding: '2px 6px', borderRadius: 6, background: 'rgba(14,165,233,0.14)', color: '#0284c7' }}>
                                       {p.manager_role === 'secondary' ? `🤝 Support for ${p.co_manager_name}` : `🤝 2nd: ${p.secondary_manager_name}`}
                                     </span>
-                                    <button
-                                      type="button"
-                                      disabled={handoverBusyId === p.id}
-                                      onClick={() => handleHandoverToSecondary(p)}
-                                      style={{
-                                        padding: '2px 7px',
-                                        borderRadius: 6,
-                                        border: '1px solid rgba(16,185,129,0.45)',
-                                        background: 'rgba(16,185,129,0.12)',
-                                        color: '#10b981',
-                                        fontSize: '0.65rem',
-                                        fontWeight: 800,
-                                        cursor: 'pointer'
-                                      }}
-                                    >
-                                      {handoverBusyId === p.id ? '...' : `🔄 Shift → ${p.secondary_manager_name}`}
-                                    </button>
+                                    {!readOnly && (
+                                      <button
+                                        type="button"
+                                        disabled={handoverBusyId === p.id}
+                                        onClick={() => handleHandoverToSecondary(p)}
+                                        style={{
+                                          padding: '2px 7px',
+                                          borderRadius: 6,
+                                          border: '1px solid rgba(16,185,129,0.45)',
+                                          background: 'rgba(16,185,129,0.12)',
+                                          color: '#10b981',
+                                          fontSize: '0.65rem',
+                                          fontWeight: 800,
+                                          cursor: 'pointer'
+                                        }}
+                                      >
+                                        {handoverBusyId === p.id ? '...' : `🔄 Shift → ${p.secondary_manager_name}`}
+                                      </button>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -1199,7 +1204,7 @@ export default function WholesaleManagerRecoveryTab({
                                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => openLedger(p.id)}>
                                       📖 Khata
                                     </button>
-                                    {p.secondary_manager_name && (
+                                    {!readOnly && p.secondary_manager_name && (
                                       <button
                                         type="button"
                                         className="btn btn-secondary btn-sm"

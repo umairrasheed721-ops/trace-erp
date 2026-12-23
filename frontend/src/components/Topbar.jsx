@@ -86,7 +86,7 @@ export default function Topbar() {
 
   // 🔔 Live Monitor Alert Counters Engine (skips background tabs & dead /api/monitors endpoints)
   useEffect(() => {
-    if (!activeStoreId || user?.role === 'wholesale') return;
+    if (!activeStoreId || user?.role === 'wholesale' || user?.role === 'wholesale_viewer') return;
     const fetchCounts = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
@@ -254,7 +254,8 @@ export default function Topbar() {
     return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${timeStr}`;
   };
 
-  if (user?.role === 'wholesale') {
+  if (user?.role === 'wholesale' || user?.role === 'wholesale_viewer') {
+    const isViewerRole = user?.role === 'wholesale_viewer';
     return (
       <header className="topbar" style={{ borderBottom: 'none' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 20px', height: '100%', width: '100%' }}>
@@ -262,10 +263,11 @@ export default function Topbar() {
             <span style={{
               display: 'inline-flex', alignItems: 'center', gap: 8,
               padding: '6px 14px', borderRadius: 20,
-              background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.28)',
-              color: '#f59e0b', fontWeight: 800, fontSize: '0.84rem'
+              background: isViewerRole ? 'rgba(6, 182, 212, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+              border: isViewerRole ? '1px solid rgba(6, 182, 212, 0.32)' : '1px solid rgba(245, 158, 11, 0.28)',
+              color: isViewerRole ? '#06b6d4' : '#f59e0b', fontWeight: 800, fontSize: '0.84rem'
             }}>
-              🏪 Trace Wholesale Portal
+              {isViewerRole ? '👁️ Trace Wholesale — Read-Only Viewer' : '🏪 Trace Wholesale Portal'}
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

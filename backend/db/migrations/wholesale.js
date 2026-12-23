@@ -784,5 +784,18 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #28 (cross pair slip_missing) failed:', e.message);
     }
+  },
+  // 29. Seed isolated default Role Permissions for 'wholesale_viewer' Read-Only Role (Parties & Vasooli only)
+  (db) => {
+    try {
+      const existing = db.prepare("SELECT COUNT(*) AS cnt FROM role_permissions WHERE role_name = 'wholesale_viewer'").get();
+      if (!existing || Number(existing.cnt) === 0) {
+        db.prepare("INSERT INTO role_permissions (role_name, page_id) VALUES ('wholesale_viewer', '/wholesale')").run();
+        db.prepare("INSERT INTO role_permissions (role_name, page_id) VALUES ('wholesale_viewer', '/profile')").run();
+        console.log('✅ [Wholesale Migration #29] Seeded isolated permissions (/wholesale, /profile) for wholesale_viewer role.');
+      }
+    } catch (e) {
+      console.error('Wholesale Migration #29 (wholesale_viewer role_permissions seed) failed:', e.message);
+    }
   }
 ];

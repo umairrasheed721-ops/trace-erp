@@ -51,11 +51,13 @@ const LazyFallback = () => (
 
 export default function WholesaleManager() {
   const { token, user, addToast } = useApp()
+  const isViewer = user?.role === 'wholesale_viewer'
   const isAdmin = user?.role === 'admin' || user?.role === 'manager'
   const isSuperAdmin = user?.role === 'admin'
 
   const [selectedDate, setSelectedDate] = useState(() => todayPktDate())
   const [activeTab, setActiveTab] = useState(() => {
+    if (user?.role === 'wholesale_viewer') return 'parties'
     try {
       const saved = sessionStorage.getItem('trace_ws_active_tab')
       if (saved) return saved
@@ -68,12 +70,18 @@ export default function WholesaleManager() {
   }, [activeTab])
 
   useEffect(() => {
+    if (isViewer) {
+      if (activeTab !== 'parties' && activeTab !== 'vasooli' && activeTab !== 'manager_recovery') {
+        setActiveTab('parties')
+      }
+      return
+    }
     if (!isSuperAdmin && (activeTab === 'overview' || activeTab === 'analytics')) {
       setActiveTab('sales')
     } else if (!isAdmin && activeTab === 'audit') {
       setActiveTab('sales')
     }
-  }, [isSuperAdmin, isAdmin, activeTab])
+  }, [isViewer, isSuperAdmin, isAdmin, activeTab])
 
   const initialDateSnap = readDateSnapshot(selectedDate)
   const initialPartiesSnap = readPartiesSnapshot()
@@ -215,6 +223,35 @@ export default function WholesaleManager() {
 
     const reqTimeout = hasWarmCache ? 9000 : 15000
     try {
+      if (isViewer) {
+        // Strict Read-Only Viewer: ONLY fetch Parties, Tally Template & Vasooli (never hit Bills/DayBook/Summary!)
+        const [partiesRes, tallyRes] = await Promise.all([
+          wsFetch('/parties', { token, timeoutMs: reqTimeout }),
+          wsFetch('/tally-template', { token, timeoutMs: reqTimeout }).catch(() => ({ data: { template: '' } }))
+        ])
+        const freshParties = partiesRes.data || []
+        setParties(freshParties)
+        setTallyTemplate(tallyRes.data?.template || '')
+        setVasooliRefreshSignal((n) => n + 1)
+        setIsOffline(false)
+        setDateHasCache(true)
+        savePartiesSnapshot(freshParties)
+        setLastSyncedAt(Date.now())
+
+        if (!vasooliPrefetchedRef.current) {
+          vasooliPrefetchedRef.current = true
+          Promise.all([
+            wsFetch('/vasooli', { token, timeoutMs: 9000 }),
+            wsFetch('/managers', { token, timeoutMs: 9000 }).catch(() => ({ data: [] }))
+          ])
+            .then(([vRes, mRes]) => {
+              if (vRes?.data) saveVasooliSnapshot(vRes.data, Array.isArray(mRes?.data) ? mRes.data : [])
+            })
+            .catch(() => { vasooliPrefetchedRef.current = false })
+        }
+        return
+      }
+
       const [sumRes, billsRes, dbkRes, partiesRes, aiRes, driveRes, tallyRes, unvRes] = await Promise.all([
         wsFetch(`/summary?date=${selectedDate}`, { token, timeoutMs: reqTimeout }),
         wsFetch(`/bills?date=${selectedDate}`, { token, timeoutMs: reqTimeout }),
@@ -274,7 +311,7 @@ export default function WholesaleManager() {
     } finally {
       setLoading(false)
     }
-  }, [token, selectedDate, isSuperAdmin, addToast])
+  }, [token, selectedDate, isViewer, isSuperAdmin, addToast])
 
   useEffect(() => {
     refreshAll()
@@ -346,6 +383,7 @@ export default function WholesaleManager() {
           lastSyncedAt={lastSyncedAt}
           cachedDates={cachedDates}
           dateHasCache={dateHasCache}
+          isViewer={isViewer}
           isAdmin={isAdmin}
           isSuperAdmin={isSuperAdmin}
           summary={summary}
@@ -361,13 +399,13 @@ export default function WholesaleManager() {
           onVerifyAllDate={handleVerifyAllDate}
           onReopenDay={handleReopenDay}
           onOpenDayClose={() => setShowDayCloseModal(true)}
-          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
+          onOpenNewParty={isViewer ? null : (type, prefill = null, onCreated = null) => setPartyModal({
             party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
             defaultType: type,
             onCreated
           })}
-          onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
-          onEditBill={(bill, opts = {}) => setEditingBillModal({ bill, isDayClosed: opts?.isDayClosed ?? isDayClosed })}
+          onEditParty={isViewer ? null : (party) => setPartyModal({ party, defaultType: party.party_type })}
+          onEditBill={isViewer ? null : (bill, opts = {}) => setEditingBillModal({ bill, isDayClosed: opts?.isDayClosed ?? isDayClosed })}
           onPreviewPhoto={openLightbox}
           onSwitchToDesktop={() => switchViewMode('desktop')}
           unverifiedQueueMeta={unverifiedQueueMeta}
@@ -394,64 +432,87 @@ export default function WholesaleManager() {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>🏪 TRACE WHOLESALE</h2>
-            <span
-              style={{
-                padding: '4px 10px',
-                borderRadius: 14,
-                fontSize: '0.7rem',
-                fontWeight: 800,
-                whiteSpace: 'nowrap',
-                background: isDayClosed ? 'rgba(34,197,94,0.16)' : 'rgba(245,158,11,0.16)',
-                color: isDayClosed ? 'var(--green)' : '#f59e0b'
-              }}
-            >
-              {isDayClosed ? '🔒 DAY CLOSED' : '🟢 REPORTING OPEN'}
-            </span>
+            {isViewer ? (
+              <span
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 14,
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  whiteSpace: 'nowrap',
+                  background: 'rgba(6,182,212,0.14)',
+                  color: '#06b6d4',
+                  border: '1px solid rgba(6,182,212,0.32)'
+                }}
+              >
+                👁️ VIEW ONLY (Parties & Vasooli)
+              </span>
+            ) : (
+              <span
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 14,
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  whiteSpace: 'nowrap',
+                  background: isDayClosed ? 'rgba(34,197,94,0.16)' : 'rgba(245,158,11,0.16)',
+                  color: isDayClosed ? 'var(--green)' : '#f59e0b'
+                }}
+              >
+                {isDayClosed ? '🔒 DAY CLOSED' : '🟢 REPORTING OPEN'}
+              </span>
+            )}
           </div>
           <p style={{ margin: 0, marginTop: 3, fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            Digital Cross-Checker — Shop Sales Bills, WhatsApp Vendor Bills, Day Book & Khata Ledgers
+            {isViewer
+              ? 'Read-Only Access — Parties Khata Ledgers, Vasooli Reminders & Manager Recovery'
+              : 'Digital Cross-Checker — Shop Sales Bills, WhatsApp Vendor Bills, Day Book & Khata Ledgers'}
           </p>
         </div>
 
         {/* Date Controls & Day Close CTA */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setSelectedDate((d) => shiftPktDate(d, -1))}
-            title="Previous Day"
-          >
-            ◀ Prev
-          </button>
-          <input
-            type="date"
-            className="form-input"
-            value={selectedDate}
-            onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-            style={{ width: 152, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
-          />
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setSelectedDate(todayPktDate())}
-            disabled={selectedDate === todayPktDate()}
-            style={{
-              minWidth: 58,
-              justifyContent: 'center',
-              opacity: selectedDate === todayPktDate() ? 0.55 : 1
-            }}
-            title="Jump to Today"
-          >
-            Today
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setSelectedDate((d) => shiftPktDate(d, 1))}
-            title="Next Day"
-          >
-            Next ▶
-          </button>
+          {!isViewer && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSelectedDate((d) => shiftPktDate(d, -1))}
+                title="Previous Day"
+              >
+                ◀ Prev
+              </button>
+              <input
+                type="date"
+                className="form-input"
+                value={selectedDate}
+                onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+                style={{ width: 152, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSelectedDate(todayPktDate())}
+                disabled={selectedDate === todayPktDate()}
+                style={{
+                  minWidth: 58,
+                  justifyContent: 'center',
+                  opacity: selectedDate === todayPktDate() ? 0.55 : 1
+                }}
+                title="Jump to Today"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSelectedDate((d) => shiftPktDate(d, 1))}
+                title="Next Day"
+              >
+                Next ▶
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -582,18 +643,20 @@ export default function WholesaleManager() {
               🔓 Reopen Day
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setShowDayCloseModal(true)}
-            style={{
-              background: isDayClosed ? '#16a34a' : undefined,
-              borderColor: isDayClosed ? '#16a34a' : undefined,
-              fontWeight: 700
-            }}
-          >
-            {isDayClosed ? '📲 WhatsApp Day Report' : '🔒 Close Day & WhatsApp'}
-          </button>
+          {!isViewer && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowDayCloseModal(true)}
+              style={{
+                background: isDayClosed ? '#16a34a' : undefined,
+                borderColor: isDayClosed ? '#16a34a' : undefined,
+                fontWeight: 700
+              }}
+            >
+              {isDayClosed ? '📲 WhatsApp Day Report' : '🔒 Close Day & WhatsApp'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -639,7 +702,7 @@ export default function WholesaleManager() {
       )}
 
       {/* Closed Day Notice Banner */}
-      {isDayClosed && (
+      {isDayClosed && !isViewer && (
         <div
           style={{
             background: 'rgba(34,197,94,0.09)',
@@ -681,19 +744,26 @@ export default function WholesaleManager() {
 
       {/* Navigation Tabs */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto', paddingBottom: 4, WebkitOverflowScrolling: 'touch' }}>
-        {[
-          ...(isSuperAdmin ? [{ id: 'overview', label: '📊 Daily Cross-Check' }] : []),
-          { id: 'sales', label: `🧾 Sales Bills (${salesCount})` },
-          { id: 'billbook', label: `📖 Bill Book Tracker${summary?.bills?.hold_bills_count > 0 ? ` (${summary.bills.hold_bills_count} Hold)` : ''}` },
-          { id: 'purchases', label: `📦 Vendor Bills (${vendorCount})` },
-          { id: 'daybook', label: `📒 Day Book (${daybookCount})` },
-          { id: 'parties', label: `👥 Parties & Khata (${parties.length})` },
-          { id: 'vasooli', label: `📅 Vasooli Reminders${summary?.vasooli_due_today_count > 0 ? ` (${summary.vasooli_due_today_count})` : ''}` },
-          { id: 'manager_recovery', label: '📊 Manager Recovery' },
-          { id: 'cheques', label: `🏦 PDC Cheques${summary?.due_cheques_count > 0 ? ` (${summary.due_cheques_count} Due)` : ''}` },
-          ...(isSuperAdmin ? [{ id: 'analytics', label: '📈 Monthly & Aging' }] : []),
-          ...(isAdmin ? [{ id: 'audit', label: '🛡️ Audit Log' }] : [])
-        ].map((t) => (
+        {(isViewer
+          ? [
+              { id: 'parties', label: `👥 Parties & Khata (${parties.length})` },
+              { id: 'vasooli', label: '📅 Vasooli Reminders' },
+              { id: 'manager_recovery', label: '📊 Manager Recovery' }
+            ]
+          : [
+              ...(isSuperAdmin ? [{ id: 'overview', label: '📊 Daily Cross-Check' }] : []),
+              { id: 'sales', label: `🧾 Sales Bills (${salesCount})` },
+              { id: 'billbook', label: `📖 Bill Book Tracker${summary?.bills?.hold_bills_count > 0 ? ` (${summary.bills.hold_bills_count} Hold)` : ''}` },
+              { id: 'purchases', label: `📦 Vendor Bills (${vendorCount})` },
+              { id: 'daybook', label: `📒 Day Book (${daybookCount})` },
+              { id: 'parties', label: `👥 Parties & Khata (${parties.length})` },
+              { id: 'vasooli', label: `📅 Vasooli Reminders${summary?.vasooli_due_today_count > 0 ? ` (${summary.vasooli_due_today_count})` : ''}` },
+              { id: 'manager_recovery', label: '📊 Manager Recovery' },
+              { id: 'cheques', label: `🏦 PDC Cheques${summary?.due_cheques_count > 0 ? ` (${summary.due_cheques_count} Due)` : ''}` },
+              ...(isSuperAdmin ? [{ id: 'analytics', label: '📈 Monthly & Aging' }] : []),
+              ...(isAdmin ? [{ id: 'audit', label: '🛡️ Audit Log' }] : [])
+            ]
+        ).map((t) => (
           <button
             key={t.id}
             type="button"
@@ -923,17 +993,18 @@ export default function WholesaleManager() {
           parties={parties}
           isAdmin={isAdmin}
           isSuperAdmin={isSuperAdmin}
+          readOnly={isViewer}
           tallyTemplate={tallyTemplate}
           onTallyTemplateSaved={(tpl) => setTallyTemplate(tpl)}
           token={token}
           addToast={addToast}
           onRefresh={refreshAll}
-          onOpenNewParty={(type, prefill = null, onCreated = null) => setPartyModal({
+          onOpenNewParty={isViewer ? null : (type, prefill = null, onCreated = null) => setPartyModal({
             party: prefill ? { name: prefill.name || '', phone: prefill.phone || '', city: prefill.city || '' } : null,
             defaultType: type,
             onCreated
           })}
-          onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
+          onEditParty={isViewer ? null : (party) => setPartyModal({ party, defaultType: party.party_type })}
           onPreviewPhoto={openLightbox}
         />
       )}
@@ -944,9 +1015,10 @@ export default function WholesaleManager() {
           token={token}
           addToast={addToast}
           isSuperAdmin={isSuperAdmin}
+          readOnly={isViewer}
           onRefreshAll={refreshAll}
           onOpenManagerRecovery={() => setActiveTab('manager_recovery')}
-          onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
+          onEditParty={isViewer ? null : (party) => setPartyModal({ party, defaultType: party.party_type })}
           onOpenLedger={(pid) => setQuickLedgerPartyId(pid)}
           refreshSignal={vasooliRefreshSignal}
         />
@@ -958,6 +1030,7 @@ export default function WholesaleManager() {
           token={token}
           addToast={addToast}
           isSuperAdmin={isSuperAdmin}
+          readOnly={isViewer}
           onRefreshAll={refreshAll}
         />
       )}
@@ -1016,7 +1089,7 @@ export default function WholesaleManager() {
       )}
 
       {/* Add / Edit Party Modal */}
-      {partyModal && (
+      {!isViewer && partyModal && (
         <PartyFormModal
           initialParty={partyModal.party}
           defaultType={partyModal.defaultType}
@@ -1032,7 +1105,7 @@ export default function WholesaleManager() {
       )}
 
       {/* Day Close & Searchable WhatsApp Report Modal */}
-      {showDayCloseModal && (
+      {!isViewer && showDayCloseModal && (
         <WholesaleDayCloseModal
           selectedDate={selectedDate}
           token={token}
@@ -1100,8 +1173,8 @@ export default function WholesaleManager() {
           addToast={addToast}
           onClose={() => setShowQuickFinder(false)}
           onOpenLedger={(pid) => setQuickLedgerPartyId(pid)}
-          onEditParty={(party) => setPartyModal({ party, defaultType: party.party_type })}
-          onAddNewParty={(type, prefill) => setPartyModal({ party: prefill || null, defaultType: type })}
+          onEditParty={isViewer ? null : (party) => setPartyModal({ party, defaultType: party.party_type })}
+          onAddNewParty={isViewer ? null : (type, prefill) => setPartyModal({ party: prefill || null, defaultType: type })}
         />
       )}
 
@@ -1119,7 +1192,7 @@ export default function WholesaleManager() {
       )}
 
       {/* Unified Edit Bill Sheet (Mobile + Desktop: Photo Replace/Add, AI Read, Searchable Party, Breakdown & Open Day) */}
-      {editingBillModal?.bill && (
+      {!isViewer && editingBillModal?.bill && (
         <WholesaleEditBillModal
           bill={editingBillModal.bill}
           parties={parties}

@@ -23,8 +23,11 @@ export default function Sidebar() {
 
   const isExpanded = !sidebarCollapsed || isHovered
 
+  const isWholesaleRole = user?.role === 'wholesale' || user?.role === 'wholesale_viewer'
+
   const navItems = NAV_ITEMS.filter(item => {
     if (user?.role === 'admin') return true
+    if (user?.role === 'wholesale_viewer') return item.to === '/wholesale' || item.to === '/profile'
     // Check if this specific path is granted to this role in our Dynamic Matrix
     if (!Array.isArray(permissions)) return false
     return permissions.some(p => p.role_name === user?.role && p.page_id === item.to)
@@ -39,8 +42,8 @@ export default function Sidebar() {
       <div className="sidebar-logo">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
           <div style={{ overflow: 'hidden', display: isExpanded ? 'block' : 'none' }}>
-            <h1>{user?.role === 'wholesale' ? 'TRACE WHOLESALE' : 'TRACE ERP'}</h1>
-            <span>{user?.role === 'wholesale' ? 'Wholesale Cross-Checker' : 'Multi-Store Dashboard'}</span>
+            <h1>{isWholesaleRole ? 'TRACE WHOLESALE' : 'TRACE ERP'}</h1>
+            <span>{user?.role === 'wholesale_viewer' ? 'Parties & Vasooli (View Only)' : isWholesaleRole ? 'Wholesale Cross-Checker' : 'Multi-Store Dashboard'}</span>
           </div>
           <button 
             onClick={toggleSidebar} 
@@ -76,7 +79,7 @@ export default function Sidebar() {
       </nav>
 
       <div className="store-switcher">
-        {user?.role !== 'wholesale' && (
+        {!isWholesaleRole && (
           <>
             <span className="store-select-label" style={{ display: isExpanded ? 'inline' : 'none' }}>Active Store</span>
             <NavLink 
