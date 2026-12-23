@@ -35,8 +35,29 @@ async function fetchPostExPickupAddresses(storeOrToken) {
     .filter((loc) => loc.addressCode || loc.address);
 }
 
+const _defaultPickupCache = new Map(); // Bounded per-token 10-min cache for v3 mandatory pickupAddressCode
+
+async function resolveFallbackPickupCode(postexToken) {
+  const key = String(postexToken || '').slice(0, 16);
+  const now = Date.now();
+  const cached = _defaultPickupCache.get(key);
+  if (cached && cached.exp > now) return cached.code;
+  try {
+    const list = await fetchPostExPickupAddresses(postexToken);
+    const firstCode = list.find(l => l.addressCode)?.addressCode || '';
+    if (firstCode) {
+      if (_defaultPickupCache.size > 20) _defaultPickupCache.clear();
+      _defaultPickupCache.set(key, { code: firstCode, exp: now + 10 * 60 * 1000 });
+    }
+    return firstCode;
+  } catch (e) {
+    console.warn('[PostEx v3] Auto-fetch pickupAddressCode failed:', e.message);
+    return '';
+  }
+}
+
 /**
- * Creates a real booking in PostEx
+ * Creates a real booking in PostEx via v3/create-order (supports Normal, Reversed, Replacement)
  * Supports pickupAddressCode (warehouse selector) & transactionNotes (courier slip remarks)
  */
 async function createPostExOrder(store, order, options = {}) {
@@ -44,14 +65,19 @@ async function createPostExOrder(store, order, options = {}) {
     const { postex_token } = store;
     if (!postex_token) throw new Error('PostEx Token missing for this store');
 
-    const url = 'https://api.postex.pk/services/integration/api/order/v1/create-order';
+    // v3/create-order is required by PostEx to honor orderType (Normal / Reversed / Replacement); v1 ignores orderType!
+    const url = 'https://api.postex.pk/services/integration/api/order/v3/create-order';
 
     const city = (order.city || '').trim();
-    const pickupCode = String(
+    let pickupCode = String(
       options.pickupAddressCode !== undefined
         ? options.pickupAddressCode
         : (order.pickup_address_code || store.postex_pickup_code || '')
     ).trim();
+
+    if (!pickupCode) {
+      pickupCode = await resolveFallbackPickupCode(postex_token);
+    }
 
     const rawRemarks = options.remarks !== undefined
       ? options.remarks
@@ -63,7 +89,8 @@ async function createPostExOrder(store, order, options = {}) {
       ? Math.max(0, Math.round(Number(options.codAmount) * 100) / 100)
       : (parseFloat(order.price) || 0);
 
-    const VALID_ORDER_TYPES = ['Normal', 'Reversed', 'Replacement', 'Overland'];
+    // Verified against live PostEx /v1/get-order-types & /v3/create-order: Normal, Reversed, Replacement
+    const VALID_ORDER_TYPES = ['Normal', 'Reversed', 'Replacement'];
     const rawOrderType = String(
       options.orderType !== undefined
         ? options.orderType
@@ -81,6 +108,7 @@ async function createPostExOrder(store, order, options = {}) {
       orderDetail: order.product_titles || 'General Items',
       orderRefNumber: order.ref_number || String(order.shopify_order_id),
       invoicePayment,
+      invoiceDivision: 1,
       orderType: matchedOrderType,
       items: itemsQty,
       itemsCount: itemsQty,
@@ -104,10 +132,11 @@ async function createPostExOrder(store, order, options = {}) {
       body: JSON.stringify(payload)
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
+    console.log(`[PostEx v3 Book] ${payload.orderRefNumber} | type=${matchedOrderType} | pickup=${pickupCode || 'none'} -> status=${data.statusCode || response.status} ${data.dist?.trackingNumber || data.statusMessage || ''}`);
 
-    if (data.statusCode !== '200') {
-      throw new Error(data.statusMessage || 'PostEx Booking Failed');
+    if (String(data.statusCode) !== '200') {
+      throw new Error(data.statusMessage || `PostEx Booking Failed (HTTP ${response.status})`);
     }
 
     // PostEx usually returns trackingNumber in dist.trackingNumber or similar

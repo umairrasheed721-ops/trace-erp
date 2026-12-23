@@ -332,7 +332,7 @@ function SmartCitySelect({
   );
 }
 
-const POSTEX_ORDER_TYPES = ['Normal', 'Reversed', 'Replacement', 'Overland'];
+const POSTEX_ORDER_TYPES = ['Normal', 'Reversed', 'Replacement'];
 
 function getCourierMeta(courier) {
   if (courier === 'PostEx') {

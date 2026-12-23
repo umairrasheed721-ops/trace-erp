@@ -591,7 +591,7 @@ exports.bookPostex = async (req, res) => {
     }
     const bookingPayload = { ...order, price: finalCod, is_prepaid: finalCod === 0 };
 
-    const VALID_POSTEX_TYPES = ['Normal', 'Reversed', 'Replacement', 'Overland'];
+    const VALID_POSTEX_TYPES = ['Normal', 'Reversed', 'Replacement'];
     const rawOrderType = String(order_type !== undefined ? order_type : (order.postex_order_type || 'Normal')).trim();
     const resolvedOrderType = VALID_POSTEX_TYPES.find(t => t.toLowerCase() === rawOrderType.toLowerCase())
       || (rawOrderType.toLowerCase() === 'reverse' ? 'Reversed' : 'Normal');

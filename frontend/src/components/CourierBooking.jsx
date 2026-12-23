@@ -582,7 +582,6 @@ const CourierBooking = React.memo(({
                         <option value="Normal">Normal</option>
                         <option value="Reversed">Reversed</option>
                         <option value="Replacement">Replacement</option>
-                        <option value="Overland">Overland</option>
                       </select>
                     </div>
                   </div>

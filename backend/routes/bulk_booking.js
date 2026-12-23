@@ -132,7 +132,7 @@ async function processBulkBooking(storeId, ids, courier, bookingOptions = {}) {
               : (pickupAddress || pickupAddressCode || order.pickup_address_code || order.instaworld_pickup_address || ''))
       ).trim();
 
-      const VALID_POSTEX_TYPES = ['Normal', 'Reversed', 'Replacement', 'Overland'];
+      const VALID_POSTEX_TYPES = ['Normal', 'Reversed', 'Replacement'];
       const rawType = Object.prototype.hasOwnProperty.call(perOrderOrderType, idKey) && String(perOrderOrderType[idKey] || '').trim() !== ''
         ? String(perOrderOrderType[idKey]).trim()
         : String(defaultOrderType || order.postex_order_type || 'Normal').trim();
