@@ -31,10 +31,13 @@ export default function WholesaleBillCheckerModal({
 
   const [billType, setBillType] = useState('sale') // 'sale' | 'purchase'
   const [scanning, setScanning] = useState(false)
+  const [scanStage, setScanStage] = useState('') // 'compress' | 'ai' | ''
+  const [pendingPhotoUrl, setPendingPhotoUrl] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
   const [pages, setPages] = useState([]) // [{ pageNo, dataUrl }]
   const [activePageIdx, setActivePageIdx] = useState(0)
   const [showMobilePhoto, setShowMobilePhoto] = useState(false)
+  const [mobileLinesView, setMobileLinesView] = useState('cards') // 'cards' | 'table'
 
   // Extracted metadata (informational only — NEVER saved anywhere)
   const [billMeta, setBillMeta] = useState({ billNumber: '', partyName: '', notes: '' })
@@ -58,6 +61,8 @@ export default function WholesaleBillCheckerModal({
   const resetAll = () => {
     setPages([])
     setActivePageIdx(0)
+    setPendingPhotoUrl('')
+    setScanStage('')
     setLines([])
     setBillMeta({ billNumber: '', partyName: '', notes: '' })
     setWrittenSubtotal('')
@@ -85,9 +90,12 @@ export default function WholesaleBillCheckerModal({
     if (!file) return
     const isAppend = appendModeRef.current && pages.length > 0
     setScanning(true)
+    setScanStage('compress')
     setErrorMsg('')
     try {
       const b64 = await compressImageToBase64(file, 1900, 0.85)
+      setPendingPhotoUrl(b64)
+      setScanStage('ai')
       const res = await wsFetch('/bills/quick-check', {
         method: 'POST',
         token,
@@ -173,6 +181,8 @@ export default function WholesaleBillCheckerModal({
       addToast?.(msg, 'error')
     } finally {
       setScanning(false)
+      setScanStage('')
+      setPendingPhotoUrl('')
     }
   }
 
@@ -473,6 +483,63 @@ export default function WholesaleBillCheckerModal({
           </div>
         </div>
 
+        {/* 3-Step Visual Progress Bar (Mobile + Desktop) */}
+        {(() => {
+          const activeStep = scanning ? 2 : hasScan ? 3 : 1
+          const steps = [
+            { num: 1, label: 'Scan Bill' },
+            { num: 2, label: 'AI Formula' },
+            { num: 3, label: calc.allOk && activeStep === 3 ? 'OK ✅' : 'Result' }
+          ]
+          return (
+            <div
+              style={{
+                flexShrink: 0,
+                padding: isMobile ? '7px 12px' : '8px 20px',
+                background: 'var(--bg-surface)',
+                borderBottom: '1px solid var(--border)',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: 6
+              }}
+            >
+              {steps.map((st) => {
+                const isDone = activeStep > st.num
+                const isCur = activeStep === st.num
+                return (
+                  <div
+                    key={st.num}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                      padding: isMobile ? '5px 6px' : '5px 10px',
+                      borderRadius: 9,
+                      fontSize: isMobile ? '0.72rem' : '0.75rem',
+                      fontWeight: 800,
+                      background: isCur
+                        ? (st.num === 3 && calc.allOk ? 'rgba(34,197,94,0.14)' : st.num === 3 && calc.issues.length > 0 ? 'rgba(239,68,68,0.12)' : 'rgba(6,182,212,0.14)')
+                        : isDone
+                          ? 'rgba(34,197,94,0.08)'
+                          : 'var(--bg-elevated)',
+                      color: isCur
+                        ? (st.num === 3 && calc.allOk ? 'var(--green)' : st.num === 3 && calc.issues.length > 0 ? 'var(--red)' : '#06b6d4')
+                        : isDone
+                          ? 'var(--green)'
+                          : 'var(--text-muted)',
+                      border: `1px solid ${isCur ? (st.num === 3 && calc.allOk ? 'rgba(34,197,94,0.4)' : st.num === 3 && calc.issues.length > 0 ? 'rgba(239,68,68,0.4)' : 'rgba(6,182,212,0.42)') : 'var(--border)'}`
+                    }}
+                  >
+                    <span>{isDone ? '✓' : `${st.num}.`}</span>
+                    <span>{st.label}</span>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })()}
+
         {/* Body */}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', padding: isMobile ? 12 : 18 }}>
           {!hasScan && !scanning ? (
@@ -533,22 +600,22 @@ export default function WholesaleBillCheckerModal({
               )}
 
               {/* Mandatory Dual Camera + Gallery Actions */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10 }}>
                 <button
                   type="button"
                   onClick={() => triggerPick('camera', false)}
                   className="btn btn-primary"
                   style={{
                     justifyContent: 'center',
-                    padding: '13px 14px',
-                    fontSize: '0.88rem',
+                    padding: isMobile ? '15px 16px' : '13px 14px',
+                    fontSize: isMobile ? '0.94rem' : '0.88rem',
                     fontWeight: 800,
                     background: '#0891b2',
                     borderColor: '#0891b2',
                     borderRadius: 12
                   }}
                 >
-                  📷 Camera Scan
+                  📷 Camera Scan Bill
                 </button>
                 <button
                   type="button"
@@ -556,14 +623,33 @@ export default function WholesaleBillCheckerModal({
                   className="btn btn-secondary"
                   style={{
                     justifyContent: 'center',
-                    padding: '13px 14px',
-                    fontSize: '0.88rem',
+                    padding: isMobile ? '13px 16px' : '13px 14px',
+                    fontSize: isMobile ? '0.88rem' : '0.88rem',
                     fontWeight: 800,
                     borderRadius: 12
                   }}
                 >
-                  🖼️ Choose Photo
+                  🖼️ Gallery se Photo Chunein
                 </button>
+              </div>
+
+              <div style={{ marginTop: 16, display: 'flex', justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {['Qty × Rate Check', 'Maal Wapsi (R-B)', 'Discount / Kassar', 'Multi-Page', 'Zero Save'].map((chip) => (
+                  <span
+                    key={chip}
+                    style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 700,
+                      padding: '3px 9px',
+                      borderRadius: 99,
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border)',
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    ✓ {chip}
+                  </span>
+                ))}
               </div>
             </div>
           ) : (
@@ -642,8 +728,44 @@ export default function WholesaleBillCheckerModal({
               {/* Right Panel: Verdict + Editable Formula Breakdown */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {scanning && (
-                  <div style={{ padding: 28, textAlign: 'center', borderRadius: 12, background: 'rgba(6,182,212,0.08)', border: '1px solid rgba(6,182,212,0.3)', color: '#06b6d4', fontWeight: 800, fontSize: '0.88rem' }}>
-                    🧮 AI bill ki har line aur wapsi calculate kar raha hai...
+                  <div
+                    style={{
+                      padding: isMobile ? '18px 14px' : '24px 20px',
+                      borderRadius: 14,
+                      background: 'rgba(6,182,212,0.08)',
+                      border: '1.5px solid rgba(6,182,212,0.34)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 12,
+                      textAlign: 'center'
+                    }}
+                  >
+                    {pendingPhotoUrl && (
+                      <img
+                        src={pendingPhotoUrl}
+                        alt="Scanning bill preview"
+                        style={{
+                          maxHeight: isMobile ? 160 : 180,
+                          maxWidth: '100%',
+                          borderRadius: 10,
+                          border: '1px solid var(--border-bright)',
+                          objectFit: 'contain'
+                        }}
+                      />
+                    )}
+                    <div style={{ fontSize: '0.94rem', fontWeight: 900, color: '#06b6d4' }}>
+                      🧮 AI Bill Hisab Check Chal Raha Hai...
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', width: '100%', maxWidth: 320, textAlign: 'left' }}>
+                      <div style={{ color: 'var(--green)' }}>✅ Step 1: Bill photo ready (Local only — zero upload)</div>
+                      <div style={{ color: scanStage === 'ai' ? '#06b6d4' : 'var(--text-muted)' }}>
+                        {scanStage === 'ai' ? '⏳' : '○'} Step 2: Har item ka Qty × Rate, Discount & Wapsi parh raha hai...
+                      </div>
+                      <div style={{ color: 'var(--text-muted)' }}>
+                        ○ Step 3: Formula total vs Parchi total match verify hoga
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -823,20 +945,168 @@ export default function WholesaleBillCheckerModal({
                       </div>
                     </div>
 
-                    {/* 3. LINE-BY-LINE QTY × RATE FORMULA TABLE */}
+                    {/* 3. LINE-BY-LINE QTY × RATE FORMULA CHECK (Native Cards on Mobile, Clean Table on Desktop) */}
                     <div style={{ border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden' }}>
-                      <div style={{ padding: '8px 12px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div style={{ padding: '8px 12px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                          🧾 Line-by-Line Multiply Check ({calc.evaluatedLines.length})
+                          🧾 Line-by-Line Multiply ({calc.evaluatedLines.length})
                           {calc.lineErrorCount > 0 && (
                             <span style={{ marginLeft: 8, color: 'var(--red)' }}>· ⚠️ {calc.lineErrorCount} Galat</span>
                           )}
                         </span>
-                        <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '3px 8px', fontSize: '0.71rem' }} onClick={addBlankLine}>
-                          ➕ Line
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {isMobile && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: '3px 8px', fontSize: '0.7rem', fontWeight: 700 }}
+                              onClick={() => setMobileLinesView((v) => (v === 'cards' ? 'table' : 'cards'))}
+                            >
+                              {mobileLinesView === 'cards' ? '📊 Table' : '📱 Cards'}
+                            </button>
+                          )}
+                          <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '3px 8px', fontSize: '0.71rem', fontWeight: 700 }} onClick={addBlankLine}>
+                            ➕ Line
+                          </button>
+                        </div>
                       </div>
 
+                      {isMobile && mobileLinesView === 'cards' ? (
+                        <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {calc.evaluatedLines.length === 0 ? (
+                            <div style={{ padding: 18, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                              Koi line item detect nahi hua — "➕ Line" se manual check add karein.
+                            </div>
+                          ) : (
+                            calc.evaluatedLines.map((row) => (
+                              <div
+                                key={row.uid}
+                                onClick={() => {
+                                  if (pages.length > 1 && row.pageNo) setActivePageIdx(Math.max(0, row.pageNo - 1))
+                                }}
+                                style={{
+                                  borderRadius: 11,
+                                  padding: 10,
+                                  background: !row.isOk ? 'rgba(239,68,68,0.09)' : 'var(--bg-elevated)',
+                                  border: `1px solid ${!row.isOk ? 'rgba(239,68,68,0.45)' : 'var(--border)'}`,
+                                  borderLeft: `4px solid ${!row.isOk ? 'var(--red)' : 'var(--green)'}`,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 8
+                                }}
+                              >
+                                {/* Card Header: # + Item Label + Status / Fix + Delete */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--text-muted)', flexShrink: 0 }}>
+                                    #{row.idx}{pages.length > 1 ? `·P${row.pageNo}` : ''}
+                                  </span>
+                                  <input
+                                    className="form-input"
+                                    style={{ flex: 1, minWidth: 0, padding: '5px 8px', fontSize: '0.78rem', fontWeight: 700 }}
+                                    value={row.label}
+                                    onChange={(e) => updateLine(row.uid, { label: e.target.value })}
+                                  />
+                                  {row.isOk ? (
+                                    <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--green)', padding: '3px 7px', borderRadius: 7, background: 'rgba(34,197,94,0.12)', flexShrink: 0 }}>
+                                      ✅ OK
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(ev) => {
+                                        ev.stopPropagation()
+                                        updateLine(row.uid, { written: String(row.formulaAmt) })
+                                      }}
+                                      style={{
+                                        padding: '4px 8px',
+                                        borderRadius: 7,
+                                        border: '1px solid rgba(239,68,68,0.5)',
+                                        background: 'rgba(239,68,68,0.16)',
+                                        color: 'var(--red)',
+                                        fontSize: '0.7rem',
+                                        fontWeight: 800,
+                                        cursor: 'pointer',
+                                        flexShrink: 0
+                                      }}
+                                    >
+                                      Fix ({row.diff > 0 ? '+' : ''}{Math.round(row.diff)})
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation()
+                                      removeLine(row.uid)
+                                    }}
+                                    style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', fontSize: '0.82rem', padding: '2px 4px', cursor: 'pointer', flexShrink: 0 }}
+                                    aria-label="Remove line"
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+
+                                {/* Card Math Grid: Qty × Rate = Formula | Parchi Likha */}
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr 1.2fr 1.3fr', gap: 6, alignItems: 'end' }}>
+                                  <div>
+                                    <div style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 2 }}>Qty</div>
+                                    <input
+                                      type="number"
+                                      className="form-input"
+                                      style={{ padding: '6px 6px', fontSize: '0.8rem', fontWeight: 800, textAlign: 'right' }}
+                                      value={row.qty}
+                                      onChange={(e) => updateLine(row.uid, { qty: e.target.value })}
+                                    />
+                                  </div>
+                                  <div>
+                                    <div style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 2 }}>× Rate</div>
+                                    <input
+                                      type="number"
+                                      className="form-input"
+                                      style={{ padding: '6px 6px', fontSize: '0.8rem', fontWeight: 800, textAlign: 'right' }}
+                                      value={row.rate}
+                                      onChange={(e) => updateLine(row.uid, { rate: e.target.value })}
+                                    />
+                                  </div>
+                                  <div>
+                                    <div style={{ fontSize: '0.62rem', fontWeight: 700, color: !row.isOk ? 'var(--red)' : 'var(--green)', marginBottom: 2 }}>= Formula</div>
+                                    <div
+                                      style={{
+                                        padding: '6px 6px',
+                                        borderRadius: 7,
+                                        background: !row.isOk ? 'rgba(239,68,68,0.14)' : 'rgba(34,197,94,0.1)',
+                                        border: `1px solid ${!row.isOk ? 'rgba(239,68,68,0.4)' : 'rgba(34,197,94,0.28)'}`,
+                                        fontSize: '0.8rem',
+                                        fontWeight: 900,
+                                        fontFamily: 'ui-monospace, monospace',
+                                        textAlign: 'right',
+                                        color: !row.isOk ? 'var(--red)' : 'var(--green)'
+                                      }}
+                                    >
+                                      {Math.round(row.formulaAmt).toLocaleString('en-US')}
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <div style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 2 }}>Parchi Likha</div>
+                                    <input
+                                      type="number"
+                                      className="form-input"
+                                      style={{
+                                        padding: '6px 6px',
+                                        fontSize: '0.8rem',
+                                        fontWeight: 800,
+                                        textAlign: 'right',
+                                        borderColor: !row.isOk ? 'var(--red)' : undefined
+                                      }}
+                                      value={row.written}
+                                      onChange={(e) => updateLine(row.uid, { written: e.target.value })}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      ) : (
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                           <thead>
@@ -964,6 +1234,7 @@ export default function WholesaleBillCheckerModal({
                           </tbody>
                         </table>
                       </div>
+                      )}
                     </div>
                   </>
                 )}
@@ -972,30 +1243,30 @@ export default function WholesaleBillCheckerModal({
           )}
         </div>
 
-        {/* Sticky Footer when Scan Result is Active */}
+        {/* Sticky Footer when Scan Result is Active (Thumb-Friendly 2-Row Bar on Mobile) */}
         {hasScan && !scanning && (
           <div
             style={{
               flexShrink: 0,
-              padding: isMobile ? '10px 12px calc(10px + env(safe-area-inset-bottom, 0px))' : '12px 20px',
+              padding: isMobile ? '9px 12px calc(10px + env(safe-area-inset-bottom, 0px))' : '12px 20px',
               background: 'var(--bg-elevated)',
               borderTop: '1px solid var(--border)',
               display: 'flex',
+              flexDirection: isMobile ? 'column' : 'row',
               justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap'
+              alignItems: isMobile ? 'stretch' : 'center',
+              gap: 8
             }}
           >
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopySummary} style={{ fontWeight: 700 }}>
-                📋 Copy Check
+            <div style={{ display: isMobile ? 'grid' : 'flex', gridTemplateColumns: isMobile ? 'repeat(3, 1fr)' : undefined, gap: 6, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopySummary} style={{ justifyContent: 'center', fontWeight: 700, fontSize: isMobile ? '0.74rem' : undefined }}>
+                📋 Copy
               </button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => triggerPick('camera', true)} style={{ fontWeight: 700 }}>
-                📷 + Page {pages.length + 1}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => triggerPick('camera', true)} style={{ justifyContent: 'center', fontWeight: 700, fontSize: isMobile ? '0.74rem' : undefined }}>
+                📷 +Pg {pages.length + 1}
               </button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => triggerPick('gallery', true)} style={{ fontWeight: 700 }}>
-                🖼️ + Page {pages.length + 1}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => triggerPick('gallery', true)} style={{ justifyContent: 'center', fontWeight: 700, fontSize: isMobile ? '0.74rem' : undefined }}>
+                🖼️ +Pg {pages.length + 1}
               </button>
             </div>
             <button
@@ -1003,10 +1274,13 @@ export default function WholesaleBillCheckerModal({
               className="btn btn-primary btn-sm"
               onClick={resetAll}
               style={{
+                justifyContent: 'center',
                 background: calc.allOk ? '#16a34a' : '#0891b2',
                 borderColor: calc.allOk ? '#16a34a' : '#0891b2',
                 fontWeight: 800,
-                padding: '7px 14px'
+                padding: isMobile ? '10px 14px' : '7px 14px',
+                fontSize: isMobile ? '0.86rem' : undefined,
+                borderRadius: isMobile ? 10 : undefined
               }}
             >
               {calc.allOk ? '✅ OK — Next Bill Check' : '🔄 Scan Next Bill'}

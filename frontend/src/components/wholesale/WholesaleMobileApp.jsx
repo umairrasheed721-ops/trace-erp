@@ -1387,6 +1387,42 @@ export default function WholesaleMobileApp({
               ))}
             </div>
 
+            {/* Instant Non-Recording Bill Calculator Shortcut (Works even when Day Closed!) */}
+            {typeof onOpenBillChecker === 'function' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!requireOnline('Hisab Check AI scan')) return
+                  dismissHisabUpdateBanner()
+                  onOpenBillChecker()
+                }}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(6,182,212,0.42)',
+                  background: isDark ? 'rgba(6,182,212,0.10)' : 'rgba(6,182,212,0.07)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  textAlign: 'left',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <div style={{ width: 32, height: 32, borderRadius: 8, background: 'rgba(6,182,212,0.16)', color: '#06b6d4', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>
+                    🧮
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: inkPrimary }}>Hisab Check (Bill Calculator)</div>
+                    <div style={{ fontSize: 11.5, color: inkMuted, marginTop: 1 }}>On-the-spot Qty × Rate, Wapsi & Total check · Zero Save</div>
+                  </div>
+                </div>
+                <UiIcon name="chevronRight" size={16} style={{ color: '#06b6d4', flexShrink: 0 }} />
+              </button>
+            )}
+
             {/* Hero Moment: Expected Net Shop Cash + Market Khata Position */}
             <div style={{ background: cardBg, border: `1px solid ${borderCol}`, borderRadius: 16, padding: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -1804,9 +1840,9 @@ export default function WholesaleMobileApp({
                 disabled={isDayClosed}
                 onClick={() => setAiBillModalMode(billMode)}
                 style={{
-                  gridColumn: '1 / -1',
+                  gridColumn: typeof onOpenBillChecker === 'function' ? undefined : '1 / -1',
                   height: 40,
-                  padding: '0 12px',
+                  padding: '0 10px',
                   borderRadius: 8,
                   border: `1px solid ${borderCol}`,
                   background: cardBg,
@@ -1814,7 +1850,7 @@ export default function WholesaleMobileApp({
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 8,
+                  gap: 6,
                   fontWeight: 500,
                   fontSize: 13,
                   cursor: isDayClosed ? 'not-allowed' : 'pointer',
@@ -1822,8 +1858,36 @@ export default function WholesaleMobileApp({
                 }}
               >
                 <UiIcon name="camera" size={16} style={{ color: aiReady ? semGreen : inkMuted }} />
-                <span>AI camera bill scan</span>
+                <span>AI bill scan</span>
               </button>
+              {typeof onOpenBillChecker === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!requireOnline('Hisab Check AI scan')) return
+                    dismissHisabUpdateBanner()
+                    onOpenBillChecker()
+                  }}
+                  style={{
+                    height: 40,
+                    padding: '0 10px',
+                    borderRadius: 8,
+                    border: '1px solid rgba(6,182,212,0.45)',
+                    background: 'rgba(6,182,212,0.10)',
+                    color: '#06b6d4',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    fontWeight: 800,
+                    fontSize: 13,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <span>🧮</span>
+                  <span>Hisab Check</span>
+                </button>
+              )}
             </div>
 
             {/* Clean Search Input */}
