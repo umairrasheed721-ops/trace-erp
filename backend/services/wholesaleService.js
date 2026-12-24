@@ -807,7 +807,8 @@ function analyzeBillSequence(dateStr) {
   const saleBills = db.prepare(`
     SELECT id, bill_number, COALESCE(is_void, 0) AS is_void
     FROM wholesale_bills
-    WHERE bill_date = ? AND bill_category IN ('sale', 'sale_return')
+    WHERE bill_date = ?
+      AND (bill_category IN ('sale', 'sale_return') OR (bill_category = 'purchase_return' AND COALESCE(from_sale_book, 0) = 1))
     ORDER BY id ASC
   `).all(d);
 
@@ -846,7 +847,8 @@ function analyzeBillSequence(dateStr) {
   if (seenCounts.size > 0) {
     const checkStmt = db.prepare(`
       SELECT bill_date FROM wholesale_bills
-      WHERE UPPER(bill_number) = ? AND bill_date != ? AND bill_category IN ('sale', 'sale_return')
+      WHERE UPPER(bill_number) = ? AND bill_date != ?
+        AND (bill_category IN ('sale', 'sale_return') OR (bill_category = 'purchase_return' AND COALESCE(from_sale_book, 0) = 1))
       LIMIT 1
     `);
     for (const billNo of seenCounts.keys()) {
@@ -1194,6 +1196,19 @@ function listBills({ date = '', from = '', to = '', category = 'all', payment_te
   return attachLineItemsToBills(rows);
 }
 
+// Hard Party-Type vs Bill-Category Safety Lock:
+// Pure Vendors can NEVER receive Sale / Sales Return bills; Pure Customers can NEVER receive Purchase / Vendor Return bills.
+function assertPartyTypeMatchesBillCategory(party, category) {
+  if (!party) return;
+  const pt = String(party.party_type || '').toLowerCase();
+  if ((category === 'sale' || category === 'sale_return') && pt === 'vendor') {
+    throw new Error(`🚫 Safety Lock: "${party.name}" aik pure Vendor hai — Vendor ke ledger par Sale / Sales Return bill nahi lag sakta! Vendor ko Maal Wapsi bhejne ke liye "📦 Vendor Return" button use karein.`);
+  }
+  if ((category === 'purchase' || category === 'purchase_return') && (pt === 'customer' || pt === 'cash_customer')) {
+    throw new Error(`🚫 Safety Lock: "${party.name}" aik Customer hai — Customer ke ledger par Purchase / Vendor Return bill nahi lag sakta!`);
+  }
+}
+
 function createBill(payload, actor = '') {
   const billDate = sanitizeDate(payload.bill_date);
   assertDateOpen(billDate);
@@ -1206,24 +1221,32 @@ function createBill(payload, actor = '') {
   let category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : 'sale';
+  const fromSaleBook = category === 'purchase_return' && payload.from_sale_book ? 1 : 0;
 
-  // Hard-block duplicate shop Bill Book serial # across all dates (Sale or Sales Return) so khata kabhi double na ho
-  if (category === 'sale' || category === 'sale_return') {
+  // Hard-block duplicate shop Bill Book serial # across all dates (Sale, Sales Return, or Sale-Book Vendor Return) so khata kabhi double na ho
+  if (category === 'sale' || category === 'sale_return' || (category === 'purchase_return' && fromSaleBook === 1)) {
     const dup = db.prepare(`
       SELECT id, bill_date, bill_category, COALESCE(is_void, 0) AS is_void, COALESCE(is_hold, 0) AS is_hold
       FROM wholesale_bills
-      WHERE bill_category IN ('sale', 'sale_return') AND UPPER(TRIM(bill_number)) = UPPER(?)
+      WHERE (bill_category IN ('sale', 'sale_return') OR (bill_category = 'purchase_return' AND COALESCE(from_sale_book, 0) = 1))
+        AND UPPER(TRIM(bill_number)) = UPPER(?)
       LIMIT 1
     `).get(billNumber);
     if (dup) {
-      const catLabel = dup.bill_category === 'sale_return' ? 'Sales Return' : 'Sale Bill';
+      const catLabel = dup.bill_category === 'purchase_return'
+        ? 'Vendor Return (Sale Book)'
+        : dup.bill_category === 'sale_return'
+          ? 'Sales Return'
+          : 'Sale Bill';
       const tag = Number(dup.is_void) === 1 ? 'VOID' : Number(dup.is_hold) === 1 ? 'HOLD' : 'Saved';
       throw new Error(`Duplicate Block: ${catLabel} #${billNumber} pehle se ${dup.bill_date} par (${tag}) maujood hai — dobara save nahi ho sakta!`);
     }
   }
-  const requestedTerms = isVoid ? 'cash' : (payload.payment_terms === 'cash' ? 'cash' : 'credit');
+  const requestedTerms = isVoid
+    ? 'cash'
+    : (category === 'purchase_return' ? 'credit' : (payload.payment_terms === 'cash' ? 'cash' : 'credit'));
   let amount = isVoid ? 0 : Math.max(0, Number(payload.total_amount) || 0);
-  let returnAmount = isVoid ? 0 : Math.max(0, Number(payload.return_amount) || 0);
+  let returnAmount = (isVoid || category === 'purchase_return') ? 0 : Math.max(0, Number(payload.return_amount) || 0);
   let paidCash = Math.max(0, Number(payload.paid_cash) || 0);
   let paidOnline = Math.max(0, Number(payload.paid_online) || 0);
 
@@ -1239,6 +1262,9 @@ function createBill(payload, actor = '') {
   }
 
   const partyId = payload.party_id ? Number(payload.party_id) : null;
+  if (!isVoid && !isHold && category === 'purchase_return' && !partyId) {
+    throw new Error('Vendor Return ke liye Vendor select karna zaroori hai');
+  }
   if (!isVoid && !isHold && requestedTerms === 'credit' && !partyId) {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
@@ -1256,14 +1282,17 @@ function createBill(payload, actor = '') {
   let matchedParty = null;
   let partySnapshot = String(payload.party_snapshot_name || '').trim();
   if (partyId) {
-    matchedParty = db.prepare('SELECT id, name, phone, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
+    matchedParty = db.prepare('SELECT id, name, phone, party_type, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
     if (!matchedParty) throw new Error('Selected Party nahi mili');
+    if (!isVoid) {
+      assertPartyTypeMatchesBillCategory(matchedParty, category);
+    }
     if (!isVoid && paymentTerms === 'credit' && !Number(matchedParty.initial_balance_confirmed)) {
       throw new Error(`Credit bill save karne se pehle "${matchedParty.name}" ka Initial Balance confirm karna zaroori hai`);
     }
     partySnapshot = matchedParty.name;
     syncPartyPhoneIfProvided(matchedParty, customerPhone, Boolean(payload.update_party_phone), actor);
-    if (!isVoid && payload.ai_raw_name) {
+    if (!isVoid && payload.ai_raw_name && !(category === 'purchase_return' && fromSaleBook === 1)) {
       learnAiPartyAlias(payload.ai_raw_name, partyId);
     }
   } else if (isVoid && !partySnapshot) {
@@ -1278,9 +1307,9 @@ function createBill(payload, actor = '') {
     INSERT INTO wholesale_bills (
       bill_date, bill_number, bill_category, payment_terms, party_id,
       party_snapshot_name, customer_phone, total_amount, extra_charges, discount_amount, return_amount,
-      paid_cash, paid_online, paid_online_ref, is_void, is_hold, photo_url, extra_photos, notes, created_by
+      paid_cash, paid_online, paid_online_ref, is_void, is_hold, from_sale_book, photo_url, extra_photos, notes, created_by
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     billDate,
     billNumber,
@@ -1298,6 +1327,7 @@ function createBill(payload, actor = '') {
     paidOnlineRef,
     isVoid,
     isHold,
+    fromSaleBook,
     String(payload.photo_url || '').trim(),
     extraPhotosJson,
     String(payload.notes || (isVoid ? 'Cancelled in physical bill book' : isHold ? 'Hold / Pending Finalization' : '')).trim(),
@@ -1389,14 +1419,19 @@ function updateBill(id, payload, actor = '') {
   let category = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : existing.bill_category;
-  const requestedTerms = payload.payment_terms
-    ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
-    : existing.payment_terms;
+  const fromSaleBook = category === 'purchase_return'
+    ? (payload.from_sale_book !== undefined ? (payload.from_sale_book ? 1 : 0) : Number(existing.from_sale_book || 0))
+    : 0;
+  const requestedTerms = category === 'purchase_return'
+    ? 'credit'
+    : payload.payment_terms
+      ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
+      : existing.payment_terms;
 
   let amount = isVoid
     ? 0
     : (payload.total_amount !== undefined ? Math.max(0, Number(payload.total_amount) || 0) : Number(existing.total_amount));
-  let returnAmount = isVoid ? 0 : (payload.return_amount !== undefined ? Math.max(0, Number(payload.return_amount) || 0) : Number(existing.return_amount || 0));
+  let returnAmount = (isVoid || category === 'purchase_return') ? 0 : (payload.return_amount !== undefined ? Math.max(0, Number(payload.return_amount) || 0) : Number(existing.return_amount || 0));
   let paidCash = payload.paid_cash !== undefined ? Math.max(0, Number(payload.paid_cash) || 0) : Number(existing.paid_cash || 0);
   let paidOnline = payload.paid_online !== undefined ? Math.max(0, Number(payload.paid_online) || 0) : Number(existing.paid_online || 0);
 
@@ -1415,6 +1450,9 @@ function updateBill(id, payload, actor = '') {
     ? (payload.party_id ? Number(payload.party_id) : null)
     : existing.party_id;
 
+  if (!isVoid && !isHold && category === 'purchase_return' && !partyId) {
+    throw new Error('Vendor Return ke liye Vendor select karna zaroori hai');
+  }
   if (!isVoid && !isHold && requestedTerms === 'credit' && !partyId) {
     throw new Error('Credit bill ke liye Party select karna zaroori hai');
   }
@@ -1432,8 +1470,11 @@ function updateBill(id, payload, actor = '') {
 
   let partySnapshot = String(payload.party_snapshot_name ?? existing.party_snapshot_name).trim();
   if (partyId) {
-    const party = db.prepare('SELECT id, name, phone FROM wholesale_parties WHERE id = ?').get(partyId);
+    const party = db.prepare('SELECT id, name, phone, party_type FROM wholesale_parties WHERE id = ?').get(partyId);
     if (!party) throw new Error('Selected Party nahi mili');
+    if (!isVoid) {
+      assertPartyTypeMatchesBillCategory(party, category);
+    }
     partySnapshot = party.name;
     syncPartyPhoneIfProvided(party, customerPhone, Boolean(payload.update_party_phone), actor);
   }
@@ -1451,7 +1492,7 @@ function updateBill(id, payload, actor = '') {
     SET bill_date = ?, bill_number = ?, bill_category = ?, payment_terms = ?,
         party_id = ?, party_snapshot_name = ?, customer_phone = ?, total_amount = ?,
         extra_charges = ?, discount_amount = ?, return_amount = ?, paid_cash = ?, paid_online = ?, paid_online_ref = ?,
-        is_void = ?, is_hold = ?, photo_url = ?, extra_photos = ?,
+        is_void = ?, is_hold = ?, from_sale_book = ?, photo_url = ?, extra_photos = ?,
         notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -1471,6 +1512,7 @@ function updateBill(id, payload, actor = '') {
     paidOnlineRef,
     isVoid,
     isHold,
+    fromSaleBook,
     String(payload.photo_url ?? existing.photo_url).trim(),
     nextExtraPhotosJson,
     String(payload.notes ?? existing.notes).trim(),
@@ -5081,15 +5123,31 @@ async function scanHandwrittenBill({ image_base64, mode = 'sale', skipPhotoSave 
     ? ''
     : await savePhotoSmart(image_base64, mode === 'purchase' ? 'ai_vendor_bill' : 'ai_sale_bill');
 
-  // Provide active party directory + learned Urdu/handwritten alias memory so Gemini matches Urdu names on first go
-  const activeParties = listParties().map((p) => ({
-    id: p.id,
-    name: p.name,
-    city: p.city || '',
-    phone: p.phone || '',
-    type: p.party_type
-  }));
-  const learnedAliases = getLearnedAiAliases(150);
+  // Strict Mode Isolation (Layer 1 Anti-Mistake Shield):
+  // - Sale scan ONLY sends Customer/Cash/Both parties & their aliases (NEVER pure Vendors!) so AI can NEVER auto-match a Vendor on a Sale bill.
+  // - Purchase scan ONLY sends Vendor/Both parties & their aliases.
+  const isPurchaseMode = mode === 'purchase';
+  const activeParties = listParties()
+    .filter((p) =>
+      isPurchaseMode
+        ? (p.party_type === 'vendor' || p.party_type === 'both')
+        : (p.party_type === 'customer' || p.party_type === 'cash_customer' || p.party_type === 'both')
+    )
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      city: p.city || '',
+      phone: p.phone || '',
+      type: p.party_type
+    }));
+  const eligiblePartyIdSet = new Set(activeParties.map((p) => Number(p.id)));
+  const rawLearnedAliases = getLearnedAiAliases(150);
+  const filteredAliasList = rawLearnedAliases.list.filter((a) => eligiblePartyIdSet.has(Number(a.party_id)));
+  const filteredAliasByKey = new Map();
+  for (const [k, pid] of rawLearnedAliases.byKey.entries()) {
+    if (eligiblePartyIdSet.has(Number(pid))) filteredAliasByKey.set(k, pid);
+  }
+  const learnedAliases = { list: filteredAliasList, byKey: filteredAliasByKey };
   const learnedPromptBlock = learnedAliases.list.length > 0
     ? `\nLearned Urdu / Handwritten Name Dictionary (HIGHEST PRIORITY — user previously corrected these handwritten Urdu/shorthand names to these exact party IDs; ALWAYS match them on the first go, including close Urdu spelling/nuqta variations):\n${JSON.stringify(learnedAliases.list)}\n`
     : '';
@@ -5687,12 +5745,17 @@ function finalizeBill(id, payload = {}, actor = '') {
   const billDate = payload.bill_date ? sanitizeDate(payload.bill_date) : existing.bill_date;
   assertDateOpen(billDate);
 
-  const paymentTerms = payload.payment_terms
-    ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
-    : existing.payment_terms;
   let nextCategory = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(payload.bill_category)
     ? payload.bill_category
     : (existing.bill_category || 'sale');
+  const nextFromSaleBook = nextCategory === 'purchase_return'
+    ? (payload.from_sale_book !== undefined ? (payload.from_sale_book ? 1 : 0) : Number(existing.from_sale_book || 0))
+    : 0;
+  const paymentTerms = nextCategory === 'purchase_return'
+    ? 'credit'
+    : payload.payment_terms
+      ? (payload.payment_terms === 'cash' ? 'cash' : 'credit')
+      : existing.payment_terms;
   let amount = payload.total_amount !== undefined ? Number(payload.total_amount) : Number(existing.total_amount);
   let nextReturnAmount = payload.return_amount !== undefined ? Math.max(0, Number(payload.return_amount) || 0) : Math.max(0, Number(existing.return_amount) || 0);
 
@@ -5702,7 +5765,7 @@ function finalizeBill(id, payload = {}, actor = '') {
     amount = nextReturnAmount;
     nextReturnAmount = 0;
   }
-  if (nextCategory === 'sale_return') {
+  if (nextCategory === 'sale_return' || nextCategory === 'purchase_return') {
     nextReturnAmount = 0;
   }
 
@@ -5713,14 +5776,18 @@ function finalizeBill(id, payload = {}, actor = '') {
   const partyId = payload.party_id !== undefined
     ? (payload.party_id ? Number(payload.party_id) : null)
     : existing.party_id;
+  if (nextCategory === 'purchase_return' && !partyId) {
+    throw new Error('Vendor Return finalize karne ke liye Vendor select karna zaroori hai');
+  }
   if (paymentTerms === 'credit' && !partyId) {
     throw new Error('Credit bill finalize karne ke liye Party select karna zaroori hai');
   }
 
   let partySnapshot = String(payload.party_snapshot_name ?? existing.party_snapshot_name).trim();
   if (partyId) {
-    const party = db.prepare('SELECT id, name, phone, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
+    const party = db.prepare('SELECT id, name, phone, party_type, COALESCE(initial_balance_confirmed, 1) AS initial_balance_confirmed FROM wholesale_parties WHERE id = ?').get(partyId);
     if (!party) throw new Error('Selected Party nahi mili');
+    assertPartyTypeMatchesBillCategory(party, nextCategory);
     if (paymentTerms === 'credit' && !Number(party.initial_balance_confirmed)) {
       throw new Error(`Credit bill finalize karne se pehle "${party.name}" ka Initial Balance confirm karna zaroori hai`);
     }
@@ -5743,7 +5810,7 @@ function finalizeBill(id, payload = {}, actor = '') {
     UPDATE wholesale_bills
     SET bill_date = ?, bill_category = ?, payment_terms = ?, party_id = ?, party_snapshot_name = ?,
         total_amount = ?, return_amount = ?, paid_cash = ?, paid_online = ?, paid_online_ref = ?,
-        is_hold = 0, finalized_at = datetime('now', '+5 hours'),
+        is_hold = 0, from_sale_book = ?, finalized_at = datetime('now', '+5 hours'),
         photo_url = ?, extra_photos = ?, notes = ?, updated_at = datetime('now', '+5 hours')
     WHERE id = ?
   `).run(
@@ -5757,6 +5824,7 @@ function finalizeBill(id, payload = {}, actor = '') {
     Math.round(finPaidCash * 100) / 100,
     Math.round(finPaidOnline * 100) / 100,
     finOnlineRef,
+    nextFromSaleBook,
     String((payload.photo_url !== undefined && payload.photo_url !== '') ? payload.photo_url : (existing.photo_url || '')).trim(),
     nextFinExtraPhotosJson,
     String(payload.notes ?? existing.notes).trim(),
@@ -5802,6 +5870,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
     FROM wholesale_bills b
     LEFT JOIN wholesale_parties p ON p.id = b.party_id
     WHERE b.bill_category IN ('sale', 'sale_return')
+       OR (b.bill_category = 'purchase_return' AND COALESCE(b.from_sale_book, 0) = 1)
     ORDER BY b.bill_date ASC, b.id ASC
   `).all();
   const rows = attachLineItemsToBills(rawRows);
@@ -5884,9 +5953,11 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
           ? 'void'
           : Number(b.is_hold) === 1
             ? 'hold'
-            : b.bill_category === 'sale_return'
-              ? 'return'
-              : 'final';
+            : b.bill_category === 'purchase_return'
+              ? 'vendor_return'
+              : b.bill_category === 'sale_return'
+                ? 'return'
+                : 'final';
         rawSlots.push({ bill_no: n, status: st, bills: [b], group_date: b.bill_date || '' });
       }
     }
@@ -5960,6 +6031,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
 
   let finalCount = 0;
   let returnCount = 0;
+  let vendorReturnCount = 0;
   let holdCount = 0;
   let voidCount = 0;
   let missingCount = 0;
@@ -5968,6 +6040,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
   for (const s of slots) {
     if (s.status === 'final') finalCount += 1;
     else if (s.status === 'return') returnCount += 1;
+    else if (s.status === 'vendor_return') vendorReturnCount += 1;
     else if (s.status === 'hold') holdCount += 1;
     else if (s.status === 'void') voidCount += 1;
     else if (s.status === 'missing') missingCount += 1;
@@ -6006,6 +6079,7 @@ function getBillBookSeriesDashboard({ fromNo = '', toNo = '', fromDate = '', toD
       total_in_range: slots.filter((s) => s.status !== 'other_date').length,
       final_count: finalCount,
       return_count: returnCount,
+      vendor_return_count: vendorReturnCount,
       hold_count: holdCount,
       void_count: voidCount,
       missing_count: missingCount,

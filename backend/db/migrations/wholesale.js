@@ -797,5 +797,17 @@ module.exports = [
     } catch (e) {
       console.error('Wholesale Migration #29 (wholesale_viewer role_permissions seed) failed:', e.message);
     }
+  },
+  // 30. Track Vendor Return bills physically written on the Shop Sale Bill Book (from_sale_book)
+  (db) => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(wholesale_bills)').all().map((c) => c.name);
+      if (!cols.includes('from_sale_book')) {
+        db.exec('ALTER TABLE wholesale_bills ADD COLUMN from_sale_book INTEGER NOT NULL DEFAULT 0');
+        console.log('✅ [Wholesale Migration #30] Added from_sale_book column to wholesale_bills.');
+      }
+    } catch (e) {
+      console.error('Wholesale Migration #30 (from_sale_book) failed:', e.message);
+    }
   }
 ];

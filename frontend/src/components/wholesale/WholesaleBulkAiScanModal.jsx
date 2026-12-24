@@ -101,7 +101,12 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
 
   const [billNumber, setBillNumber] = useState(() => data?.bill_number || '')
   const [billDate, setBillDate] = useState(() => data?.bill_date || data?.detected_date || '')
-  const [paymentTerms, setPaymentTerms] = useState(() => (data?.payment_terms === 'cash' ? 'cash' : 'credit'))
+  const [isVendorReturn, setIsVendorReturn] = useState(() => Boolean(isSale && (data?.is_vendor_return || data?.bill_category === 'purchase_return')))
+  const [paymentTerms, setPaymentTerms] = useState(() => (
+    (isSale && (data?.is_vendor_return || data?.bill_category === 'purchase_return'))
+      ? 'credit'
+      : (data?.payment_terms === 'cash' ? 'cash' : 'credit')
+  ))
   const [partyId, setPartyId] = useState(() => (data?.party_id ? String(data.party_id) : ''))
   const [partyNameRaw, setPartyNameRaw] = useState(() => data?.party_name_raw || '')
   const [phone, setPhone] = useState(() => {
@@ -121,6 +126,35 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
         : p.party_type === 'vendor' || p.party_type === 'both'
     )
   }, [parties, isSale])
+
+  const vendorParties = useMemo(() => {
+    return (parties || []).filter((p) => p.party_type === 'vendor' || p.party_type === 'both')
+  }, [parties])
+
+  const activeParties = isSale && isVendorReturn ? vendorParties : eligibleParties
+
+  const handleToggleVendorReturn = () => {
+    if (!isSale) return
+    const next = !isVendorReturn
+    setIsVendorReturn(next)
+    if (next) {
+      setPaymentTerms('credit')
+      setCashPaid(0)
+      setOnlinePaid(0)
+      setOnlineRef('')
+      const curIsVendor = vendorParties.some((p) => String(p.id) === String(partyId))
+      if (!curIsVendor) {
+        setPartyId('')
+        setPhone('')
+      }
+    } else {
+      const curIsCustomer = eligibleParties.some((p) => String(p.id) === String(partyId))
+      if (!curIsCustomer) {
+        setPartyId('')
+        setPhone('')
+      }
+    }
+  }
 
   const [lines, setLines] = useState(() => {
     const raw = Array.isArray(mc.line_checks) ? mc.line_checks : []
@@ -350,22 +384,23 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
       written_balance_after_payment: computed.wBaqaya,
       math_summary: computed.mathSummary
     }
-    const selectedPartyObj = eligibleParties.find((p) => String(p.id) === String(partyId)) || null
+    const selectedPartyObj = activeParties.find((p) => String(p.id) === String(partyId)) || null
     const saveSaleAmount = computed.ret > 0 ? computed.grossSaleTotal : computed.newBillTotal
     if (onApplyCorrection) {
       onApplyCorrection(updatedMathCheck, saveSaleAmount, {
         bill_number: billNumber.trim(),
         bill_date: billDate,
-        payment_terms: paymentTerms,
+        is_vendor_return: Boolean(isSale && isVendorReturn),
+        payment_terms: (isSale && isVendorReturn) ? 'credit' : paymentTerms,
         party_id: partyId,
         matched_party_name: selectedPartyObj ? selectedPartyObj.name : '',
         party_name_raw: partyNameRaw.trim(),
         phone: phone.trim(),
         gross_sale_total: computed.grossSaleTotal,
-        return_amount: computed.ret,
-        paid_cash: computed.cPaid,
-        paid_online: computed.oPaid,
-        paid_online_ref: onlineRef.trim(),
+        return_amount: (isSale && isVendorReturn) ? 0 : computed.ret,
+        paid_cash: (isSale && isVendorReturn) ? 0 : computed.cPaid,
+        paid_online: (isSale && isVendorReturn) ? 0 : computed.oPaid,
+        paid_online_ref: (isSale && isVendorReturn) ? '' : onlineRef.trim(),
         notes: notes.trim(),
         photo_url: allPhotos[0] || '',
         extra_photos: allPhotos.slice(1),
@@ -530,7 +565,8 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
             {/* Saved / Already Posted Working Summary Banner (when editing an existing DB bill) */}
             {data?.bill_id && data?.saved_snapshot && (() => {
               const snap = data.saved_snapshot
-              const isRet = snap.bill_category === 'sale_return'
+              const isVendRet = snap.bill_category === 'purchase_return'
+              const isRet = snap.bill_category === 'sale_return' || isVendRet
               const isHoldBill = Boolean(snap.is_hold)
               const isVoidBill = Boolean(snap.is_void)
               const netAfterRet = Math.max(0, (snap.total_amount || 0) - (snap.return_amount || 0))
@@ -540,9 +576,11 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 ? { bg: 'rgba(148,163,184,0.12)', border: 'rgba(148,163,184,0.45)', titleColor: 'var(--text-secondary)', title: '🚫 VOID / CANCELLED BILL' }
                 : isHoldBill
                   ? { bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.48)', titleColor: '#d97706', title: '⏳ CURRENTLY ON HOLD (Khate mein post nahi hua)' }
-                  : isRet
-                    ? { bg: 'rgba(225,29,72,0.1)', border: 'rgba(225,29,72,0.42)', titleColor: '#e11d48', title: '↩️ ALREADY POSTED AS SALES RETURN / WAPSI' }
-                    : { bg: 'rgba(16,185,129,0.1)', border: 'rgba(16,185,129,0.42)', titleColor: '#10b981', title: '✅ ALREADY SAVED & POSTED IN KHATA' }
+                  : isVendRet
+                    ? { bg: 'rgba(124,58,237,0.12)', border: 'rgba(124,58,237,0.48)', titleColor: '#7c3aed', title: '📦 ALREADY POSTED AS VENDOR RETURN (Sale Book • −DENE)' }
+                    : isRet
+                      ? { bg: 'rgba(225,29,72,0.1)', border: 'rgba(225,29,72,0.42)', titleColor: '#e11d48', title: '↩️ ALREADY POSTED AS SALES RETURN / WAPSI' }
+                      : { bg: 'rgba(16,185,129,0.1)', border: 'rgba(16,185,129,0.42)', titleColor: '#10b981', title: '✅ ALREADY SAVED & POSTED IN KHATA' }
               return (
                 <div
                   style={{
@@ -667,54 +705,98 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
               </div>
 
               <div>
-                <label className="form-label" style={{ fontSize: '0.7rem' }}>Cash / Credit *</label>
-                <div style={{ display: 'flex', background: 'var(--bg-surface)', borderRadius: 6, padding: 2, border: '1px solid var(--border)' }}>
-                  <button
-                    type="button"
-                    onClick={() => setPaymentTerms('cash')}
-                    style={{
-                      flex: 1, border: 'none', borderRadius: 4, padding: '5px 6px', cursor: 'pointer', fontSize: '0.73rem', fontWeight: 700,
-                      background: paymentTerms === 'cash' ? 'var(--green)' : 'transparent',
-                      color: paymentTerms === 'cash' ? '#fff' : 'var(--text-secondary)'
-                    }}
-                  >
-                    💵 Cash
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPaymentTerms('credit')}
-                    style={{
-                      flex: 1, border: 'none', borderRadius: 4, padding: '5px 6px', cursor: 'pointer', fontSize: '0.73rem', fontWeight: 700,
-                      background: paymentTerms === 'credit' ? '#f59e0b' : 'transparent',
-                      color: paymentTerms === 'credit' ? '#111' : 'var(--text-secondary)'
-                    }}
-                  >
-                    📒 Credit
-                  </button>
-                </div>
+                <label className="form-label" style={{ fontSize: '0.7rem' }}>
+                  {isSale && isVendorReturn ? 'Bill Type (Manual)' : 'Cash / Credit *'}
+                </label>
+                {isSale && isVendorReturn ? (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '6px 8px', borderRadius: 6, background: 'rgba(124,58,237,0.16)', border: '1px solid rgba(124,58,237,0.45)', color: '#7c3aed', fontSize: '0.73rem', fontWeight: 800 }}>
+                    📦 Vendor Return (−DENE)
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', background: 'var(--bg-surface)', borderRadius: 6, padding: 2, border: '1px solid var(--border)' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentTerms('cash')}
+                      style={{
+                        flex: 1, border: 'none', borderRadius: 4, padding: '5px 6px', cursor: 'pointer', fontSize: '0.73rem', fontWeight: 700,
+                        background: paymentTerms === 'cash' ? 'var(--green)' : 'transparent',
+                        color: paymentTerms === 'cash' ? '#fff' : 'var(--text-secondary)'
+                      }}
+                    >
+                      💵 Cash
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentTerms('credit')}
+                      style={{
+                        flex: 1, border: 'none', borderRadius: 4, padding: '5px 6px', cursor: 'pointer', fontSize: '0.73rem', fontWeight: 700,
+                        background: paymentTerms === 'credit' ? '#f59e0b' : 'transparent',
+                        color: paymentTerms === 'credit' ? '#111' : 'var(--text-secondary)'
+                      }}
+                    >
+                      📒 Credit
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div style={{ gridColumn: 'span 2' }}>
-                <label className="form-label" style={{ fontSize: '0.7rem', display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Party / Customer {paymentTerms === 'credit' ? '*' : '(Optional)'}</span>
-                  {data?.party_name_raw && (
-                    <span style={{ color: partyId ? 'var(--green)' : '#f59e0b', fontWeight: 600 }}>
-                      AI Read: "{data.party_name_raw}"
-                    </span>
-                  )}
+                <label className="form-label" style={{ fontSize: '0.7rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ color: isSale && isVendorReturn ? '#7c3aed' : undefined, fontWeight: isSale && isVendorReturn ? 800 : undefined }}>
+                    {isSale && isVendorReturn
+                      ? '📦 Vendor (Maal Wapsi) *'
+                      : `Party / Customer ${paymentTerms === 'credit' ? '*' : '(Optional)'}`}
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {data?.party_name_raw && (
+                      <span style={{ color: partyId ? 'var(--green)' : '#f59e0b', fontWeight: 600 }}>
+                        AI Read: "{data.party_name_raw}"
+                      </span>
+                    )}
+                    {isSale && (
+                      <button
+                        type="button"
+                        onClick={handleToggleVendorReturn}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: 6,
+                          fontSize: '0.67rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          border: isVendorReturn ? '1px solid #7c3aed' : '1px solid rgba(124,58,237,0.45)',
+                          background: isVendorReturn ? '#7c3aed' : 'rgba(124,58,237,0.1)',
+                          color: isVendorReturn ? '#fff' : '#7c3aed'
+                        }}
+                        title="Sale Book par Vendor ko Maal Wapsi bhejne ke liye manually Vendor mode on/off karein"
+                      >
+                        {isVendorReturn ? '✕ Back to Customer Sale' : '📦 Vendor Return'}
+                      </button>
+                    )}
+                  </span>
                 </label>
+                {isSale && isVendorReturn && (
+                  <div style={{ marginBottom: 6, padding: '5px 8px', borderRadius: 6, background: 'rgba(124,58,237,0.1)', border: '1px solid rgba(124,58,237,0.35)', fontSize: '0.68rem', fontWeight: 700, color: '#7c3aed' }}>
+                    📦 Manual Vendor Return: Sirf Vendor list open hai — yeh bill Customer Sale mein count nahi hoga, seedha Vendor ke khate se DENE minus karega.
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 6 }}>
                   <WholesalePartySearchSelect
-                    parties={eligibleParties}
+                    parties={activeParties}
                     value={partyId}
                     compact
-                    emptyLabel={paymentTerms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}
+                    emptyLabel={
+                      isSale && isVendorReturn
+                        ? '— Select Vendor (Maal Wapsi) —'
+                        : paymentTerms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'
+                    }
                     onChange={(val) => {
-                      const prevParty = eligibleParties.find((x) => String(x.id) === String(partyId))
+                      const prevParty = activeParties.find((x) => String(x.id) === String(partyId))
                       setPartyId(val)
                       if (val) {
-                        const p = eligibleParties.find((x) => String(x.id) === String(val))
-                        setPaymentTerms(p?.party_type === 'cash_customer' ? 'cash' : 'credit')
+                        const p = activeParties.find((x) => String(x.id) === String(val))
+                        if (!(isSale && isVendorReturn)) {
+                          setPaymentTerms(p?.party_type === 'cash_customer' ? 'cash' : 'credit')
+                        }
                         if (p?.phone) {
                           setPhone(p.phone)
                         } else if (prevParty?.phone && phone === prevParty.phone) {
@@ -725,7 +807,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                       }
                     }}
                   />
-                  {paymentTerms === 'cash' && !partyId && (
+                  {!(isSale && isVendorReturn) && paymentTerms === 'cash' && !partyId && (
                     <input
                       className="form-input"
                       style={{ padding: '5px 8px', fontSize: '0.8rem', width: 135 }}
@@ -735,7 +817,7 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                     />
                   )}
                 </div>
-                {isSale && !partyId && onOpenNewParty && (partyNameRaw.trim() || phone.trim()) && (
+                {isSale && !isVendorReturn && !partyId && onOpenNewParty && (partyNameRaw.trim() || phone.trim()) && (
                   <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
                       type="button"
@@ -1095,8 +1177,10 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
                 </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 2, fontSize: '0.94rem' }}>
-                <span style={{ fontWeight: 800 }}>✅ Aaj Ka Sale Bill Total:</span>
-                <strong style={{ color: 'var(--green)', fontSize: '1.02rem' }}>{fmtRs(computed.grossSaleTotal)}</strong>
+                <span style={{ fontWeight: 800, color: isSale && isVendorReturn ? '#7c3aed' : undefined }}>
+                  {isSale && isVendorReturn ? '📦 Vendor Return Total (−DENE):' : '✅ Aaj Ka Sale Bill Total:'}
+                </span>
+                <strong style={{ color: isSale && isVendorReturn ? '#7c3aed' : 'var(--green)', fontSize: '1.02rem' }}>{fmtRs(computed.grossSaleTotal)}</strong>
               </div>
               {computed.ret > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', fontWeight: 700, color: computed.netAfterReturn < 0 ? 'var(--red)' : '#d97706' }}>
@@ -1121,7 +1205,13 @@ export function WholesaleMathBreakdownModal({ data, parties = [], isSale = true,
               )}
 
               {/* Payment Split: ONLY for Cash bills (Credit party payments come strictly from Day Book!) */}
-              {paymentTerms === 'credit' ? (
+              {isSale && isVendorReturn ? (
+                <div style={{ borderTop: '1px dashed var(--border)', paddingTop: 8, marginTop: 4 }}>
+                  <div style={{ padding: '7px 10px', borderRadius: 8, background: 'rgba(124,58,237,0.12)', border: '1px solid rgba(124,58,237,0.38)', fontSize: '0.73rem', fontWeight: 700, color: '#7c3aed' }}>
+                    📦 Vendor Return (Sale Book): Yeh amount seedha selected Vendor ke khate se DENE kam karegi — Customer Sales aur Day Book par iska koi asar nahi hoga.
+                  </div>
+                </div>
+              ) : paymentTerms === 'credit' ? (
                 <div style={{ borderTop: '1px dashed var(--border)', paddingTop: 8, marginTop: 4 }}>
                   <div style={{ padding: '7px 10px', borderRadius: 8, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(14,165,233,0.35)', fontSize: '0.73rem', fontWeight: 700, color: '#0284c7' }}>
                     📒 Credit Party Rule: Is bill se sirf Sale (+Lene) Ledger me jaye ga — Credit party ki payment sirf Day Book se enter/scan karein (Day Book me koi auto-entry nahi banegi).
@@ -1544,10 +1634,14 @@ export default function WholesaleBulkAiScanModal({
     const mergedPartyRaw = pickFirstNonEmpty((x) => x.party_name_raw)
     const mergedMatchedName = pickFirstNonEmpty((x) => x.matched_party_name)
     const mergedPhone = pickFirstNonEmpty((x) => x.phone)
-    const mergedTerms = ordered.find((x) => x.payment_terms === 'credit')?.payment_terms || first.payment_terms
+    const mergedIsVendorReturn = isSale && ordered.some((x) => Boolean(x.is_vendor_return))
+    const mergedTerms = mergedIsVendorReturn
+      ? 'credit'
+      : (ordered.find((x) => x.payment_terms === 'credit')?.payment_terms || first.payment_terms)
 
     const mergedRow = {
       ...first,
+      is_vendor_return: mergedIsVendorReturn,
       bill_number: mergedBillNo,
       party_id: mergedPartyId,
       party_name_raw: mergedPartyRaw,
@@ -1611,6 +1705,10 @@ export default function WholesaleBulkAiScanModal({
     )
   }, [parties, isSale])
 
+  const vendorParties = useMemo(() => {
+    return parties.filter((p) => p.party_type === 'vendor' || p.party_type === 'both')
+  }, [parties])
+
   const existingBillNoSet = useMemo(() => {
     const s = new Set()
     for (const b of existingBills || []) {
@@ -1623,6 +1721,33 @@ export default function WholesaleBulkAiScanModal({
 
   const updateRow = (uid, patch) => {
     setRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)))
+  }
+
+  const toggleRowVendorReturn = (r) => {
+    if (!isSale) return
+    const nextVal = !r.is_vendor_return
+    if (nextVal) {
+      const matchedVendor = vendorParties.find((p) => String(p.id) === String(r.party_id)) || null
+      updateRow(r.uid, {
+        is_vendor_return: true,
+        payment_terms: 'credit',
+        party_id: matchedVendor ? String(matchedVendor.id) : '',
+        matched_party_name: matchedVendor ? matchedVendor.name : '',
+        phone: matchedVendor?.phone || '',
+        paid_cash: 0,
+        paid_online: 0,
+        paid_online_ref: ''
+      })
+    } else {
+      const matchedCust = eligibleParties.find((p) => String(p.id) === String(r.party_id)) || null
+      updateRow(r.uid, {
+        is_vendor_return: false,
+        party_id: matchedCust ? String(matchedCust.id) : '',
+        matched_party_name: matchedCust ? matchedCust.name : '',
+        phone: matchedCust?.phone || '',
+        ...(matchedCust ? { payment_terms: matchedCust.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
+      })
+    }
   }
 
   const openBreakdownForRow = (r) => {
@@ -1645,6 +1770,7 @@ export default function WholesaleBulkAiScanModal({
       bill_number: r.bill_number,
       bill_date: r.bill_date,
       detected_date: r.detected_date,
+      is_vendor_return: Boolean(isSale && r.is_vendor_return),
       payment_terms: r.payment_terms,
       party_id: r.party_id,
       party_name_raw: r.party_name_raw,
@@ -1760,8 +1886,63 @@ export default function WholesaleBulkAiScanModal({
       if (!silent) addToast('Bill # likhna zaroori hai', 'error')
       return false
     }
+    const isVendorReturn = isSale && Boolean(row.is_vendor_return)
     const totAmt = Math.max(0, Number(row.total_amount || 0) - (row.discount_already_deducted ? 0 : (Number(row.discount_amount) || 0)))
     const retAmt = Number(row.return_amount ?? row.math_check?.return_less_detected) || 0
+
+    if (isVendorReturn) {
+      const vendorRetAmt = totAmt > 0 ? totAmt : retAmt
+      const vendorMatch = row.party_id ? vendorParties.find((v) => String(v.id) === String(row.party_id)) : null
+      if (!vendorMatch) {
+        if (!silent) addToast(`📦 Vendor Return #${row.bill_number}: Valid Vendor select karna zaroori hai!`, 'error')
+        return false
+      }
+      if (!vendorRetAmt || vendorRetAmt <= 0) {
+        if (!silent) addToast(`📦 Vendor Return #${row.bill_number}: Valid amount enter karein`, 'error')
+        return false
+      }
+      updateRow(row.uid, { status: 'saving', error: '' })
+      try {
+        await wsFetch('/bills', {
+          method: 'POST',
+          token,
+          body: {
+            bill_date: row.bill_date || selectedDate,
+            bill_number: row.bill_number.trim(),
+            bill_category: 'purchase_return',
+            from_sale_book: true,
+            payment_terms: 'credit',
+            party_id: Number(vendorMatch.id),
+            party_snapshot_name: '',
+            ai_raw_name: '',
+            customer_phone: row.phone || '',
+            update_party_phone: false,
+            line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
+            total_amount: vendorRetAmt,
+            extra_charges: Number(row.math_check?.extra_charges_detected) || 0,
+            discount_amount: Number(row.discount_amount ?? row.math_check?.discount_less_detected) || 0,
+            return_amount: 0,
+            paid_cash: 0,
+            paid_online: 0,
+            paid_online_ref: '',
+            photo_url: row.photo_url,
+            extra_photos: Array.isArray(row.extra_photos) ? row.extra_photos : [],
+            notes: row.notes || `Vendor Return (Sale Book #${row.bill_number.trim()})`
+          }
+        })
+        updateRow(row.uid, { status: 'saved' })
+        if (!silent) {
+          addToast(`📦 Vendor Return #${row.bill_number} (-${fmtRs(vendorRetAmt)} DENE) → ${vendorMatch.name} Ledger mein post ho gaya!`, 'success')
+        }
+        if (onSavedAny) onSavedAny()
+        return true
+      } catch (err) {
+        updateRow(row.uid, { status: 'ready', error: err.message })
+        if (!silent) addToast(`Bill #${row.bill_number}: ${err.message}`, 'error')
+        return false
+      }
+    }
+
     const isPureReturn = isSale && totAmt <= 0 && retAmt > 0
 
     if ((row.payment_terms === 'credit' || isPureReturn) && !row.party_id) {
@@ -1826,6 +2007,7 @@ export default function WholesaleBulkAiScanModal({
 
   const handleHoldRow = async (row, silent = false) => {
     const billNo = String(row.bill_number || '').trim() || `HOLD-${Date.now().toString().slice(-4)}`
+    const isVendorReturn = isSale && Boolean(row.is_vendor_return)
     const retAmt = Number(row.return_amount ?? row.math_check?.return_less_detected) || 0
 
     updateRow(row.uid, { status: 'saving', error: '' })
@@ -1836,18 +2018,19 @@ export default function WholesaleBulkAiScanModal({
         body: {
           bill_date: row.bill_date || selectedDate,
           bill_number: billNo,
-          bill_category: isSale ? 'sale' : 'purchase',
-          payment_terms: row.payment_terms || 'credit',
+          bill_category: isVendorReturn ? 'purchase_return' : (isSale ? 'sale' : 'purchase'),
+          from_sale_book: isVendorReturn,
+          payment_terms: isVendorReturn ? 'credit' : (row.payment_terms || 'credit'),
           party_id: row.party_id ? Number(row.party_id) : null,
           party_snapshot_name: !row.party_id ? (row.party_name_raw || '') : '',
           customer_phone: row.phone || '',
           line_items: Array.isArray(row.math_check?.line_checks) ? row.math_check.line_checks : [],
           total_amount: Math.max(0, Number(row.total_amount) || 0),
-          return_amount: Math.max(0, retAmt),
+          return_amount: isVendorReturn ? 0 : Math.max(0, retAmt),
           is_hold: true,
           photo_url: row.photo_url || '',
           extra_photos: Array.isArray(row.extra_photos) ? row.extra_photos : [],
-          notes: row.notes || 'Hold from Bulk AI Scan'
+          notes: row.notes || (isVendorReturn ? 'Vendor Return Hold (Sale Book)' : 'Hold from Bulk AI Scan')
         }
       })
       updateRow(row.uid, { status: 'held', bill_number: billNo })
@@ -1889,9 +2072,14 @@ export default function WholesaleBulkAiScanModal({
   }
 
   const readyMathOkRows = rows.filter((r) => {
+    const isVendorReturn = isSale && Boolean(r.is_vendor_return)
     const retAmt = Number(r.return_amount ?? r.math_check?.return_less_detected) || 0
-    const isPureReturn = isSale && !(Number(r.total_amount) > 0) && retAmt > 0
     if (r.status !== 'ready' || !r.math_ok || !r.bill_number.trim()) return false
+    if (isVendorReturn) {
+      const hasValidVendor = Boolean(r.party_id && vendorParties.some((v) => String(v.id) === String(r.party_id)))
+      return hasValidVendor && (Number(r.total_amount) > 0 || retAmt > 0)
+    }
+    const isPureReturn = isSale && !(Number(r.total_amount) > 0) && retAmt > 0
     if (!isPureReturn && !(Number(r.total_amount) > 0)) return false
     if ((r.payment_terms !== 'cash' || isPureReturn) && !r.party_id) return false
     if (!isPureReturn && r.payment_terms === 'cash') {
@@ -2575,9 +2763,12 @@ export default function WholesaleBulkAiScanModal({
             const normBillNo = String(r.bill_number || '').trim().toUpperCase()
             const isDupInQueue = Boolean(normBillNo) && rows.some((o) => o.uid !== r.uid && String(o.bill_number || '').trim().toUpperCase() === normBillNo)
             const isDuplicateBill = Boolean(normBillNo) && (existingBillNoSet.has(normBillNo) || isDupInQueue)
-            const rowParty = r.party_id ? eligibleParties.find((p) => String(p.id) === String(r.party_id)) : null
+            const isVendorReturnRow = isSale && Boolean(r.is_vendor_return)
+            const rowPartiesList = isVendorReturnRow ? vendorParties : eligibleParties
+            const rowParty = r.party_id ? rowPartiesList.find((p) => String(p.id) === String(r.party_id)) : null
             const rowAmt = Number(r.total_amount) || 0
             const isOverCreditLimit = Boolean(
+              !isVendorReturnRow &&
               rowParty &&
               r.payment_terms === 'credit' &&
               Number(rowParty.credit_limit) > 0 &&
@@ -2712,6 +2903,11 @@ export default function WholesaleBulkAiScanModal({
                       </div>
                       <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span>{r.status === 'scanning' ? '🤖 AI Scan ho raha hai...' : r.status === 'queued' ? '⏳ Queue mein...' : `Parchi #${r.bill_number || '—'}`}</span>
+                        {isVendorReturnRow && (
+                          <span style={{ fontSize: '0.68rem', padding: '2px 8px', borderRadius: 6, background: 'rgba(124,58,237,0.18)', border: '1px solid rgba(124,58,237,0.45)', color: '#7c3aed', fontWeight: 800 }}>
+                            📦 VENDOR RETURN (Sale Book)
+                          </span>
+                        )}
                         {(r.extra_photos?.length > 0 || r.page_count > 1) && (
                           <span style={{ fontSize: '0.7rem', padding: '2px 7px', borderRadius: 6, background: 'rgba(2,132,199,0.18)', color: '#38bdf8', fontWeight: 800 }}>
                             📄 {(r.extra_photos?.length || 0) + 1} Pages
@@ -2781,34 +2977,70 @@ export default function WholesaleBulkAiScanModal({
                   {/* Step 2: Party Name */}
                   {showParty && (
                     <div>
-                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
-                        Party / Customer
-                      </label>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <label style={{ fontSize: '0.74rem', fontWeight: 800, color: isVendorReturnRow ? '#7c3aed' : 'var(--text-muted)', margin: 0 }}>
+                          {isVendorReturnRow ? '📦 Vendor (Maal Wapsi / Return) *' : 'Party / Customer'}
+                        </label>
+                        {isSale && !isBusy && !isSaved && (
+                          <button
+                            type="button"
+                            onClick={() => toggleRowVendorReturn(r)}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: 7,
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              border: isVendorReturnRow ? '1.5px solid #7c3aed' : '1px solid rgba(124,58,237,0.45)',
+                              background: isVendorReturnRow ? '#7c3aed' : 'rgba(124,58,237,0.1)',
+                              color: isVendorReturnRow ? '#fff' : '#7c3aed',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4
+                            }}
+                            title="Agar yeh Sale Book bill kisi Vendor ko Maal Wapsi bhejne ke liye hai to manually Vendor mode ON karein"
+                          >
+                            {isVendorReturnRow ? '✕ Back to Customer Sale' : '📦 Vendor Return'}
+                          </button>
+                        )}
+                      </div>
+                      {isVendorReturnRow && (
+                        <div style={{ marginBottom: 8, padding: '8px 10px', borderRadius: 8, background: 'rgba(124,58,237,0.1)', border: '1px solid rgba(124,58,237,0.38)', fontSize: '0.73rem', fontWeight: 700, color: '#7c3aed', lineHeight: 1.4 }}>
+                          📦 <strong>Vendor Return Mode (Manual):</strong> Neeche sirf <strong>Vendors</strong> ki list hai. Yeh bill Customer Sales mein count nahi hoga — seedha Vendor ke ledger se <strong>DENE minus</strong> hoga aur Sale Book <strong>#{r.bill_number || '—'}</strong> reserve rahega.
+                        </div>
+                      )}
                       <WholesalePartySearchSelect
-                        parties={eligibleParties}
+                        parties={rowPartiesList}
                         value={r.party_id}
                         disabled={isBusy || isSaved}
-                        emptyLabel={r.payment_terms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}
+                        emptyLabel={
+                          isVendorReturnRow
+                            ? '— Select Vendor (Maal Wapsi) —'
+                            : r.payment_terms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'
+                        }
                         onChange={(val) => {
-                          const prevParty = eligibleParties.find((x) => String(x.id) === String(r.party_id))
-                          const p = eligibleParties.find((x) => String(x.id) === String(val))
+                          const prevParty = rowPartiesList.find((x) => String(x.id) === String(r.party_id))
+                          const p = rowPartiesList.find((x) => String(x.id) === String(val))
                           let nextPhone = r.phone || ''
                           if (p?.phone) nextPhone = p.phone
                           else if (prevParty?.phone && nextPhone === prevParty.phone) nextPhone = ''
                           updateRow(r.uid, {
                             party_id: val,
+                            matched_party_name: p ? p.name : '',
                             phone: nextPhone,
-                            ...(p ? { payment_terms: p.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
+                            ...(isVendorReturnRow
+                              ? { payment_terms: 'credit' }
+                              : p ? { payment_terms: p.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
                           })
                         }}
                       />
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
                         {r.party_name_raw && (
                           <span style={{ fontSize: '0.76rem', color: r.party_id ? 'var(--green)' : '#f59e0b', fontWeight: 700 }}>
-                            AI Read: "{r.party_name_raw}" {r.learned_match ? '🧠 Learned' : ''}
+                            AI Read: "{r.party_name_raw}" {!isVendorReturnRow && r.learned_match ? '🧠 Learned' : ''}
                           </span>
                         )}
-                        {isSale && !r.party_id && (r.party_name_raw || r.phone) && !isBusy && !isSaved && (
+                        {isSale && !isVendorReturnRow && !r.party_id && (r.party_name_raw || r.phone) && !isBusy && !isSaved && (
                           <button
                             type="button"
                             onClick={() =>
@@ -2909,7 +3141,11 @@ export default function WholesaleBulkAiScanModal({
                         </div>
                       </div>
 
-                      {!isCashRow ? (
+                      {isVendorReturnRow ? (
+                        <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(124,58,237,0.12)', border: '1px solid rgba(124,58,237,0.38)', fontSize: '0.74rem', fontWeight: 700, color: '#7c3aed' }}>
+                          📦 <strong>Vendor Return (Sale Book):</strong> {fmtRs(Math.max(0, totAmt - discAmt))} seedha selected Vendor ke khate se <strong>DENE minus</strong> hoga (Customer Sales ya Cash mein count nahi hoga).
+                        </div>
+                      ) : !isCashRow ? (
                         <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(14,165,233,0.35)', fontSize: '0.73rem', fontWeight: 700, color: '#0284c7' }}>
                           📒 <strong>Credit Party Rule:</strong> Is bill se sirf Sale (+Lene) Ledger me jaye ga — Credit party ki payment sirf <strong>Day Book</strong> se enter/scan karein (Day Book me koi auto-entry nahi hogi).
                         </div>
@@ -3030,6 +3266,7 @@ export default function WholesaleBulkAiScanModal({
                       </>
                       )}
 
+                      {!isVendorReturnRow && (
                       <div style={{
                         padding: '9px 12px',
                         borderRadius: 8,
@@ -3050,6 +3287,7 @@ export default function WholesaleBulkAiScanModal({
                               : `−${fmtRs(Math.abs(outstanding))} PAYABLE`}
                         </strong>
                       </div>
+                      )}
 
                       {/* 1-Click Quickies when there is a difference / mismatch */}
                       {!isBusy && !isSaved && rawDiffWithoutDisc > 1 && (pCash > 0 || pOnline > 0) && (
@@ -3132,6 +3370,12 @@ export default function WholesaleBulkAiScanModal({
                       </div>
 
                       {/* Return + Payment (Cash payment inputs ONLY for Cash Bills; Credit payments come strictly from Day Book!) */}
+                      {isVendorReturnRow ? (
+                        <div style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(124,58,237,0.12)', border: '1px solid rgba(124,58,237,0.42)', fontSize: '0.78rem', fontWeight: 700, color: '#7c3aed', lineHeight: 1.45 }}>
+                          📦 <strong>Vendor Return Mode Active:</strong> Bill <strong>#{r.bill_number || '—'}</strong> (Sale Book) seedha <strong>{rowParty ? rowParty.name : 'Selected Vendor'}</strong> ke ledger par <strong>−{fmtRs(totAmt > 0 ? totAmt : retAmt)} DENE</strong> post hoga.
+                        </div>
+                      ) : (
+                      <>
                       <div style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', display: 'grid', gridTemplateColumns: isMobile ? (isCashRow4 ? '1fr 1fr' : '1fr') : (isCashRow4 ? '1fr 1fr 1fr 0.85fr' : '1fr'), gap: 8 }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--red)', marginBottom: 3 }}>↩️ Wapsi (Ret)</label>
@@ -3207,6 +3451,8 @@ export default function WholesaleBulkAiScanModal({
                           </button>
                         </div>
                       </div>
+                      </>
+                      )}
                       {!isSaved && r.status !== 'held' && (
                         <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                           <button
@@ -3217,9 +3463,18 @@ export default function WholesaleBulkAiScanModal({
                               await handleApproveRow(r)
                               advanceNextBill()
                             }}
-                            style={{ flex: 2, background: '#16a34a', borderColor: '#16a34a', fontWeight: 800 }}
+                            style={{
+                              flex: 2,
+                              background: isVendorReturnRow ? '#7c3aed' : '#16a34a',
+                              borderColor: isVendorReturnRow ? '#7c3aed' : '#16a34a',
+                              fontWeight: 800
+                            }}
                           >
-                            {r.status === 'saving' ? 'Saving...' : '✅ Approve & Next ▶️'}
+                            {r.status === 'saving'
+                              ? 'Saving...'
+                              : isVendorReturnRow
+                                ? '📦 Post Vendor Return & Next ▶️'
+                                : '✅ Approve & Next ▶️'}
                           </button>
                           <button
                             type="button"
@@ -3287,9 +3542,12 @@ export default function WholesaleBulkAiScanModal({
                   const normBillNo = String(r.bill_number || '').trim().toUpperCase()
                   const isDupInQueue = Boolean(normBillNo) && rows.some((o) => o.uid !== r.uid && String(o.bill_number || '').trim().toUpperCase() === normBillNo)
                   const isDuplicateBill = Boolean(normBillNo) && (existingBillNoSet.has(normBillNo) || isDupInQueue)
-                  const rowParty = r.party_id ? eligibleParties.find((p) => String(p.id) === String(r.party_id)) : null
+                  const isVendorReturnRow = isSale && Boolean(r.is_vendor_return)
+                  const rowPartiesList = isVendorReturnRow ? vendorParties : eligibleParties
+                  const rowParty = r.party_id ? rowPartiesList.find((p) => String(p.id) === String(r.party_id)) : null
                   const rowAmt = Number(r.total_amount) || 0
                   const isOverCreditLimit = Boolean(
+                    !isVendorReturnRow &&
                     rowParty &&
                     r.payment_terms === 'credit' &&
                     Number(rowParty.credit_limit) > 0 &&
@@ -3303,7 +3561,9 @@ export default function WholesaleBulkAiScanModal({
                         fontSize: '0.8rem',
                         background: selectedUids.includes(r.uid)
                           ? 'rgba(2,132,199,0.1)'
-                          : isSaved ? 'rgba(34,197,94,0.06)' : r.status === 'ready' && !r.math_ok ? 'rgba(239,68,68,0.05)' : 'transparent',
+                          : isVendorReturnRow
+                            ? 'rgba(124,58,237,0.08)'
+                            : isSaved ? 'rgba(34,197,94,0.06)' : r.status === 'ready' && !r.math_ok ? 'rgba(239,68,68,0.05)' : 'transparent',
                         opacity: isSaved ? 0.72 : 1
                       }}
                     >
@@ -3366,16 +3626,22 @@ export default function WholesaleBulkAiScanModal({
                       {/* Terms */}
                       {showTerms && (
                         <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
-                          <select
-                            className="form-select"
-                            style={{ padding: '5px 6px', fontSize: '0.78rem' }}
-                            value={r.payment_terms}
-                            disabled={isBusy || isSaved}
-                            onChange={(e) => updateRow(r.uid, { payment_terms: e.target.value })}
-                          >
-                            <option value="cash">💵 Cash</option>
-                            <option value="credit">📒 Credit</option>
-                          </select>
+                          {isVendorReturnRow ? (
+                            <span style={{ display: 'inline-block', padding: '4px 7px', borderRadius: 6, background: 'rgba(124,58,237,0.16)', border: '1px solid rgba(124,58,237,0.45)', color: '#7c3aed', fontSize: '0.7rem', fontWeight: 800 }}>
+                              📦 Vendor Ret
+                            </span>
+                          ) : (
+                            <select
+                              className="form-select"
+                              style={{ padding: '5px 6px', fontSize: '0.78rem' }}
+                              value={r.payment_terms}
+                              disabled={isBusy || isSaved}
+                              onChange={(e) => updateRow(r.uid, { payment_terms: e.target.value })}
+                            >
+                              <option value="cash">💵 Cash</option>
+                              <option value="credit">📒 Credit</option>
+                            </select>
+                          )}
                           <div>{renderQuickViewBtn(r, 'View')}</div>
                         </td>
                       )}
@@ -3384,27 +3650,55 @@ export default function WholesaleBulkAiScanModal({
                       {showParty && (
                         <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
                         <WholesalePartySearchSelect
-                          parties={eligibleParties}
+                          parties={rowPartiesList}
                           value={r.party_id}
                           disabled={isBusy || isSaved}
                           compact
-                          emptyLabel={r.payment_terms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'}
+                          emptyLabel={
+                            isVendorReturnRow
+                              ? '— Select Vendor (Return) —'
+                              : r.payment_terms === 'cash' ? '— Select Cash Customer —' : '— Select Party —'
+                          }
                           onChange={(val) => {
-                            const prevParty = eligibleParties.find((x) => String(x.id) === String(r.party_id))
-                            const p = eligibleParties.find((x) => String(x.id) === String(val))
+                            const prevParty = rowPartiesList.find((x) => String(x.id) === String(r.party_id))
+                            const p = rowPartiesList.find((x) => String(x.id) === String(val))
                             let nextPhone = r.phone || ''
                             if (p?.phone) nextPhone = p.phone
                             else if (prevParty?.phone && nextPhone === prevParty.phone) nextPhone = ''
                             updateRow(r.uid, {
                               party_id: val,
+                              matched_party_name: p ? p.name : '',
                               phone: nextPhone,
-                              ...(p ? { payment_terms: p.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
+                              ...(isVendorReturnRow
+                                ? { payment_terms: 'credit' }
+                                : p ? { payment_terms: p.party_type === 'cash_customer' ? 'cash' : 'credit' } : {})
                             })
                           }}
                         />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                           {renderQuickViewBtn(r, 'Party View')}
-                          {isSale && !r.party_id && (r.party_name_raw || r.phone) && !isBusy && !isSaved && (
+                          {isSale && !isBusy && !isSaved && (
+                            <button
+                              type="button"
+                              onClick={() => toggleRowVendorReturn(r)}
+                              style={{
+                                marginTop: 3,
+                                padding: '1px 6px',
+                                fontSize: '0.64rem',
+                                fontWeight: 800,
+                                borderRadius: 4,
+                                border: isVendorReturnRow ? '1px solid #7c3aed' : '1px solid rgba(124,58,237,0.45)',
+                                background: isVendorReturnRow ? '#7c3aed' : 'rgba(124,58,237,0.1)',
+                                color: isVendorReturnRow ? '#fff' : '#7c3aed',
+                                cursor: 'pointer',
+                                lineHeight: 1.35
+                              }}
+                              title="Sale Book par Vendor ko Maal Wapsi bhejne ke liye manually Vendor mode toggle karein"
+                            >
+                              {isVendorReturnRow ? '✕ Back to Sale' : '📦 Vendor Return'}
+                            </button>
+                          )}
+                          {isSale && !isVendorReturnRow && !r.party_id && (r.party_name_raw || r.phone) && !isBusy && !isSaved && (
                             <button
                               type="button"
                               onClick={() =>
@@ -3536,9 +3830,12 @@ export default function WholesaleBulkAiScanModal({
                               className="btn btn-primary btn-sm"
                               disabled={isBusy}
                               onClick={() => handleApproveRow(r)}
-                              style={{ background: '#16a34a', borderColor: '#16a34a' }}
+                              style={{
+                                background: isVendorReturnRow ? '#7c3aed' : '#16a34a',
+                                borderColor: isVendorReturnRow ? '#7c3aed' : '#16a34a'
+                              }}
                             >
-                              {r.status === 'saving' ? '...' : '✅ Approve'}
+                              {r.status === 'saving' ? '...' : isVendorReturnRow ? '📦 Vendor Ret' : '✅ Approve'}
                             </button>
                             <button
                               type="button"
@@ -3615,9 +3912,23 @@ export default function WholesaleBulkAiScanModal({
                       await handleApproveRow(r)
                       if (safeFocusIndex < rows.length - 1) setFocusIndex(safeFocusIndex + 1)
                     }}
-                    style={{ flex: 2, padding: '9px 10px', background: '#16a34a', borderColor: '#16a34a', fontWeight: 800, fontSize: '0.84rem', justifyContent: 'center' }}
+                    style={{
+                      flex: 2,
+                      padding: '9px 10px',
+                      background: (isSale && r.is_vendor_return) ? '#7c3aed' : '#16a34a',
+                      borderColor: (isSale && r.is_vendor_return) ? '#7c3aed' : '#16a34a',
+                      fontWeight: 800,
+                      fontSize: '0.84rem',
+                      justifyContent: 'center'
+                    }}
                   >
-                    {r.status === 'saving' ? 'Saving...' : r.status === 'scanning' ? '🤖 Scanning...' : (safeFocusIndex < rows.length - 1 ? '✅ Approve & Next' : '✅ Approve Bill')}
+                    {r.status === 'saving'
+                      ? 'Saving...'
+                      : r.status === 'scanning'
+                        ? '🤖 Scanning...'
+                        : (isSale && r.is_vendor_return)
+                          ? (safeFocusIndex < rows.length - 1 ? '📦 Vendor Ret & Next' : '📦 Post Vendor Return')
+                          : (safeFocusIndex < rows.length - 1 ? '✅ Approve & Next' : '✅ Approve Bill')}
                   </button>
                   <button
                     type="button"
@@ -3656,14 +3967,16 @@ export default function WholesaleBulkAiScanModal({
           onOpenNewParty={onOpenNewParty}
           onApplyCorrection={(updatedMc, newTotal, headerFields) => {
             if (breakdownData.row_uid) {
-              const pCash = Number(headerFields.paid_cash) || 0
-              const pOnline = Number(headerFields.paid_online) || 0
-              const retAmt = Number(headerFields.return_amount) || 0
-              const hasStanding = retAmt > 0 || ((pCash > 0 || pOnline > 0) && (Number(newTotal) - retAmt - pCash - pOnline > 1))
+              const isVendRet = Boolean(isSale && headerFields.is_vendor_return)
+              const pCash = isVendRet ? 0 : (Number(headerFields.paid_cash) || 0)
+              const pOnline = isVendRet ? 0 : (Number(headerFields.paid_online) || 0)
+              const retAmt = isVendRet ? 0 : (Number(headerFields.return_amount) || 0)
+              const hasStanding = !isVendRet && (retAmt > 0 || ((pCash > 0 || pOnline > 0) && (Number(newTotal) - retAmt - pCash - pOnline > 1)))
               updateRow(breakdownData.row_uid, {
                 bill_number: headerFields.bill_number,
                 bill_date: headerFields.bill_date,
-                payment_terms: hasStanding ? 'credit' : headerFields.payment_terms,
+                is_vendor_return: isVendRet,
+                payment_terms: (isVendRet || hasStanding) ? 'credit' : headerFields.payment_terms,
                 party_id: headerFields.party_id,
                 matched_party_name: headerFields.matched_party_name,
                 party_name_raw: headerFields.party_name_raw,
@@ -3674,7 +3987,7 @@ export default function WholesaleBulkAiScanModal({
                 return_amount: retAmt,
                 paid_cash: pCash,
                 paid_online: pOnline,
-                paid_online_ref: headerFields.paid_online_ref || '',
+                paid_online_ref: isVendRet ? '' : (headerFields.paid_online_ref || ''),
                 total_amount: String(newTotal),
                 ...(headerFields.photo_url !== undefined ? {
                   photo_url: headerFields.photo_url,

@@ -130,8 +130,18 @@ export default function WholesaleBillBookTab({
     }
   }
 
+  const customerParties = useMemo(
+    () => (parties || []).filter((p) => p.party_type === 'customer' || p.party_type === 'cash_customer' || p.party_type === 'both'),
+    [parties]
+  )
+  const vendorParties = useMemo(
+    () => (parties || []).filter((p) => p.party_type === 'vendor' || p.party_type === 'both'),
+    [parties]
+  )
+
   const openFinalizeModal = (bill) => {
-    const isPureReturn = bill.bill_category === 'sale_return' || (Number(bill.total_amount) <= 0 && Number(bill.return_amount) > 0)
+    const isVendRet = bill.bill_category === 'purchase_return'
+    const isPureReturn = !isVendRet && (bill.bill_category === 'sale_return' || (Number(bill.total_amount) <= 0 && Number(bill.return_amount) > 0))
     const prefillAmt = Number(bill.total_amount) > 0
       ? String(bill.total_amount)
       : Number(bill.return_amount) > 0
@@ -140,8 +150,8 @@ export default function WholesaleBillBookTab({
     setFinalizingBill(bill)
     setFinForm({
       bill_date: bill.bill_date || selectedDate,
-      bill_category: isPureReturn ? 'sale_return' : 'sale',
-      payment_terms: isPureReturn ? 'credit' : (bill.payment_terms === 'cash' ? 'cash' : 'credit'),
+      bill_category: isVendRet ? 'purchase_return' : (isPureReturn ? 'sale_return' : 'sale'),
+      payment_terms: (isVendRet || isPureReturn) ? 'credit' : (bill.payment_terms === 'cash' ? 'cash' : 'credit'),
       party_id: bill.party_id ? String(bill.party_id) : '',
       total_amount: prefillAmt,
       paid_cash: '',
@@ -159,8 +169,9 @@ export default function WholesaleBillBookTab({
     if (!Number.isFinite(amt) || amt <= 0) {
       return addToast('Valid bill amount enter karein', 'error')
     }
-    if (finForm.payment_terms === 'credit' && !finForm.party_id) {
-      return addToast('Credit bill finalize karne ke liye Party select karein', 'error')
+    const isVendRet = finForm.bill_category === 'purchase_return'
+    if ((isVendRet || finForm.payment_terms === 'credit') && !finForm.party_id) {
+      return addToast(isVendRet ? 'Vendor Return finalize karne ke liye Vendor select karein' : 'Credit bill finalize karne ke liye Party select karein', 'error')
     }
     setSavingFin(true)
     try {
@@ -169,14 +180,15 @@ export default function WholesaleBillBookTab({
         token,
         body: {
           bill_date: finForm.bill_date,
-          bill_category: finForm.bill_category === 'sale_return' ? 'sale_return' : 'sale',
-          payment_terms: finForm.payment_terms,
+          bill_category: isVendRet ? 'purchase_return' : (finForm.bill_category === 'sale_return' ? 'sale_return' : 'sale'),
+          from_sale_book: isVendRet,
+          payment_terms: isVendRet ? 'credit' : finForm.payment_terms,
           party_id: finForm.party_id ? Number(finForm.party_id) : null,
           total_amount: amt,
           return_amount: 0,
-          paid_cash: Number(finForm.paid_cash) || 0,
-          paid_online: Number(finForm.paid_online) || 0,
-          paid_online_ref: finForm.paid_online_ref.trim(),
+          paid_cash: isVendRet ? 0 : (Number(finForm.paid_cash) || 0),
+          paid_online: isVendRet ? 0 : (Number(finForm.paid_online) || 0),
+          paid_online_ref: isVendRet ? '' : finForm.paid_online_ref.trim(),
           notes: finForm.notes.trim(),
           photo_url: finForm.photo_url
         }
@@ -291,6 +303,7 @@ export default function WholesaleBillBookTab({
       bill_number: String(b.bill_number || ''),
       bill_date: b.bill_date || selectedDate,
       bill_category: b.bill_category || 'sale',
+      is_vendor_return: b.bill_category === 'purchase_return',
       payment_terms: b.payment_terms || 'credit',
       party_id: b.party_id ? String(b.party_id) : '',
       party_name_raw: b.party_snapshot_name || b.party_name || '',
@@ -336,20 +349,26 @@ export default function WholesaleBillBookTab({
 
   const handleSaveEditedBill = async (updatedMc, newTotal, headerFields) => {
     if (!editingBill?.bill_id && !editingBill?.is_new_direct) return
-    const pCash = Number(headerFields.paid_cash) || 0
-    const pOnline = Number(headerFields.paid_online) || 0
-    const retAmt = Number(headerFields.return_amount) || 0
+    const isVendRet = Boolean(headerFields.is_vendor_return)
+    const pCash = isVendRet ? 0 : (Number(headerFields.paid_cash) || 0)
+    const pOnline = isVendRet ? 0 : (Number(headerFields.paid_online) || 0)
+    const retAmt = isVendRet ? 0 : (Number(headerFields.return_amount) || 0)
     const isCreatingNew = Boolean(editingBill.is_new_direct)
-    const isPureReturn = Number(newTotal) <= 0 && retAmt > 0
-    const effectiveCategory = isPureReturn ? 'sale_return' : (editingBill.bill_category || 'sale')
+    const isPureReturn = !isVendRet && Number(newTotal) <= 0 && retAmt > 0
+    const effectiveCategory = isVendRet
+      ? 'purchase_return'
+      : isPureReturn
+        ? 'sale_return'
+        : (editingBill.bill_category === 'purchase_return' ? 'sale' : (editingBill.bill_category || 'sale'))
     const effectiveTotal = isPureReturn ? retAmt : (Number(newTotal) || 0)
-    const effectiveRetAmt = isPureReturn ? 0 : retAmt
-    const canFinalizeHold = editingBill.is_hold && effectiveTotal > 0 && (headerFields.party_id || headerFields.payment_terms === 'cash')
+    const effectiveRetAmt = (isVendRet || isPureReturn) ? 0 : retAmt
+    const canFinalizeHold = editingBill.is_hold && effectiveTotal > 0 && (headerFields.party_id || (!isVendRet && headerFields.payment_terms === 'cash'))
     const payload = {
       bill_number: String(headerFields.bill_number || editingBill.bill_number || '').trim(),
       bill_date: headerFields.bill_date || editingBill.bill_date,
       bill_category: effectiveCategory,
-      payment_terms: headerFields.payment_terms || editingBill.payment_terms || 'credit',
+      from_sale_book: isVendRet,
+      payment_terms: isVendRet ? 'credit' : (headerFields.payment_terms || editingBill.payment_terms || 'credit'),
       party_id: headerFields.party_id ? Number(headerFields.party_id) : null,
       party_snapshot_name: !headerFields.party_id ? (headerFields.party_name_raw || '') : '',
       customer_phone: headerFields.phone || '',
@@ -637,6 +656,8 @@ export default function WholesaleBillBookTab({
           finalCount: 0,
           returnCount: 0,
           returnAmount: 0,
+          vendorReturnCount: 0,
+          vendorReturnAmount: 0,
           holdCount: 0,
           missingCount: 0,
           otherDateCount: 0,
@@ -649,6 +670,7 @@ export default function WholesaleBillBookTab({
       g.slots.push(s)
       if (s.status === 'final') { g.finalCount += 1; g.realBillCount += 1 }
       else if (s.status === 'return') { g.returnCount += 1; g.realBillCount += 1 }
+      else if (s.status === 'vendor_return') { g.vendorReturnCount += 1; g.realBillCount += 1 }
       else if (s.status === 'hold') { g.holdCount += 1; g.realBillCount += 1 }
       else if (s.status === 'missing') g.missingCount += 1
       else if (s.status === 'other_date') g.otherDateCount += 1
@@ -657,7 +679,9 @@ export default function WholesaleBillBookTab({
 
       const b = s.status !== 'other_date' ? s.bills?.[0] : null
       if (b && Number(b.is_void) === 0) {
-        if (b.bill_category === 'sale_return') {
+        if (b.bill_category === 'purchase_return') {
+          g.vendorReturnAmount += Number(b.total_amount) || 0
+        } else if (b.bill_category === 'sale_return') {
           g.returnAmount += Number(b.total_amount) || 0
         } else {
           g.totalAmount += Number(b.total_amount) || 0
@@ -689,6 +713,7 @@ export default function WholesaleBillBookTab({
   const slotColors = {
     final: { bg: 'rgba(34,197,94,0.14)', border: 'rgba(34,197,94,0.4)', color: 'var(--green)', icon: '✅' },
     return: { bg: 'rgba(225,29,72,0.12)', border: 'rgba(225,29,72,0.48)', color: '#e11d48', icon: '↩️' },
+    vendor_return: { bg: 'rgba(124,58,237,0.13)', border: 'rgba(124,58,237,0.52)', color: '#7c3aed', icon: '📦' },
     hold: { bg: 'rgba(245,158,11,0.18)', border: 'rgba(245,158,11,0.55)', color: '#d97706', icon: '⏳' },
     missing: { bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.58)', color: 'var(--red)', icon: '⚠️', dashed: true },
     other_date: { bg: 'rgba(249,115,22,0.12)', border: 'rgba(249,115,22,0.65)', color: '#ea580c', icon: '🔀', dashed: true },
@@ -765,7 +790,14 @@ export default function WholesaleBillBookTab({
               <tbody>
                 {holdBills.map((b) => (
                   <tr key={b.id} style={{ borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}>
-                    <td style={{ padding: '9px 12px', fontWeight: 800, color: '#d97706' }}>#{b.bill_number}</td>
+                    <td style={{ padding: '9px 12px', fontWeight: 800, color: b.bill_category === 'purchase_return' ? '#7c3aed' : '#d97706' }}>
+                      #{b.bill_number}
+                      {b.bill_category === 'purchase_return' && (
+                        <span style={{ marginLeft: 6, fontSize: '0.64rem', padding: '1px 5px', borderRadius: 5, background: 'rgba(124,58,237,0.14)', color: '#7c3aed', fontWeight: 800 }}>
+                          📦 Vendor Ret
+                        </span>
+                      )}
+                    </td>
                     <td style={{ padding: '9px 12px', whiteSpace: 'nowrap' }}>
                       {fmtDate(b.bill_date)}
                       {b.days_pending > 0 && (
@@ -945,6 +977,7 @@ export default function WholesaleBillBookTab({
             { id: 'missing', label: `⚠️ Missing / Gap (${(stats.missing_count || 0) + (stats.other_date_count || 0)})` },
             { id: 'final', label: `✅ Final (${stats.final_count || 0})` },
             ...(stats.return_count > 0 ? [{ id: 'return', label: `↩️ Return (${stats.return_count})`, accent: '#e11d48', softBg: 'rgba(225,29,72,0.12)', softBorder: 'rgba(225,29,72,0.45)' }] : []),
+            ...(stats.vendor_return_count > 0 ? [{ id: 'vendor_return', label: `📦 Vendor Ret (${stats.vendor_return_count})`, accent: '#7c3aed', softBg: 'rgba(124,58,237,0.12)', softBorder: 'rgba(124,58,237,0.45)' }] : []),
             { id: 'void', label: `🚫 Void (${stats.void_count || 0})` },
             { id: 'duplicate', label: `🟣 Duplicate (${stats.duplicate_count || 0})` }
           ].map((f) => {
@@ -977,14 +1010,15 @@ export default function WholesaleBillBookTab({
           const renderSlotCard = (s, inferredDate = '') => {
             const baseSt = slotColors[s.status] || slotColors.final
             const b = s.bills?.[0]
+            const isVendorReturnBill = s.status === 'vendor_return' || b?.bill_category === 'purchase_return'
             const isReturnBill = s.status === 'return' || b?.bill_category === 'sale_return'
-            const isFinalUnverified = (s.status === 'final' || s.status === 'return') && b && Number(b.is_verified) !== 1
+            const isFinalUnverified = (s.status === 'final' || s.status === 'return' || s.status === 'vendor_return') && b && Number(b.is_verified) !== 1
             const st = isFinalUnverified
               ? {
                   bg: 'rgba(59,130,246,0.12)',
                   border: 'rgba(59,130,246,0.72)',
                   color: '#2563eb',
-                  icon: isReturnBill ? '↩️' : '🔍',
+                  icon: isVendorReturnBill ? '📦' : isReturnBill ? '↩️' : '🔍',
                   dashed: true
                 }
               : baseSt
@@ -1090,13 +1124,13 @@ export default function WholesaleBillBookTab({
                     ) : (
                       b.party_name || 'Walk-in'
                     )}
-                    <div style={{ color: isReturnBill ? '#e11d48' : 'var(--text-muted)', fontWeight: isReturnBill ? 800 : 600, fontSize: '0.66rem', display: 'flex', justifyContent: 'space-between', gap: 4 }}>
+                    <div style={{ color: isVendorReturnBill ? '#7c3aed' : isReturnBill ? '#e11d48' : 'var(--text-muted)', fontWeight: (isVendorReturnBill || isReturnBill) ? 800 : 600, fontSize: '0.66rem', display: 'flex', justifyContent: 'space-between', gap: 4 }}>
                       <span>{fmtDate(b.bill_date).slice(0, 5)}</span>
-                      <span className="tabular-nums" style={{ color: isReturnBill ? '#e11d48' : 'var(--text-primary)', fontWeight: 800 }}>
-                        {b.total_amount > 0 ? `${isReturnBill ? '-' : ''}${fmtRs(b.total_amount)}` : s.status.toUpperCase()}
+                      <span className="tabular-nums" style={{ color: isVendorReturnBill ? '#7c3aed' : isReturnBill ? '#e11d48' : 'var(--text-primary)', fontWeight: 800 }}>
+                        {b.total_amount > 0 ? `${(isReturnBill || isVendorReturnBill) ? '-' : ''}${fmtRs(b.total_amount)}` : s.status.toUpperCase()}
                       </span>
                     </div>
-                    {!isReturnBill && Number(b.effective_return_amount ?? b.return_amount) > 0 && (() => {
+                    {!isReturnBill && !isVendorReturnBill && Number(b.effective_return_amount ?? b.return_amount) > 0 && (() => {
                       const wAmt = Number(b.effective_return_amount ?? b.return_amount) || 0
                       const netAmt = Math.max(0, (Number(b.total_amount) || 0) - wAmt)
                       return (
@@ -1107,6 +1141,13 @@ export default function WholesaleBillBookTab({
                         </div>
                       )
                     })()}
+                    {isVendorReturnBill && (
+                      <div style={{ marginTop: 2 }}>
+                        <span style={{ display: 'inline-block', fontSize: '0.6rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(124,58,237,0.15)', color: '#7c3aed', fontWeight: 800 }}>
+                          📦 VENDOR RETURN
+                        </span>
+                      </div>
+                    )}
                     {isReturnBill && (
                       <div style={{ marginTop: 2 }}>
                         <span style={{ display: 'inline-block', fontSize: '0.6rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(225,29,72,0.14)', color: '#e11d48', fontWeight: 800 }}>
@@ -1361,6 +1402,11 @@ export default function WholesaleBillBookTab({
                         {g.returnCount > 0 && (
                           <span style={{ color: '#e11d48', padding: '2px 7px', borderRadius: 5, background: 'rgba(225,29,72,0.12)', border: '1px solid rgba(225,29,72,0.35)' }}>
                             ↩️ {g.returnCount} Return (-{fmtRs(g.returnAmount)})
+                          </span>
+                        )}
+                        {g.vendorReturnCount > 0 && (
+                          <span style={{ color: '#7c3aed', padding: '2px 7px', borderRadius: 5, background: 'rgba(124,58,237,0.12)', border: '1px solid rgba(124,58,237,0.38)' }}>
+                            📦 {g.vendorReturnCount} Vendor Ret (-{fmtRs(g.vendorReturnAmount)})
                           </span>
                         )}
                         {g.holdCount > 0 && <span style={{ color: '#d97706' }}>⏳ {g.holdCount} Hold</span>}
@@ -1922,9 +1968,11 @@ export default function WholesaleBillBookTab({
         <div onClick={() => setFinalizingBill(null)} style={{ position: 'fixed', inset: 0, zIndex: 1300, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <form onSubmit={handleFinalizeSubmit} onClick={(e) => e.stopPropagation()} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-lg)', padding: 20, width: '100%', maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <h3 style={{ margin: 0, fontSize: '1rem' }}>
-              {finForm.bill_category === 'sale_return'
-                ? `↩️ Finalize & Post Sales Return #${finalizingBill.bill_number}`
-                : `✅ Finalize & Post Bill #${finalizingBill.bill_number}`}
+              {finForm.bill_category === 'purchase_return'
+                ? `📦 Finalize & Post Vendor Return #${finalizingBill.bill_number}`
+                : finForm.bill_category === 'sale_return'
+                  ? `↩️ Finalize & Post Sales Return #${finalizingBill.bill_number}`
+                  : `✅ Finalize & Post Bill #${finalizingBill.bill_number}`}
             </h3>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <div>
@@ -1932,15 +1980,32 @@ export default function WholesaleBillBookTab({
                 <select
                   className="form-select"
                   value={finForm.bill_category || 'sale'}
-                  onChange={(e) => setFinForm({ ...finForm, bill_category: e.target.value })}
+                  onChange={(e) => {
+                    const nextCat = e.target.value
+                    const switchedToVend = nextCat === 'purchase_return'
+                    const allowedList = switchedToVend ? vendorParties : customerParties
+                    const keepParty = allowedList.some((p) => String(p.id) === String(finForm.party_id))
+                    setFinForm({
+                      ...finForm,
+                      bill_category: nextCat,
+                      payment_terms: (switchedToVend || nextCat === 'sale_return') ? 'credit' : finForm.payment_terms,
+                      party_id: keepParty ? finForm.party_id : ''
+                    })
+                  }}
                 >
                   <option value="sale">🧾 Sales Bill (+Lene)</option>
                   <option value="sale_return">↩️ Sales Return / Wapsi (-Jama)</option>
+                  <option value="purchase_return">📦 Vendor Return (Sale Book · -Dene)</option>
                 </select>
               </div>
               <div>
                 <label className="form-label" style={{ fontSize: '0.72rem' }}>Terms *</label>
-                <select className="form-select" value={finForm.payment_terms} onChange={(e) => setFinForm({ ...finForm, payment_terms: e.target.value })}>
+                <select
+                  className="form-select"
+                  value={finForm.bill_category === 'purchase_return' ? 'credit' : finForm.payment_terms}
+                  disabled={finForm.bill_category === 'purchase_return'}
+                  onChange={(e) => setFinForm({ ...finForm, payment_terms: e.target.value })}
+                >
                   <option value="credit">📒 Credit / Khata</option>
                   <option value="cash">💵 Cash</option>
                 </select>
@@ -1951,22 +2016,28 @@ export default function WholesaleBillBookTab({
               <input type="date" className="form-input" required value={finForm.bill_date} onChange={(e) => setFinForm({ ...finForm, bill_date: e.target.value })} />
             </div>
             <div>
-              <label className="form-label" style={{ fontSize: '0.72rem' }}>Party {finForm.payment_terms === 'credit' ? '*' : '(Optional)'}</label>
+              <label className="form-label" style={{ fontSize: '0.72rem', color: finForm.bill_category === 'purchase_return' ? '#7c3aed' : undefined }}>
+                {finForm.bill_category === 'purchase_return' ? '📦 Vendor *' : `Party ${finForm.payment_terms === 'credit' ? '*' : '(Optional)'}`}
+              </label>
               <WholesalePartySearchSelect
-                parties={parties}
+                parties={finForm.bill_category === 'purchase_return' ? vendorParties : customerParties}
                 value={finForm.party_id}
-                emptyLabel="— Select Party —"
+                emptyLabel={finForm.bill_category === 'purchase_return' ? '— Select Vendor —' : '— Select Customer / Party —'}
                 onChange={(val) => setFinForm({ ...finForm, party_id: val })}
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: (finForm.bill_category === 'sale_return' || finForm.payment_terms !== 'cash') ? '1fr' : '1fr 1fr 1fr', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: (finForm.bill_category !== 'sale' || finForm.payment_terms !== 'cash') ? '1fr' : '1fr 1fr 1fr', gap: 8 }}>
               <div>
-                <label className="form-label" style={{ fontSize: '0.72rem', color: finForm.bill_category === 'sale_return' ? '#e11d48' : undefined }}>
-                  {finForm.bill_category === 'sale_return' ? '↩️ Wapsi / Return Amount * (-Jama)' : 'Total Amount *'}
+                <label className="form-label" style={{ fontSize: '0.72rem', color: finForm.bill_category === 'purchase_return' ? '#7c3aed' : finForm.bill_category === 'sale_return' ? '#e11d48' : undefined }}>
+                  {finForm.bill_category === 'purchase_return'
+                    ? '📦 Vendor Return Amount * (−DENE)'
+                    : finForm.bill_category === 'sale_return'
+                      ? '↩️ Wapsi / Return Amount * (-Jama)'
+                      : 'Total Amount *'}
                 </label>
                 <input type="number" min="1" step="any" className="form-input" required value={finForm.total_amount} onChange={(e) => setFinForm({ ...finForm, total_amount: e.target.value })} />
               </div>
-              {finForm.bill_category !== 'sale_return' && finForm.payment_terms === 'cash' && (
+              {finForm.bill_category === 'sale' && finForm.payment_terms === 'cash' && (
                 <>
                   <div>
                     <label className="form-label" style={{ fontSize: '0.72rem' }}>Cash Paid</label>
@@ -1979,13 +2050,13 @@ export default function WholesaleBillBookTab({
                 </>
               )}
             </div>
-            {finForm.bill_category !== 'sale_return' && finForm.payment_terms !== 'cash' && (
+            {finForm.bill_category === 'sale' && finForm.payment_terms !== 'cash' && (
               <div style={{ padding: '6px 9px', borderRadius: 8, background: 'rgba(14,165,233,0.1)', border: '1px solid rgba(14,165,233,0.35)', fontSize: '0.71rem', fontWeight: 700, color: '#0284c7' }}>
                 📒 Credit Party: Sirf Bill Ledger me post hoga — Payment sirf Day Book se enter/scan hogi.
               </div>
             )}
-            <div style={{ display: 'grid', gridTemplateColumns: (finForm.bill_category === 'sale_return' || finForm.payment_terms !== 'cash') ? '1fr' : '1fr 1fr', gap: 8 }}>
-              {finForm.bill_category !== 'sale_return' && finForm.payment_terms === 'cash' && (
+            <div style={{ display: 'grid', gridTemplateColumns: (finForm.bill_category !== 'sale' || finForm.payment_terms !== 'cash') ? '1fr' : '1fr 1fr', gap: 8 }}>
+              {finForm.bill_category === 'sale' && finForm.payment_terms === 'cash' && (
                 <div>
                   <label className="form-label" style={{ fontSize: '0.72rem' }}>Online Ref (MR/MA)</label>
                   <input className="form-input" placeholder="Optional" value={finForm.paid_online_ref} onChange={(e) => setFinForm({ ...finForm, paid_online_ref: e.target.value })} />
@@ -2025,12 +2096,18 @@ export default function WholesaleBillBookTab({
                   className="btn btn-primary"
                   disabled={savingFin}
                   style={{
-                    background: finForm.bill_category === 'sale_return' ? '#e11d48' : '#16a34a',
-                    borderColor: finForm.bill_category === 'sale_return' ? '#e11d48' : '#16a34a',
+                    background: finForm.bill_category === 'purchase_return' ? '#7c3aed' : finForm.bill_category === 'sale_return' ? '#e11d48' : '#16a34a',
+                    borderColor: finForm.bill_category === 'purchase_return' ? '#7c3aed' : finForm.bill_category === 'sale_return' ? '#e11d48' : '#16a34a',
                     fontWeight: 700
                   }}
                 >
-                  {savingFin ? 'Posting...' : finForm.bill_category === 'sale_return' ? '↩️ Finalize Return' : '✅ Finalize & Post'}
+                  {savingFin
+                    ? 'Posting...'
+                    : finForm.bill_category === 'purchase_return'
+                      ? '📦 Finalize Vendor Return'
+                      : finForm.bill_category === 'sale_return'
+                        ? '↩️ Finalize Return'
+                        : '✅ Finalize & Post'}
                 </button>
               </div>
             </div>
