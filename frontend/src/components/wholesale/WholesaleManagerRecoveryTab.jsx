@@ -117,17 +117,28 @@ export default function WholesaleManagerRecoveryTab({
   const trendWeeks = data?.trend_weeks || []
   const overallTrend = data?.overall_trend || []
 
-  // Auto-select first manager on desktop (or keep valid selection when changing weeks)
+  // Keep valid selection when switching weeks; never auto-pop the drawer until user clicks a manager
   useEffect(() => {
     if (!managers.length) {
       setSelectedManagerKey(null)
       return
     }
-    if (selectedManagerKey && managers.some((m) => m.manager_key === selectedManagerKey)) return
-    if (!compactMobile) {
-      setSelectedManagerKey(managers[0].manager_key)
+    if (selectedManagerKey && !managers.some((m) => m.manager_key === selectedManagerKey)) {
+      setSelectedManagerKey(null)
     }
-  }, [managers, selectedManagerKey, compactMobile])
+  }, [managers, selectedManagerKey])
+
+  // Escape key closes the slide-over drawer (when no party ledger modal is open on top)
+  useEffect(() => {
+    if (!selectedManagerKey) return undefined
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !internalLedgerPartyId) {
+        setSelectedManagerKey(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectedManagerKey, internalLedgerPartyId])
 
   const activeManager = useMemo(
     () => managers.find((m) => m.manager_key === selectedManagerKey) || null,
@@ -666,7 +677,7 @@ export default function WholesaleManagerRecoveryTab({
                       <div
                         key={m.manager_key}
                         onClick={() => {
-                          setSelectedManagerKey(isSelected && compactMobile ? null : m.manager_key)
+                          setSelectedManagerKey(m.manager_key)
                           setPartySearch('')
                         }}
                         style={{
@@ -788,8 +799,8 @@ export default function WholesaleManagerRecoveryTab({
 
                         {/* Card Footer Actions */}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 9 }}>
-                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: isSelected ? '#6366f1' : 'var(--text-muted)' }}>
-                            {isSelected ? '🔽 Parties Open Below' : '👆 Tap for Party List'}
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#6366f1' }}>
+                            📋 View Parties ({m.total_parties}) →
                           </span>
                           <button
                             type="button"
@@ -817,105 +828,207 @@ export default function WholesaleManagerRecoveryTab({
                 </div>
               </div>
 
-              {/* ── SELECTED MANAGER DRILLDOWN: PAID VS UNPAID PARTIES ── */}
+              {/* ── SELECTED MANAGER DRILLDOWN: SLIDE-OVER DRAWER (DESKTOP) + FULL-SCREEN SHEET (MOBILE) ── */}
               {activeManager && (
                 <div
+                  onClick={() => { if (!compactMobile) setSelectedManagerKey(null) }}
                   style={{
-                    background: cardBg,
-                    border: `2px solid rgba(99,102,241,0.45)`,
-                    borderRadius: compactMobile ? 14 : 'var(--radius)',
-                    padding: compactMobile ? 12 : 16
+                    position: 'fixed',
+                    inset: 0,
+                    zIndex: 1040,
+                    background: compactMobile ? 'var(--bg-base)' : 'rgba(0,0,0,0.56)',
+                    display: 'flex',
+                    justifyContent: 'flex-end',
+                    alignItems: 'stretch'
                   }}
                 >
-                  {/* Drilldown Header */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-                    <div>
-                      <div style={{ fontSize: compactMobile ? '0.94rem' : '1.02rem', fontWeight: 900, color: 'var(--text-primary)' }}>
-                        {activeManager.is_unassigned ? '📂' : '👤'} {activeManager.manager_name} — {data?.week_label}
-                      </div>
-                      <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                        Recovered: <strong style={{ color: '#10b981' }}>{fmtRs(activeManager.week_recovered)}</strong> · Pending: <strong style={{ color: '#ef4444' }}>{fmtRs(activeManager.unpaid_balance_total)}</strong>
-                        {activeManager.week_discount_in > 0 && ` · Disc: ${fmtRs(activeManager.week_discount_in)}`}
-                        {activeManager.week_sale_returns > 0 && ` · Wapsi: ${fmtRs(activeManager.week_sale_returns)}`}
-                      </div>
-                    </div>
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      width: compactMobile ? '100vw' : 'min(960px, 92vw)',
+                      height: compactMobile ? '100dvh' : '100vh',
+                      background: compactMobile ? (isDark ? '#0f172a' : '#f8fafc') : 'var(--bg-surface)',
+                      borderLeft: compactMobile ? 'none' : '1px solid var(--border-bright)',
+                      boxShadow: compactMobile ? 'none' : '-12px 0 40px rgba(0,0,0,0.38)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      overflow: 'hidden'
+                    }}
+                  >
+                    {/* Sticky Top Header + 1-Click Manager Switcher + Filter Tabs & Search */}
+                    <div
+                      style={{
+                        flexShrink: 0,
+                        background: cardBg,
+                        borderBottom: `1px solid ${borderCol}`,
+                        paddingTop: compactMobile ? 'max(10px, env(safe-area-inset-top))' : 14,
+                        paddingLeft: compactMobile ? 12 : 18,
+                        paddingRight: compactMobile ? 12 : 18,
+                        paddingBottom: compactMobile ? 10 : 12,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10
+                      }}
+                    >
+                      {/* Row 1: Back/Title + Actions */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedManagerKey(null)}
+                            aria-label="Back to Managers"
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: 9,
+                              border: `1px solid ${borderCol}`,
+                              background: elevBg,
+                              color: 'var(--text-primary)',
+                              fontSize: '1rem',
+                              fontWeight: 900,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              flexShrink: 0
+                            }}
+                          >
+                            {compactMobile ? '←' : '✕'}
+                          </button>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: compactMobile ? '0.96rem' : '1.06rem', fontWeight: 900, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {activeManager.is_unassigned ? '📂' : '👤'} {activeManager.manager_name}
+                              <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-muted)', marginLeft: 6 }}>
+                                · {data?.week_label}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {isSuperAdmin ? (
+                                <>
+                                  Recovered: <strong style={{ color: '#10b981' }}>{fmtRs(activeManager.week_recovered)}</strong> · Pending: <strong style={{ color: '#ef4444' }}>{fmtRs(activeManager.unpaid_balance_total)}</strong>
+                                  {activeManager.week_discount_in > 0 && ` · Disc: ${fmtRs(activeManager.week_discount_in)}`}
+                                  {activeManager.week_sale_returns > 0 && ` · Wapsi: ${fmtRs(activeManager.week_sale_returns)}`}
+                                </>
+                              ) : (
+                                <>
+                                  <strong style={{ color: '#10b981' }}>{activeManager.paid_parties_count}/{activeManager.total_parties} Paid ({activeManager.party_recovery_pct}%)</strong>
+                                  {' · '}
+                                  <strong style={{ color: '#ef4444' }}>{activeManager.unpaid_parties_count} Pending</strong>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
 
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleShareManagerFollowUp(activeManager)}
-                        style={{
-                          padding: '6px 11px',
-                          borderRadius: 8,
-                          border: '1px solid rgba(168,85,247,0.45)',
-                          background: 'rgba(168,85,247,0.14)',
-                          color: '#a855f7',
-                          fontSize: '0.75rem',
-                          fontWeight: 800,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        📲 WhatsApp Pending List
-                      </button>
-                      {compactMobile && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedManagerKey(null)}
-                          style={{
-                            padding: '6px 10px',
-                            borderRadius: 8,
-                            border: `1px solid ${borderCol}`,
-                            background: elevBg,
-                            color: 'var(--text-primary)',
-                            fontSize: '0.75rem',
-                            fontWeight: 800,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          ✕
-                        </button>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => handleShareManagerFollowUp(activeManager)}
+                            style={{
+                              padding: compactMobile ? '6px 9px' : '6px 11px',
+                              borderRadius: 8,
+                              border: '1px solid rgba(168,85,247,0.45)',
+                              background: 'rgba(168,85,247,0.14)',
+                              color: '#a855f7',
+                              fontSize: compactMobile ? '0.72rem' : '0.75rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            📲 {compactMobile ? `WA (${activeManager.unpaid_parties_count})` : `WhatsApp Pending (${activeManager.unpaid_parties_count})`}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Row 2: 1-Click Manager Switcher Pills (Switch managers instantly without closing or scrolling!) */}
+                      {managers.length > 1 && (
+                        <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2, WebkitOverflowScrolling: 'touch' }}>
+                          {managers.map((m) => {
+                            const active = m.manager_key === activeManager.manager_key
+                            return (
+                              <button
+                                key={m.manager_key}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedManagerKey(m.manager_key)
+                                  setPartySearch('')
+                                }}
+                                style={{
+                                  flexShrink: 0,
+                                  padding: '5px 10px',
+                                  borderRadius: 99,
+                                  border: `1px solid ${active ? '#6366f1' : borderCol}`,
+                                  background: active ? '#6366f1' : elevBg,
+                                  color: active ? '#fff' : 'var(--text-secondary)',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5
+                                }}
+                              >
+                                <span>{m.manager_name}</span>
+                                <span style={{ opacity: active ? 0.92 : 0.72, fontSize: '0.67rem' }}>
+                                  {m.party_recovery_pct}%
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
                       )}
-                    </div>
-                  </div>
 
-                  {/* Filter Tabs + Search */}
-                  <div style={{ display: 'flex', flexDirection: compactMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: compactMobile ? 'stretch' : 'center', gap: 8, marginBottom: 12 }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
-                      {[
-                        { id: 'unpaid', label: `🚨 Nahi Aayi (${activeManager.unpaid_parties_count})`, activeBg: '#ef4444' },
-                        { id: 'paid', label: `✅ A Gaie (${activeManager.paid_parties_count})`, activeBg: '#10b981' },
-                        { id: 'all', label: `📋 All (${activeManager.total_parties})`, activeBg: '#6366f1' }
-                      ].map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setPartyTab(t.id)}
-                          style={{
-                            padding: compactMobile ? '8px 6px' : '7px 12px',
-                            borderRadius: 9,
-                            border: `1px solid ${partyTab === t.id ? t.activeBg : borderCol}`,
-                            background: partyTab === t.id ? t.activeBg : elevBg,
-                            color: partyTab === t.id ? '#fff' : 'var(--text-primary)',
-                            fontSize: compactMobile ? '0.72rem' : '0.77rem',
-                            fontWeight: 800,
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          {t.label}
-                        </button>
-                      ))}
+                      {/* Row 3: Sticky Filter Tabs + Search */}
+                      <div style={{ display: 'flex', flexDirection: compactMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: compactMobile ? 'stretch' : 'center', gap: 8 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                          {[
+                            { id: 'unpaid', label: `🚨 Nahi Aayi (${activeManager.unpaid_parties_count})`, activeBg: '#ef4444' },
+                            { id: 'paid', label: `✅ A Gaie (${activeManager.paid_parties_count})`, activeBg: '#10b981' },
+                            { id: 'all', label: `📋 All (${activeManager.total_parties})`, activeBg: '#6366f1' }
+                          ].map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => setPartyTab(t.id)}
+                              style={{
+                                padding: compactMobile ? '8px 6px' : '7px 12px',
+                                borderRadius: 9,
+                                border: `1px solid ${partyTab === t.id ? t.activeBg : borderCol}`,
+                                background: partyTab === t.id ? t.activeBg : elevBg,
+                                color: partyTab === t.id ? '#fff' : 'var(--text-primary)',
+                                fontSize: compactMobile ? '0.72rem' : '0.77rem',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <input
+                          type="search"
+                          className="form-input"
+                          placeholder="🔍 Search party, city, day..."
+                          value={partySearch}
+                          onChange={(e) => setPartySearch(e.target.value)}
+                          style={{ width: compactMobile ? '100%' : 240, height: 36, fontSize: '0.8rem', borderRadius: 9 }}
+                        />
+                      </div>
                     </div>
 
-                    <input
-                      type="search"
-                      className="form-input"
-                      placeholder="🔍 Search party, city, day..."
-                      value={partySearch}
-                      onChange={(e) => setPartySearch(e.target.value)}
-                      style={{ width: compactMobile ? '100%' : 230, height: 36, fontSize: '0.8rem', borderRadius: 9 }}
-                    />
-                  </div>
+                    {/* Independent Scrollable Party List Body */}
+                    <div
+                      style={{
+                        flex: 1,
+                        minHeight: 0,
+                        overflowY: 'auto',
+                        WebkitOverflowScrolling: 'touch',
+                        padding: compactMobile ? '10px 12px calc(24px + env(safe-area-inset-bottom, 0px))' : '14px 18px 24px'
+                      }}
+                    >
 
                   {/* Party List: Mobile Cards vs Desktop Table */}
                   {filteredParties.length === 0 ? (
@@ -1235,6 +1348,8 @@ export default function WholesaleManagerRecoveryTab({
                       </table>
                     </div>
                   )}
+                    </div>
+                  </div>
                 </div>
               )}
 
