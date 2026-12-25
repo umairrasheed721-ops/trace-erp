@@ -42,13 +42,13 @@ function findStoreByDomain(rawDomain) {
   const clean = String(rawDomain || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim().toLowerCase();
   if (!clean) return null;
   return db.prepare(
-    'SELECT id, shop_domain, access_token, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE LOWER(shop_domain) = ? OR LOWER(shop_domain) LIKE ? LIMIT 1'
+    'SELECT id, shop_domain, access_token, meta_access_token, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE LOWER(shop_domain) = ? OR LOWER(shop_domain) LIKE ? LIMIT 1'
   ).get(clean, `%${clean}%`);
 }
 
 function getFirstActiveNonFrozenStore() {
   return db.prepare(
-    `SELECT id, shop_domain, access_token, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE ${ACTIVE_NON_FROZEN_STORE_SQL} ORDER BY id ASC LIMIT 1`
+    `SELECT id, shop_domain, access_token, meta_access_token, COALESCE(is_frozen, 0) as is_frozen FROM stores WHERE ${ACTIVE_NON_FROZEN_STORE_SQL} ORDER BY id ASC LIMIT 1`
   ).get();
 }
 
@@ -206,6 +206,28 @@ db.prepare(`
 try {
   db.prepare('ALTER TABLE whatsapp_draft_sessions ADD COLUMN city TEXT').run();
 } catch (_) {}
+
+const DRAFT_ATTRIBUTION_COLUMNS = [
+  'fbp TEXT',
+  'fbc TEXT',
+  'fbclid TEXT',
+  'landing_site TEXT',
+  'referring_site TEXT',
+  'client_ip TEXT',
+  'client_user_agent TEXT',
+  'capi_event_id TEXT'
+];
+for (const colDef of DRAFT_ATTRIBUTION_COLUMNS) {
+  try {
+    db.prepare(`ALTER TABLE whatsapp_draft_sessions ADD COLUMN ${colDef}`).run();
+  } catch (_) {}
+}
+
+const {
+  resolveFbc,
+  extractFbclidFromUrl,
+  sendDraftOrderInitiateCheckout
+} = require('../services/metaCapiService');
 
 // ── Reviews public endpoints (sub-mount) ──
 const reviewsRouter = require('./reviews');
@@ -544,7 +566,22 @@ router.post('/create-draft-order', async (req, res) => {
   res.setHeader('Access-Control-Allow-Credentials', 'true');
 
   try {
-    const { name, phone, email, city, address, target_total, items } = req.body;
+    const {
+      name,
+      phone,
+      email,
+      city,
+      address,
+      target_total,
+      items,
+      fbp,
+      fbc,
+      fbclid,
+      landing_site,
+      referring_site,
+      user_agent,
+      event_id
+    } = req.body;
 
     // 1. Validate required fields (email is optional for Pakistani mobile buyers)
     if (!name || !phone || !city || !address || !items || !items.length) {
@@ -594,7 +631,8 @@ router.post('/create-draft-order', async (req, res) => {
     const firstName = nameParts[0] || 'Customer';
     const lastName  = nameParts.slice(1).join(' ') || '.';
 
-    // 4. Check if customer profile already exists in Shopify (by email if given, else phone)
+    // 4. Resolve Shopify customer profile — PHONE FIRST so order.phone & customer.phone
+    // are NEVER dropped when an email-only duplicate profile exists (fixes Meta CAPI match drops).
     let customerObj = {
       first_name: firstName,
       last_name:  lastName,
@@ -602,37 +640,78 @@ router.post('/create-draft-order', async (req, res) => {
     };
     if (cleanEmail) customerObj.email = cleanEmail;
 
-    try {
-      const lookupQuery = cleanEmail ? cleanEmail : `phone:${cleanPhone}`;
+    async function searchShopifyCustomer(queryStr) {
       const searchRes = await fetch(
-        `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/customers/search.json?query=${encodeURIComponent(lookupQuery)}`,
+        `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/customers/search.json?query=${encodeURIComponent(queryStr)}`,
         { headers: { 'X-Shopify-Access-Token': accessToken } }
       );
-      if (searchRes.ok) {
-        const searchData = await searchRes.json();
-        if (searchData.customers && searchData.customers.length > 0) {
-          const found = searchData.customers[0];
-          customerObj = {
-            id:         found.id,
-            first_name: firstName,
-            last_name:  lastName,
-            phone:      cleanPhone
-          };
-          if (cleanEmail) customerObj.email = cleanEmail;
-          const updatePayload = { id: found.id, phone: cleanPhone, first_name: firstName, last_name: lastName };
-          if (cleanEmail) updatePayload.email = cleanEmail;
-          // Always update customer profile so Contact Information stays current
-          await fetch(
-            `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/customers/${found.id}.json`,
-            {
-              method:  'PUT',
-              headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' },
-              body:    JSON.stringify({ customer: updatePayload })
-            }
-          ).catch(() => {});
+      if (!searchRes.ok) return null;
+      const searchData = await searchRes.json();
+      return (searchData.customers && searchData.customers.length > 0) ? searchData.customers[0] : null;
+    }
+
+    async function updateShopifyCustomer(customerId, patchFields) {
+      const putRes = await fetch(
+        `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/customers/${customerId}.json`,
+        {
+          method:  'PUT',
+          headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ customer: { id: customerId, ...patchFields } })
+        }
+      );
+      return putRes.ok;
+    }
+
+    try {
+      // 4a. Search by PHONE first (strongest Meta Customer Match key in Pakistan)
+      let foundByPhone = cleanPhone ? await searchShopifyCustomer(`phone:${cleanPhone}`) : null;
+      if (foundByPhone) {
+        customerObj = {
+          id:         foundByPhone.id,
+          first_name: firstName,
+          last_name:  lastName,
+          phone:      cleanPhone
+        };
+        const patch = { first_name: firstName, last_name: lastName, phone: cleanPhone };
+        if (cleanEmail && !foundByPhone.email) {
+          patch.email = cleanEmail;
+        }
+        const ok = await updateShopifyCustomer(foundByPhone.id, patch).catch(() => false);
+        if (!ok && patch.email) {
+          // Email belonged to another profile — keep name + phone updated on the phone-owning profile
+          await updateShopifyCustomer(foundByPhone.id, { first_name: firstName, last_name: lastName, phone: cleanPhone }).catch(() => false);
+        }
+      } else if (cleanEmail) {
+        // 4b. Fallback to email lookup only if no customer owns this phone yet
+        const foundByEmail = await searchShopifyCustomer(`email:${cleanEmail}`);
+        if (foundByEmail) {
+          const patch = { first_name: firstName, last_name: lastName, phone: cleanPhone };
+          const phoneSaved = foundByEmail.phone
+            ? true
+            : await updateShopifyCustomer(foundByEmail.id, patch).catch(() => false);
+          if (phoneSaved) {
+            customerObj = {
+              id:         foundByEmail.id,
+              first_name: firstName,
+              last_name:  lastName,
+              email:      cleanEmail,
+              phone:      cleanPhone
+            };
+          }
+          // If phone could NOT be saved onto the email-only profile, omit customer.id so
+          // Shopify preserves draft_order.phone instead of nulling order.phone!
         }
       }
     } catch (_) {}
+
+    // 4c. Capture Meta click/browser attribution (_fbp, _fbc, fbclid, IP, UA)
+    const cleanLandingSite   = String(landing_site || '').trim();
+    const cleanReferringSite = String(referring_site || '').trim();
+    const cleanFbp           = String(fbp || '').trim();
+    const cleanFbclid        = String(fbclid || '').trim() || extractFbclidFromUrl(cleanLandingSite);
+    const cleanFbc           = resolveFbc(fbc, cleanFbclid, cleanLandingSite);
+    const clientIp           = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
+    const clientUserAgent    = String(user_agent || req.get('user-agent') || '').trim();
 
     // 5. Clean & auto-heal target_total to prevent extra decimal zeros (e.g. 283800 -> 2838)
     let cleanTargetTotal = target_total ? Math.round(parseFloat(String(target_total).replace(/,/g, '').replace(/[^0-9.]/g, ''))) : 0;
@@ -642,6 +721,7 @@ router.post('/create-draft-order', async (req, res) => {
 
     const noteText = `City: ${cleanCity} | Address: ${cleanAddress}${cleanEmail ? ` | Email: ${cleanEmail}` : ''}${cleanTargetTotal ? ` | Deal Total: Rs. ${cleanTargetTotal.toLocaleString('en-PK')}` : ''}`;
     const noteAttributes = [
+      { name: 'Phone', value: cleanPhone },
       { name: 'City', value: cleanCity },
       { name: 'Delivery Address', value: cleanAddress }
     ];
@@ -650,6 +730,21 @@ router.post('/create-draft-order', async (req, res) => {
     }
     if (cleanTargetTotal) {
       noteAttributes.push({ name: 'Deal Total', value: `Rs. ${cleanTargetTotal.toLocaleString('en-PK')}` });
+    }
+    if (cleanFbp) {
+      noteAttributes.push({ name: '_fbp', value: cleanFbp });
+    }
+    if (cleanFbc) {
+      noteAttributes.push({ name: '_fbc', value: cleanFbc });
+    }
+    if (cleanFbclid) {
+      noteAttributes.push({ name: 'fbclid', value: cleanFbclid });
+    }
+    if (cleanLandingSite) {
+      noteAttributes.push({ name: 'Landing URL', value: cleanLandingSite.slice(0, 500) });
+    }
+    if (cleanReferringSite) {
+      noteAttributes.push({ name: 'Referring URL', value: cleanReferringSite.slice(0, 300) });
     }
 
     const draftOrderBody = {
@@ -715,18 +810,63 @@ router.post('/create-draft-order', async (req, res) => {
     const { draft_order: draft } = await response.json();
     if (!draft) throw new Error('Empty draft_order in Shopify response');
 
-    // 8. Log the session to SQLite for abandoned-cart recovery tracking
+    const capiEventId = (event_id && String(event_id).trim()) || `wa_ic_${draft.id}`;
+
+    // 8. Log the session + Meta attribution to SQLite for recovery & tracking audit
     db.prepare(
       `INSERT INTO whatsapp_draft_sessions
-         (draft_order_id, draft_order_name, phone, name, email, city, address, invoice_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(String(draft.id), draft.name || '', cleanPhone, name.trim(), cleanEmail, cleanCity, cleanAddress, draft.invoice_url || '');
+         (draft_order_id, draft_order_name, phone, name, email, city, address, invoice_url,
+          fbp, fbc, fbclid, landing_site, referring_site, client_ip, client_user_agent, capi_event_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      String(draft.id),
+      draft.name || '',
+      cleanPhone,
+      name.trim(),
+      cleanEmail,
+      cleanCity,
+      cleanAddress,
+      draft.invoice_url || '',
+      cleanFbp,
+      cleanFbc,
+      cleanFbclid,
+      cleanLandingSite,
+      cleanReferringSite,
+      clientIp,
+      clientUserAgent,
+      capiEventId
+    );
+
+    // 9. Non-blocking Meta CAPI Identity Bridge (InitiateCheckout) — links _fbc/_fbp/IP/UA
+    // with the buyer's WhatsApp phone & email in Meta's graph BEFORE draft order is marked Paid
+    // (zero Purchase duplication: Shopify native Meta channel remains single Purchase emitter).
+    sendDraftOrderInitiateCheckout({
+      draftOrderId: draft.id,
+      eventId: capiEventId,
+      phone: cleanPhone,
+      email: cleanEmail,
+      firstName,
+      lastName,
+      city: cleanCity,
+      fbp: cleanFbp,
+      fbc: cleanFbc,
+      fbclid: cleanFbclid,
+      landingSite: cleanLandingSite,
+      clientIp,
+      clientUserAgent,
+      value: cleanTargetTotal,
+      items,
+      accessToken: process.env.META_CAPI_ACCESS_TOKEN || store.meta_access_token || ''
+    }).catch((capiErr) => {
+      console.warn('[Draft Order Meta CAPI Bridge Error]:', capiErr.message);
+    });
 
     res.json({
       success:          true,
       draft_order_id:   draft.id,
       draft_order_name: draft.name,
-      invoice_url:      draft.invoice_url
+      invoice_url:      draft.invoice_url,
+      capi_event_id:    capiEventId
     });
 
   } catch (err) {
