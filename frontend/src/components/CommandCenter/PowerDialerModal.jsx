@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useApp } from '../../context/AppContext'
 import { copyOrderPhotoCard } from '../../utils/orderSummaryCard'
 import { matchMasterProduct } from '../../hooks/useOrderSave'
+import useIsMobile from '../../hooks/useIsMobile'
 
 function toLocalPkPhone(raw) {
   const digits = String(raw || '').replace(/\D/g, '')
@@ -73,6 +74,7 @@ export default function PowerDialerModal({
   formatCustomerName = null,
 }) {
   const { user, addToast, token } = useApp()
+  const isMobile = useIsMobile(820)
   const authToken = token || localStorage.getItem('trace_token') || ''
   const authHeaders = useMemo(() => ({
     'Content-Type': 'application/json',
@@ -697,22 +699,23 @@ export default function PowerDialerModal({
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(15, 23, 42, 0.72)',
-        backdropFilter: 'blur(5px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14,
+        backdropFilter: 'blur(5px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isMobile ? 0 : 14,
       }}
     >
       <div
         onClick={e => e.stopPropagation()}
         style={{
-          width: 960, maxWidth: '96vw', maxHeight: '92vh', overflowY: 'auto',
-          background: 'var(--bg-surface)', border: '1.5px solid var(--border)', borderRadius: 16,
+          width: isMobile ? '100vw' : 960, maxWidth: isMobile ? '100vw' : '96vw',
+          height: isMobile ? '100dvh' : 'auto', maxHeight: isMobile ? '100dvh' : '92vh', overflowY: 'auto',
+          background: 'var(--bg-surface)', border: isMobile ? 'none' : '1.5px solid var(--border)', borderRadius: isMobile ? 0 : 16,
           boxShadow: '0 24px 60px rgba(0,0,0,0.45)', display: 'flex', flexDirection: 'column',
         }}
       >
         {/* ── Top Cockpit Header ── */}
         <div style={{
-          padding: '12px 18px', borderBottom: '1px solid var(--border)',
+          padding: isMobile ? 'max(10px, env(safe-area-inset-top)) 12px 10px' : '12px 18px', borderBottom: '1px solid var(--border)',
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10,
-          background: 'var(--bg-elevated)', borderRadius: '16px 16px 0 0',
+          background: 'var(--bg-elevated)', borderRadius: isMobile ? 0 : '16px 16px 0 0',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
@@ -852,8 +855,8 @@ export default function PowerDialerModal({
               </div>
             )}
 
-            {/* 2-Column Cockpit Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)', gap: 14 }}>
+            {/* 2-Column Cockpit Grid (1-Column stacked on mobile) */}
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1.15fr) minmax(0, 1fr)', gap: isMobile ? 10 : 14 }}>
               {/* LEFT: Customer, Products & Inline Quick-Edit */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {/* Customer & Order Summary Card */}
@@ -1101,7 +1104,7 @@ export default function PowerDialerModal({
 
                 {/* Inline Quick-Edit: Address, City & Call Note */}
                 <div style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--bg-elevated)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 140px', gap: 8 }}>
                     <div>
                       <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 3 }}>
                         Shipping Address (Inline Edit)

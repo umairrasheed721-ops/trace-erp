@@ -1,5 +1,6 @@
 import React from 'react'
 import { useApp } from '../context/AppContext'
+import useIsMobile from '../hooks/useIsMobile'
 
 export default function BulkActions({
   selectedIds,
@@ -24,6 +25,7 @@ export default function BulkActions({
   handleSelectAllMatching
 }) {
   const { user, activeStore } = useApp()
+  const isMobile = useIsMobile(820)
   if (selectedIds.length === 0) return null
 
   // Smart Selection Breakdown Pills
@@ -48,18 +50,20 @@ export default function BulkActions({
     container: {
       background: 'var(--bg-surface)',
       color: 'var(--text-primary)',
-      padding: '7px 12px',
+      padding: isMobile ? '7px 9px' : '7px 12px',
       borderRadius: '11px',
       marginBottom: '10px',
       position: 'sticky',
-      top: '10px',
+      top: isMobile ? '56px' : '10px',
       zIndex: 100,
       boxShadow: '0 8px 24px -6px rgba(124, 58, 237, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06)',
       border: '1.5px solid var(--brand)',
       display: 'flex',
       alignItems: 'center',
       gap: '6px',
-      flexWrap: 'wrap'
+      flexWrap: isMobile ? 'nowrap' : 'wrap',
+      overflowX: isMobile ? 'auto' : 'visible',
+      WebkitOverflowScrolling: 'touch'
     },
     divider: {
       width: '1px',

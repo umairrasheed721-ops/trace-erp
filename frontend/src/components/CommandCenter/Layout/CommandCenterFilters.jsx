@@ -1,6 +1,7 @@
 import React from 'react'
 import CommandCenterStats from './CommandCenterStats'
 import { useApp } from '../../../context/AppContext'
+import useIsMobile from '../../../hooks/useIsMobile'
 
 /**
  * CommandCenterFilters
@@ -42,6 +43,8 @@ export default function CommandCenterFilters({
   DATE_PRESETS, STATUS_OPTIONS, SORT_OPTIONS,
 }) {
   const { stores = [], activeStoreId } = useApp()
+  const isMobile = useIsMobile(820)
+  const [mobileFiltersOpen, setMobileFiltersOpen] = React.useState(false)
   const [showCopyModal, setShowCopyModal] = React.useState(false)
   const [copyTab, setCopyTab] = React.useState('push') // 'push' | 'import'
   const [selectedViewToCopy, setSelectedViewToCopy] = React.useState('')
@@ -68,17 +71,80 @@ export default function CommandCenterFilters({
       else setSelectedImportViewId('')
     }
   }
+  const activeMobileFilterCount = [
+    preset && preset !== 'Today' && preset !== 'All Time' ? 1 : 0,
+    status && status !== 'All Statuses' ? 1 : 0,
+    activeAgingBucket ? 1 : 0,
+    selectedView ? 1 : 0
+  ].reduce((a, b) => a + b, 0)
+
   return (
-    <div style={{ marginBottom: 10 }}>
-      {/* ── Primary Filters Row ─────────────────────────────────────────── */}
-      <div className="card" style={{ padding: compactMode ? '7px 12px' : '10px 14px', marginBottom: 8 }}>
+    <div style={{ marginBottom: isMobile ? 6 : 10 }}>
+      {/* ── Compact Mobile Search + Filter Drawer Trigger Bar ── */}
+      {isMobile && (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: mobileFiltersOpen ? 8 : 6 }}>
+          <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+            <input
+              ref={searchInputRef}
+              id="cmd-center-keyword-input"
+              className="form-input"
+              placeholder="🔍 Order #, Name, Phone, Tracking..."
+              value={keyword}
+              onChange={e => setKeyword(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && runSearch()}
+              style={{ width: '100%', height: 38, padding: keyword ? '0 30px 0 11px' : '0 11px', fontSize: '0.84rem', borderRadius: 10 }}
+            />
+            {keyword && (
+              <button
+                type="button"
+                onClick={() => setKeyword('')}
+                style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: 'var(--text-secondary)', fontSize: '1.1rem', cursor: 'pointer', padding: '2px 5px' }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen(v => !v)}
+            className="btn btn-secondary btn-sm"
+            style={{
+              height: 38,
+              padding: '0 10px',
+              borderRadius: 10,
+              fontWeight: 800,
+              fontSize: '0.76rem',
+              borderColor: (mobileFiltersOpen || activeMobileFilterCount > 0) ? 'var(--brand)' : undefined,
+              background: (mobileFiltersOpen || activeMobileFilterCount > 0) ? 'var(--brand-glow)' : undefined,
+              color: (mobileFiltersOpen || activeMobileFilterCount > 0) ? 'var(--brand)' : undefined,
+              flexShrink: 0
+            }}
+          >
+            🎛️ {activeMobileFilterCount > 0 ? `(${activeMobileFilterCount})` : 'Filter'}
+          </button>
+          <button
+            type="button"
+            onClick={() => runSearch()}
+            className="btn btn-primary btn-sm"
+            style={{ height: 38, padding: '0 11px', borderRadius: 10, fontWeight: 800, flexShrink: 0 }}
+            title="Refresh Orders"
+          >
+            🔄
+          </button>
+        </div>
+      )}
+
+      {/* ── Primary Filters Row (Always visible on Desktop; collapsible sheet on Mobile) ── */}
+      {(!isMobile || mobileFiltersOpen) && (
+      <div className="card" style={{ padding: isMobile ? '10px 11px' : (compactMode ? '7px 12px' : '10px 14px'), marginBottom: 8 }}>
         <div className="flex flex-wrap items-end gap-3" style={{
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'end',
-          gap: 10
+          gap: isMobile ? 8 : 10
         }}>
-          {/* Keyword Search (fluid flex so it expands naturally without squishing) */}
+          {/* Keyword Search (hidden inside mobile drawer since it is always pinned above!) */}
+          {!isMobile && (
           <div style={{ flex: '1.25 1 230px', minWidth: '210px' }}>
             <label className="form-label">
               🔑 Keyword <span style={{ fontSize: '0.6rem', color: 'var(--brand)', background: 'rgba(168,85,247,0.15)', padding: '1px 5px', borderRadius: 4, marginLeft: 4, fontWeight: 700 }}>⌘K</span>
@@ -121,6 +187,7 @@ export default function CommandCenterFilters({
               )}
             </div>
           </div>
+          )}
 
           {/* Date Preset */}
           <div style={{ flex: '0 1 155px', minWidth: '140px' }}>
@@ -304,14 +371,15 @@ export default function CommandCenterFilters({
             </button>
             <button
               className="btn btn-primary"
-              onClick={() => runSearch()}
+              onClick={() => { runSearch(); if (isMobile) setMobileFiltersOpen(false); }}
               style={{ padding: '0 13px', fontSize: '0.75rem', fontWeight: 700, height: '36px', whiteSpace: 'nowrap' }}
             >
-              🔄 Refresh
+              🔄 {isMobile ? 'Apply' : 'Refresh'}
             </button>
           </div>
         </div>
       </div>
+      )}
 
       {/* ── KPI & Aging Row (delegated to CommandCenterStats) ────────────── */}
       <CommandCenterStats
@@ -328,7 +396,8 @@ export default function CommandCenterFilters({
         setShowAgingConfig={setShowAgingConfig}
       />
 
-      {/* ── Grouped Action Toolbar (Display Toggles | Table Tools | Save View) ── */}
+      {/* ── Grouped Action Toolbar (Desktop always visible; Mobile inside expanded Filter drawer) ── */}
+      {(!isMobile || mobileFiltersOpen) && (
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 8 }}>
         {/* Group 1: Display Toggles (subtle tinted active state so they don't compete with Refresh CTA) */}
         <button
@@ -385,6 +454,7 @@ export default function CommandCenterFilters({
           💾 Save Current View
         </button>
       </div>
+      )}
 
       {/* 📋 Copy / Import Views Across Stores Modal (matches PNL Reports Copy View) */}
       {showCopyModal && (

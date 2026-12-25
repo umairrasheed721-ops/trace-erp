@@ -1,28 +1,66 @@
 import React from 'react'
+import useIsMobile from '../../../hooks/useIsMobile'
 
 /**
  * CommandCenterHeader
  *
  * Renders the sticky top-bar for the Command Center page:
  * - Page title + version badge
- * - Sub-title caption (hidden in compact mode)
- *
- * Props:
- *   compactMode {boolean} — toggles compact typography sizes
+ * - Quick Preset Chips (horizontally scrollable single row on mobile!)
  */
 export default function CommandCenterHeader({ compactMode, preset, setPreset, status, setStatus, onOpenTodayLabels }) {
+  const isMobile = useIsMobile(820)
   return (
     <>
       {/* Title row */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: compactMode ? 8 : 12, flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
-          <h2 style={{ margin: 0, fontSize: compactMode ? '1.05rem' : '1.3rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
-            🔍 Command Center
-          </h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: isMobile ? 6 : (compactMode ? 8 : 12), flexWrap: 'wrap', gap: isMobile ? 6 : 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? 6 : 10, flexWrap: isMobile ? 'wrap' : 'wrap', flex: 1, minWidth: 0, width: isMobile ? '100%' : 'auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: isMobile ? '100%' : 'auto', gap: 8 }}>
+            <h2 style={{ margin: 0, fontSize: isMobile ? '1rem' : (compactMode ? '1.05rem' : '1.3rem'), fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+              🔍 Command Center
+            </h2>
+            {isMobile && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {typeof onOpenTodayLabels === 'function' && (
+                  <button
+                    type="button"
+                    onClick={onOpenTodayLabels}
+                    style={{
+                      padding: '4px 9px',
+                      fontSize: '0.68rem',
+                      fontWeight: 800,
+                      background: 'rgba(22, 163, 74, 0.12)',
+                      color: '#15803d',
+                      border: '1px solid rgba(22, 163, 74, 0.4)',
+                      borderRadius: '99px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🏷️ Labels
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* ⚡ Quick Preset Chips */}
-          <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', marginLeft: 2, marginRight: 2, whiteSpace: 'nowrap' }}>⚡ Presets:</span>
+          <div style={{
+            display: 'flex',
+            gap: 5,
+            alignItems: 'center',
+            flexWrap: isMobile ? 'nowrap' : 'wrap',
+            overflowX: isMobile ? 'auto' : 'visible',
+            WebkitOverflowScrolling: 'touch',
+            width: isMobile ? '100%' : 'auto',
+            paddingBottom: isMobile ? 2 : 0
+          }}>
+            {!isMobile && (
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', marginLeft: 2, marginRight: 2, whiteSpace: 'nowrap' }}>⚡ Presets:</span>
+            )}
             <button
               type="button"
               onClick={() => { setPreset && setPreset('Today'); setStatus && setStatus('All Statuses'); }}
@@ -209,7 +247,8 @@ export default function CommandCenterHeader({ compactMode, preset, setPreset, st
           </div>
         </div>
 
-        {/* Compact Today's Labels + Live Sync */}
+        {/* Compact Today's Labels + Live Sync (Desktop right cluster; mobile shows compact Labels above) */}
+        {!isMobile && (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {typeof onOpenTodayLabels === 'function' && (
             <button
@@ -254,6 +293,7 @@ export default function CommandCenterHeader({ compactMode, preset, setPreset, st
             <span>Live Sync</span>
           </div>
         </div>
+        )}
       </div>
     </>
   )

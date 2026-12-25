@@ -4338,4 +4338,38 @@ body.ws-mobile-pwa-active .page-content {
   input[type="date"] {
     touch-action: manipulation;
   }
+
+  /* Full-Screen Native Mobile EditOrderModal */
+  .eom-backdrop {
+    padding: 0 !important;
+    align-items: stretch !important;
+  }
+
+  .eom-shell {
+    max-width: 100vw !important;
+    max-height: 100dvh !important;
+    height: 100dvh !important;
+    border-radius: 0 !important;
+    border: none !important;
+  }
+
+  .eom-header {
+    padding: max(10px, env(safe-area-inset-top)) 12px 0 !important;
+    gap: 8px !important;
+  }
+
+  .eom-body {
+    padding: 12px !important;
+  }
+
+  .eom-footer {
+    padding: 10px 12px max(12px, env(safe-area-inset-bottom)) !important;
+    gap: 8px !important;
+  }
+
+  .eom-tab {
+    padding: 8px 12px !important;
+    font-size: 0.78rem !important;
+    white-space: nowrap !important;
+  }
 }

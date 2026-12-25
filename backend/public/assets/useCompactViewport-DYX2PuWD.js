@@ -1,1 +1,0 @@
-import{r as t}from"./index-BDYZ11kb.js";function d(e=768){const[i,o]=t.useState(()=>typeof window<"u"?window.innerWidth<e:!1);return t.useEffect(()=>{if(typeof window>"u")return;const n=()=>o(window.innerWidth<e);return n(),window.addEventListener("resize",n),()=>window.removeEventListener("resize",n)},[e]),i}export{d as u};

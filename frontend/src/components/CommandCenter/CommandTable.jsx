@@ -8,8 +8,10 @@ import { TABLE_CONSTANTS } from '../../config/uiConstants'
 // Subcomponents
 import TableHeader from '../OrderTableParts/TableHeader'
 import CommandTableRow from './CommandTableRow'
+import CommandMobileCards from './CommandMobileCards'
 import TablePagination from '../OrderTableParts/TablePagination'
 import LinkSkuModal from '../LinkSkuModal'
+import useIsMobile from '../../hooks/useIsMobile'
 
 // Explicit column width map to support table-layout: fixed and prevent columns from shifting/jittering
 const COLUMN_WIDTHS = {
@@ -358,6 +360,8 @@ export default function CommandTable({
   onQuickCallOrder
 }) {
   const { user, activeStoreId, addToast } = useApp()
+  const isMobile = useIsMobile(820)
+  const [mobileViewMode, setMobileViewMode] = useState('cards') // 'cards' | 'table'
   const canSeeFinancials = user?.role === 'admin'
   const [linkSkuTarget, setLinkSkuTarget] = useState(null)
 
@@ -485,22 +489,38 @@ export default function CommandTable({
           box-shadow: inset 3px 0 0 var(--brand);
         }
       `}</style>
-      <div className="table-wrapper command-table-wrapper" style={{ minWidth: '100%', width: '100%' }}>
+      <div className="table-wrapper command-table-wrapper" style={{ minWidth: '100%', width: '100%', ...(isMobile && mobileViewMode === 'cards' ? { maxHeight: 'none', overflow: 'visible', boxShadow: 'none' } : {}) }}>
         <div style={{ 
           background: 'var(--bg-elevated)', 
           borderBottom: '1px solid var(--border)', 
-          padding: '5px 14px', 
+          padding: isMobile ? '7px 10px' : '5px 14px', 
           fontSize: '0.73rem', 
           color: 'var(--text-secondary)',
           display: 'flex', 
           alignItems: 'center', 
           justifyContent: 'space-between',
-          gap: 10,
-          position: 'sticky',
+          gap: 8,
+          flexWrap: 'wrap',
+          position: isMobile ? 'static' : 'sticky',
           left: 0,
-          zIndex: 10
+          zIndex: 10,
+          borderRadius: isMobile && mobileViewMode === 'cards' ? 10 : 0
         }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {isMobile && filteredOrders.length > 0 && (
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 800, color: 'var(--text-primary)', cursor: 'pointer', marginRight: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={filteredOrders.length > 0 && filteredOrders.every((x) => selectedIds.includes(x.id))}
+                  onChange={(e) => {
+                    if (e.target.checked) setSelectedIds(Array.from(new Set([...selectedIds, ...filteredOrdersIds])))
+                    else setSelectedIds(selectedIds.filter((id) => !filteredOrdersIds.includes(id)))
+                  }}
+                  style={{ width: 17, height: 17, accentColor: 'var(--brand)' }}
+                />
+                All
+              </label>
+            )}
             <span>Showing <b style={{ color: 'var(--text-primary)' }}>{filteredOrders.length.toLocaleString()}</b> of <b style={{ color: 'var(--text-primary)' }}>{(filteredOrders.length < allOrders.length || filteredOrders.length < totalCount) ? `${filteredOrders.length.toLocaleString()} (Filtered from ${totalCount.toLocaleString()})` : totalCount.toLocaleString()}</b> orders</span>
             {Object.values(colFilters || {}).some(v => String(v || '').trim() !== '') && (
               <button
@@ -515,8 +535,35 @@ export default function CommandTable({
               </button>
             )}
           </span>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', opacity: 0.8 }}>⇆ Scroll horizontally for more columns</span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            {isMobile ? (
+              <div style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border-bright)' }}>
+                <button
+                  type="button"
+                  onClick={() => setMobileViewMode('cards')}
+                  style={{
+                    padding: '3px 8px', border: 'none', fontSize: '0.68rem', fontWeight: 800, cursor: 'pointer',
+                    background: mobileViewMode === 'cards' ? 'var(--brand)' : 'var(--bg-surface)',
+                    color: mobileViewMode === 'cards' ? '#fff' : 'var(--text-secondary)'
+                  }}
+                >
+                  📱 Cards
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileViewMode('table')}
+                  style={{
+                    padding: '3px 8px', border: 'none', fontSize: '0.68rem', fontWeight: 800, cursor: 'pointer',
+                    background: mobileViewMode === 'table' ? 'var(--brand)' : 'var(--bg-surface)',
+                    color: mobileViewMode === 'table' ? '#fff' : 'var(--text-secondary)'
+                  }}
+                >
+                  📋 Table
+                </button>
+              </div>
+            ) : (
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', opacity: 0.8 }}>⇆ Scroll horizontally for more columns</span>
+            )}
             {(parentKeyword || parentStatus !== 'All Statuses') && (
               <button 
                 onClick={clearAllFilters || (() => { setKeyword(''); setColFilters({}); setStatus('All Statuses'); })}
@@ -525,12 +572,46 @@ export default function CommandTable({
                   background: 'var(--bg-surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)'
                 }}
               >
-                ↺ Reset All
+                ↺ Reset
               </button>
             )}
           </div>
         </div>
         
+        {isMobile && mobileViewMode === 'cards' ? (
+          <CommandMobileCards
+            filteredOrders={filteredOrders}
+            selectedIds={selectedIds}
+            setSelectedIds={setSelectedIds}
+            fetchOrderDetails={fetchOrderDetails}
+            onViewHistory={onViewHistory}
+            bookingId={bookingId}
+            statusUpdatingId={statusUpdatingId}
+            handleConfirmOrder={handleConfirmOrder}
+            handleRevertConfirm={handleRevertConfirm}
+            handleBookPostEx={handleBookPostEx}
+            handleCancelBooking={handleCancelBooking}
+            handleBookInstaworld={handleBookInstaworld}
+            handleManualStatusChange={handleManualStatusChange}
+            formatCustomerName={formatCustomerName}
+            waTemplates={waTemplates}
+            orderCountsMap={orderCountsMap}
+            setCustomerHistoryPhone={setCustomerHistoryPhone}
+            canSeeFinancials={canSeeFinancials}
+            setActiveTooltipOrderId={setActiveTooltipOrderId}
+            setTooltipTriggerEl={setTooltipTriggerEl}
+            fetchBreakdown={fetchBreakdown}
+            user={user}
+            ERP_STATUSES={ERP_STATUSES}
+            getStatusColor={getStatusColor}
+            onForceResync={onForceResync}
+            activeRowId={activeRowId}
+            setActiveRowId={setActiveRowId}
+            onOpenVerifyAdvance={onOpenVerifyAdvance}
+            activeCallLocks={activeCallLocks}
+            onQuickCallOrder={onQuickCallOrder}
+          />
+        ) : (
         <table 
           ref={tableRef} 
           className="draggable-table" 
@@ -603,6 +684,7 @@ export default function CommandTable({
             })}
           </tbody>
         </table>
+        )}
       </div>
 
       <TablePagination
