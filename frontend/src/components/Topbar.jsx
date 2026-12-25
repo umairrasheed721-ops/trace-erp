@@ -123,6 +123,7 @@ export default function Topbar() {
     }
 
     const handleToggleStoreDropdown = () => setShowStoreDropdown(prev => !prev);
+    const handleOpenNotepad = () => setShowNotepadModal(true);
     const handleSwitchStoreIndex = (e) => {
       const idx = e.detail?.index;
       if (Array.isArray(stores) && stores[idx]) {
@@ -134,11 +135,13 @@ export default function Topbar() {
 
     document.addEventListener('mousedown', handleClickOutside)
     window.addEventListener('toggle-store-dropdown', handleToggleStoreDropdown);
+    window.addEventListener('open-admin-notepad', handleOpenNotepad);
     window.addEventListener('switch-store-index', handleSwitchStoreIndex);
 
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       window.removeEventListener('toggle-store-dropdown', handleToggleStoreDropdown);
+      window.removeEventListener('open-admin-notepad', handleOpenNotepad);
       window.removeEventListener('switch-store-index', handleSwitchStoreIndex);
     }
   }, [stores, setActiveStoreId, addToast])
@@ -290,12 +293,36 @@ export default function Topbar() {
 
   return (
     <header className="topbar" style={{ borderBottom: 'none' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 20px', height: '100%', width: '100%' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 15 }}>
-          
+      <div className="topbar-inner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 20px', height: '100%', width: '100%', gap: 8 }}>
+        <div className="topbar-left" style={{ display: 'flex', alignItems: 'center', gap: 15, minWidth: 0, flex: 1 }}>
+          {/* 📱 MOBILE ALL-MODULES MENU TRIGGER */}
+          <button
+            type="button"
+            className="erp-mobile-only topbar-menu-btn"
+            onClick={() => window.dispatchEvent(new CustomEvent('toggle-mobile-nav-drawer'))}
+            aria-label="Open modules menu"
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 10,
+              border: '1px solid var(--border-bright)',
+              background: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '1.1rem',
+              fontWeight: 800,
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
+          >
+            ☰
+          </button>
+
           {/* 🏪 SUPER ADMIN QUICK STORE SWITCHER PILL */}
-          <div style={{ position: 'relative' }} ref={storeDropdownRef}>
+          <div style={{ position: 'relative', minWidth: 0 }} ref={storeDropdownRef}>
             <button
+              className="topbar-store-pill"
               onClick={() => setShowStoreDropdown(!showStoreDropdown)}
               style={{
                 display: 'inline-flex',
@@ -310,15 +337,16 @@ export default function Topbar() {
                 fontSize: '0.88rem',
                 cursor: 'pointer',
                 boxShadow: '0 2px 10px rgba(99,102,241,0.15)',
-                transition: 'all 0.2s ease'
+                transition: 'all 0.2s ease',
+                maxWidth: '100%'
               }}
               onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(99,102,241,0.5)'; e.currentTarget.style.transform = 'translateY(-1px)' }}
               onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(99,102,241,0.25)'; e.currentTarget.style.transform = 'translateY(0)' }}
             >
-              <span style={{ fontSize: '1rem' }}>🏪</span>
-              <span>{activeStore?.store_name || activeStore?.shop_domain || 'Select Store'}</span>
+              <span style={{ fontSize: '1rem', flexShrink: 0 }}>🏪</span>
+              <span className="topbar-store-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeStore?.store_name || activeStore?.shop_domain || 'Select Store'}</span>
               {stores.length > 1 && (
-                <span style={{
+                <span className="erp-desktop-only" style={{
                   fontSize: '0.62rem',
                   background: 'rgba(99,102,241,0.2)',
                   color: '#818cf8',
@@ -327,7 +355,7 @@ export default function Topbar() {
                   fontWeight: 800
                 }}>{stores.length} Stores</span>
               )}
-              <span style={{ fontSize: '0.65rem', opacity: 0.6, transform: showStoreDropdown ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}>▼</span>
+              <span style={{ fontSize: '0.65rem', opacity: 0.6, transform: showStoreDropdown ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }}>▼</span>
             </button>
 
             {/* STORE DROPDOWN MENU */}
@@ -447,7 +475,7 @@ export default function Topbar() {
           <SyncProgressCapsule />
 
           {/* 🔔 LIVE ALERT BADGES */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginLeft: 6 }}>
+          <div className="erp-desktop-only" style={{ display: 'flex', gap: 8, alignItems: 'center', marginLeft: 6 }}>
             {adviceCount > 0 && (
               <Link
                 to="/advice"
@@ -553,7 +581,7 @@ export default function Topbar() {
             </button>
 
             {showNotifications && (
-              <div style={{
+              <div className="topbar-notif-popover" style={{
                 position: 'absolute', top: 'calc(100% + 10px)', right: 0, width: 400, maxWidth: '92vw',
                 background: 'var(--bg-surface)', border: '1px solid var(--border-bright)',
                 borderRadius: 16, boxShadow: '0 18px 42px rgba(0,0,0,0.28)', zIndex: 1000,
@@ -801,7 +829,7 @@ export default function Topbar() {
           {isAdmin && (
             <button
               onClick={() => setShowNotepadModal(prev => !prev)}
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary btn-sm erp-desktop-only"
               title="Super Admin Quick Notepad (Private Notes & Reminders)"
               style={{
                 height: 38,
@@ -825,7 +853,7 @@ export default function Topbar() {
           {/* 🧩 CHROME EXTENSION DOWNLOAD SHORTCUT */}
           <Link
             to="/setup-guide?tab=extension"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-secondary btn-sm erp-desktop-only"
             title="Download Updated Chrome Extension ZIP & Install Guide"
             style={{
               height: 38,
@@ -850,7 +878,7 @@ export default function Topbar() {
           {/* ⌨️ KEYBOARD SHORTCUTS BUTTON */}
           <button
             onClick={() => window.dispatchEvent(new CustomEvent('toggle-keyboard-shortcuts'))}
-            className="btn btn-secondary btn-sm"
+            className="btn btn-secondary btn-sm erp-desktop-only"
             title="Keyboard Shortcuts Cheatsheet (⌘/ or ?)"
             style={{
               height: 38,

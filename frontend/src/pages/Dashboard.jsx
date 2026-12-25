@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 import ApiStatusBanner from '../components/ApiStatusBanner'
+import useIsMobile from '../hooks/useIsMobile'
 
 const RANGE_OPTIONS = [
   { id: 'today', label: 'Today' },
@@ -45,6 +46,7 @@ export default function Dashboard() {
   const [confLoading, setConfLoading] = useState(false)
   const [showAllConfDays, setShowAllConfDays] = useState(false)
   const navigate = useNavigate()
+  const isMobile = useIsMobile(820)
   const isAdmin = user?.role === 'admin'
   const isDark = theme === 'dark'
   const P = getPalette(isDark)
@@ -332,47 +334,51 @@ export default function Dashboard() {
 
       {/* ─── Header Bar ─── */}
       <div style={{
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        flexWrap: 'wrap', gap: 12, marginBottom: 14,
+        display: 'flex', justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'center',
+        flexDirection: isMobile ? 'column' : 'row',
+        flexWrap: 'wrap', gap: isMobile ? 10 : 12, marginBottom: 14,
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? 10 : 12 }}>
           <div style={{
-            width: 42, height: 42, borderRadius: 12, flexShrink: 0,
+            width: isMobile ? 38 : 42, height: isMobile ? 38 : 42, borderRadius: 11, flexShrink: 0,
             background: P.info.chipBg, border: `1px solid ${P.info.chipBorder}`,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isMobile ? '1.1rem' : '1.25rem',
           }}>⚡</div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <h2 style={{ margin: 0, fontSize: '1.3rem', fontWeight: 900, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                {getGreeting()}{user?.name ? `, ${user.name.split(' ')[0]}` : ''} · Operations Cockpit
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: isMobile ? '1.05rem' : '1.3rem', fontWeight: 900, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                {getGreeting()}{user?.name ? `, ${user.name.split(' ')[0]}` : ''}{isMobile ? '' : ' · Operations Cockpit'}
               </h2>
               {isFrozen ? (
                 <span style={{
-                  fontSize: '0.72rem', fontWeight: 800, padding: '3px 10px', borderRadius: 99,
+                  fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 99,
                   background: P.blue.chipBg, color: P.blue.chipText, border: `1px solid ${P.blue.chipBorder}`,
-                }}>❄️ Store Frozen</span>
+                }}>❄️ Frozen</span>
               ) : (
                 <span style={{
-                  fontSize: '0.72rem', fontWeight: 800, padding: '3px 10px', borderRadius: 99,
+                  fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 99,
                   background: activeRiskAreas > 0 ? P.danger.chipBg : P.ok.chipBg,
                   color: activeRiskAreas > 0 ? P.danger.chipText : P.ok.chipText,
                   border: `1px solid ${activeRiskAreas > 0 ? P.danger.chipBorder : P.ok.chipBorder}`,
                 }}>
-                  {activeRiskAreas > 0 ? `🚨 ${activeRiskAreas} Risk Areas Active` : '✅ All Clear'}
+                  {activeRiskAreas > 0 ? `🚨 ${activeRiskAreas} Risk${activeRiskAreas > 1 ? 's' : ''}` : '✅ All Clear'}
                 </span>
               )}
             </div>
-            <p style={{ margin: '2px 0 0', fontSize: '0.78rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
-              {activeStore?.store_name || activeStore?.shop_domain} · {new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long' })}
-              {data?.store?.last_synced_at ? ` · Last sync: ${String(data.store.last_synced_at).slice(0, 16)}` : ''}
+            <p style={{ margin: '2px 0 0', fontSize: isMobile ? '0.72rem' : '0.78rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+              {activeStore?.store_name || activeStore?.shop_domain} · {new Date().toLocaleDateString('en-PK', { weekday: isMobile ? 'short' : 'long', day: 'numeric', month: isMobile ? 'short' : 'long' })}
+              {!isMobile && data?.store?.last_synced_at ? ` · Last sync: ${String(data.store.last_synced_at).slice(0, 16)}` : ''}
             </p>
           </div>
         </div>
 
         {/* Range Switcher + Refresh */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: isMobile ? 'nowrap' : 'wrap', width: isMobile ? '100%' : 'auto' }}>
           <div style={{
-            display: 'inline-flex', gap: 3, padding: 3, borderRadius: 10,
+            display: isMobile ? 'grid' : 'inline-flex',
+            gridTemplateColumns: isMobile ? 'repeat(4, 1fr)' : undefined,
+            flex: isMobile ? 1 : undefined,
+            gap: 3, padding: 3, borderRadius: 10,
             background: 'var(--bg-surface)', border: '1px solid var(--border-bright)',
           }}>
             {RANGE_OPTIONS.map(opt => (
@@ -381,11 +387,12 @@ export default function Dashboard() {
                 type="button"
                 onClick={() => setRange(opt.id)}
                 style={{
-                  padding: '5px 12px', borderRadius: 7, border: 'none', cursor: 'pointer',
-                  fontSize: '0.76rem', fontWeight: 800,
+                  padding: isMobile ? '7px 4px' : '5px 12px', borderRadius: 7, border: 'none', cursor: 'pointer',
+                  fontSize: isMobile ? '0.72rem' : '0.76rem', fontWeight: 800,
                   background: range === opt.id ? 'var(--brand)' : 'transparent',
                   color: range === opt.id ? '#fff' : 'var(--text-primary)',
                   transition: 'all 0.15s',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 {opt.label}
@@ -398,9 +405,10 @@ export default function Dashboard() {
             disabled={refreshing}
             onClick={() => loadDashboard(range, true)}
             className="btn btn-secondary btn-sm"
-            style={{ height: 34, fontWeight: 800, color: 'var(--text-primary)' }}
+            style={{ height: isMobile ? 36 : 34, padding: isMobile ? '0 10px' : undefined, fontWeight: 800, color: 'var(--text-primary)', flexShrink: 0 }}
+            title="Refresh Operations Dashboard"
           >
-            {refreshing ? '⏳ Refreshing...' : '🔄 Refresh'}
+            {refreshing ? '⏳' : isMobile ? '🔄' : '🔄 Refresh'}
           </button>
         </div>
       </div>
@@ -436,8 +444,8 @@ export default function Dashboard() {
 
             <div style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
-              gap: 10,
+              gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(145px, 1fr))',
+              gap: isMobile ? 8 : 10,
             }}>
               {pulseItems.map(item => {
                 const pal = P[item.tone] || P.neutral
@@ -496,8 +504,8 @@ export default function Dashboard() {
 
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(295px, 1fr))',
-            gap: 12,
+            gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(295px, 1fr))',
+            gap: isMobile ? 10 : 12,
             marginBottom: 20,
           }}>
             {riskCards.map(card => {
@@ -582,7 +590,7 @@ export default function Dashboard() {
           </div>
 
           {/* ─── SECTION 2: FULFILLMENT PERFORMANCE + BACKLOG AGING & CS CALLS ─── */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 14, marginBottom: 18 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(380px, 1fr))', gap: isMobile ? 12 : 14, marginBottom: 18 }}>
 
             {/* Fulfillment Pipeline & Delivery Performance */}
             <div style={panelStyle}>
@@ -603,8 +611,8 @@ export default function Dashboard() {
                 </button>
               </div>
 
-              <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              <div style={{ padding: isMobile ? '12px' : '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, 1fr)', gap: 8 }}>
                   {[
                     { label: 'Pending',    val: perf.pending || 0,    pal: P.info,    onClick: () => openSearch('Pending', rangeArgs) },
                     { label: 'Booked',     val: perf.booked || 0,     pal: P.blue,    onClick: () => openSearch('Booked', rangeArgs) },
@@ -660,12 +668,12 @@ export default function Dashboard() {
                 </button>
               </div>
 
-              <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ padding: isMobile ? '12px' : '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div>
                   <div style={{ fontSize: '0.73rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: 8 }}>
                     Unbooked Orders Age Breakdown (Click any bucket)
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 7 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(3, minmax(0, 1fr))' : 'repeat(5, 1fr)', gap: 7 }}>
                     {aging.map(b => {
                       const pal = b.count === 0 ? P.neutral : (b.tone === 'danger' ? P.danger : (b.tone === 'warn' ? P.warn : P.ok))
                       return (
@@ -714,7 +722,7 @@ export default function Dashboard() {
                       {csToday.confirm_rate || 0}% Confirm Rate
                     </button>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, textAlign: 'center' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(3, minmax(0, 1fr))' : 'repeat(5, 1fr)', gap: 6, textAlign: 'center' }}>
                     {[
                       { l: 'Dialed',    v: csToday.total_calls || 0, c: 'var(--text-primary)', mode: '[CS CALLED TODAY]' },
                       { l: 'Confirmed', v: csToday.confirmed || 0,   c: P.ok.num,              mode: '[CS CONFIRMED TODAY]' },
@@ -829,11 +837,11 @@ export default function Dashboard() {
 
             {/* Summary KPI Strip */}
             <div style={{
-              padding: '12px 16px',
+              padding: isMobile ? '10px 12px' : '12px 16px',
               borderBottom: '1px solid var(--border)',
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: 9,
+              gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: isMobile ? 8 : 9,
             }}>
               {[
                 {
@@ -895,6 +903,76 @@ export default function Dashboard() {
               </div>
             ) : (
               <>
+                {isMobile ? (
+                  <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {visibleConfDays.map(row => {
+                      const dayArgs = { preset: 'Custom Range', customStart: row.date, customEnd: row.date }
+                      const ratePal = row.confirm_rate >= 75 ? P.ok : (row.confirm_rate >= 50 ? P.warn : P.danger)
+                      const miniTile = (label, val, color, onClick) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={onClick}
+                          style={{
+                            padding: '6px 6px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
+                            background: 'var(--bg-surface)', border: '1px solid var(--border-bright)'
+                          }}
+                        >
+                          <div className="tabular-nums" style={{ fontSize: '0.92rem', fontWeight: 900, color }}>{val}</div>
+                          <div style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-secondary)', marginTop: 1 }}>{label}</div>
+                        </button>
+                      )
+                      return (
+                        <div
+                          key={row.date}
+                          style={{
+                            background: 'var(--bg-elevated)',
+                            border: '1px solid var(--border-bright)',
+                            borderLeft: `3px solid ${ratePal.bar}`,
+                            borderRadius: 11,
+                            padding: '10px 11px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 8
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <button
+                              type="button"
+                              onClick={() => openSearch('All Statuses', dayArgs)}
+                              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontWeight: 900, fontSize: '0.86rem', color: 'var(--text-primary)' }}
+                            >
+                              📅 {row.date} · {row.total_orders.toLocaleString()} orders
+                            </button>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <span style={{ fontSize: '0.68rem', fontWeight: 800, color: P.info.num }}>Inb {row.inbound_rate}%</span>
+                              <button
+                                type="button"
+                                onClick={() => openSearch('[ALL CONFIRMED]', dayArgs)}
+                                style={{
+                                  padding: '2px 8px', borderRadius: 99, fontWeight: 800, fontSize: '0.72rem', cursor: 'pointer',
+                                  background: ratePal.chipBg, color: ratePal.chipText, border: `1px solid ${ratePal.chipBorder}`,
+                                }}
+                              >
+                                {row.confirm_rate}% ✓
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
+                            {miniTile('🤖 Inb', row.inbound_total, row.inbound_total > 0 ? P.info.num : 'var(--text-secondary)', () => openSearch('[INBOUND CONFIRMED]', dayArgs))}
+                            {miniTile('📧 Email', row.inbound_email, row.inbound_email > 0 ? P.info.num : 'var(--text-secondary)', () => openSearch('[EMAIL CONFIRMED]', dayArgs))}
+                            {miniTile('💬 WA', row.inbound_wa, row.inbound_wa > 0 ? P.ok.num : 'var(--text-secondary)', () => openSearch('[WA INBOUND CONFIRMED]', dayArgs))}
+                            {miniTile('📞 CS', row.cs_confirmed, row.cs_confirmed > 0 ? P.blue.num : 'var(--text-secondary)', () => openSearch('[CS CONFIRMED]', dayArgs))}
+                            {miniTile('🏷️ Tag', row.manual_confirmed, row.manual_confirmed > 0 ? P.ok.num : 'var(--text-secondary)', () => openSearch('[MANUAL CONFIRMED]', dayArgs))}
+                            {miniTile('⏳ Pend', row.pending, row.pending > 0 ? P.warn.num : 'var(--text-secondary)', () => openSearch('Pending', dayArgs))}
+                            {miniTile('❌ Canc', row.cancelled, row.cancelled > 0 ? P.danger.num : 'var(--text-secondary)', () => openSearch('[CANCELLED ALL]', dayArgs))}
+                            {miniTile('🔍 Open', '→', 'var(--brand)', () => openSearch('All Statuses', dayArgs))}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
                 <div style={{ overflowX: 'auto' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
                     <thead>
@@ -1002,6 +1080,7 @@ export default function Dashboard() {
                     </tbody>
                   </table>
                 </div>
+                )}
 
                 <div style={{
                   padding: '9px 16px',
@@ -1043,6 +1122,79 @@ export default function Dashboard() {
             {couriers.length === 0 ? (
               <div style={{ padding: '22px', textAlign: 'center', fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                 No dispatched courier orders found in this date range.
+              </div>
+            ) : isMobile ? (
+              <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {couriers.map(c => {
+                  const delPal = c.delivery_rate >= 75 ? P.ok : (c.delivery_rate >= 55 ? P.warn : P.danger)
+                  const cArgs = { ...rangeArgs, colFilters: { courier: c.courier } }
+                  const statBtn = (label, val, color, toneChip, onClick) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={onClick}
+                      style={{
+                        padding: '7px 6px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
+                        background: toneChip ? toneChip.chipBg : 'var(--bg-surface)',
+                        border: `1px solid ${toneChip ? toneChip.chipBorder : 'var(--border-bright)'}`
+                      }}
+                    >
+                      <div className="tabular-nums" style={{ fontSize: '0.94rem', fontWeight: 900, color: toneChip ? toneChip.chipText : color }}>{val}</div>
+                      <div style={{ fontSize: '0.62rem', fontWeight: 700, color: toneChip ? toneChip.chipText : 'var(--text-secondary)', marginTop: 1 }}>{label}</div>
+                    </button>
+                  )
+                  return (
+                    <div
+                      key={c.courier}
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-bright)',
+                        borderLeft: `3px solid ${delPal.bar}`,
+                        borderRadius: 11,
+                        padding: '10px 11px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => openSearch('[COURIER DISPATCHED]', cArgs)}
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontWeight: 900, fontSize: '0.9rem', color: 'var(--text-primary)' }}
+                        >
+                          🚚 {c.courier} →
+                        </button>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: '0.7rem', fontWeight: 800, color: c.rto_rate >= 25 ? P.danger.num : 'var(--text-secondary)' }}>
+                            RTO {c.rto_rate}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openSearch('[COURIER DELIVERED]', cArgs)}
+                            style={{
+                              padding: '2px 9px', borderRadius: 99, fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer',
+                              background: delPal.chipBg, color: delPal.chipText, border: `1px solid ${delPal.chipBorder}`,
+                            }}
+                          >
+                            Del {c.delivery_rate}%
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
+                        {statBtn('Dispatched', c.total.toLocaleString(), 'var(--text-primary)', null, () => openSearch('[COURIER DISPATCHED]', cArgs))}
+                        {statBtn('Delivered', c.delivered.toLocaleString(), P.ok.num, null, () => openSearch('[COURIER DELIVERED]', cArgs))}
+                        {statBtn('In Transit', c.in_transit.toLocaleString(), P.warn.num, null, () => openSearch('[ACTIVE PIPELINE]', cArgs))}
+                        {statBtn('Returned', c.returned.toLocaleString(), P.danger.num, null, () => openSearch('[COURIER RETURNED]', cArgs))}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 5 }}>
+                        {statBtn('Missing', c.missing_parcels || 0, 'var(--text-secondary)', c.missing_parcels > 0 ? P.danger : null, () => openSearch('[COURIER MISSING]', cArgs))}
+                        {statBtn('Stuck >48h', c.stuck, 'var(--text-secondary)', c.stuck > 0 ? P.danger : null, () => openSearch('[STUCK PIPELINE]', cArgs))}
+                        {statBtn('Unpaid COD', c.unpaid_delivered, 'var(--text-secondary)', c.unpaid_delivered > 0 ? P.warn : null, () => openSearch('[COURIER UNPAID]', cArgs))}
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
@@ -1168,7 +1320,7 @@ export default function Dashboard() {
           </div>
 
           {/* ─── SECTION 4: INVENTORY WATCHLIST + QUICK OPS LAUNCHPAD ─── */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(360px, 1fr))', gap: isMobile ? 12 : 14 }}>
 
             {/* Live SKU / Continue Selling / PO Missing Action Watchlist (Every Row Clickable!) */}
             <div style={panelStyle}>
@@ -1276,15 +1428,15 @@ export default function Dashboard() {
                   ⚡ Quick Operations Launchpad
                 </span>
               </div>
-              <div style={{ padding: '12px 14px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: 9 }}>
+              <div style={{ padding: isMobile ? '10px' : '12px 14px', display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fill, minmax(225px, 1fr))', gap: isMobile ? 8 : 9 }}>
                 {quickLinks.map(a => (
                   <button
                     key={a.href}
                     type="button"
                     onClick={() => navigate(a.href)}
                     style={{
-                      display: 'flex', alignItems: 'center', gap: 11, textAlign: 'left',
-                      padding: '11px 12px', borderRadius: 10, cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', gap: isMobile ? 8 : 11, textAlign: 'left',
+                      padding: isMobile ? '10px 9px' : '11px 12px', borderRadius: 10, cursor: 'pointer',
                       background: 'var(--bg-elevated)',
                       border: '1px solid var(--border-bright)',
                       borderLeft: `3px solid ${a.accent}`,
@@ -1299,10 +1451,12 @@ export default function Dashboard() {
                       e.currentTarget.style.boxShadow = 'none'
                     }}
                   >
-                    <span style={{ fontSize: '1.2rem', flexShrink: 0 }}>{a.icon}</span>
+                    <span style={{ fontSize: isMobile ? '1.1rem' : '1.2rem', flexShrink: 0 }}>{a.icon}</span>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-primary)' }}>{a.label}</div>
-                      <div style={{ fontSize: '0.71rem', fontWeight: 500, color: 'var(--text-secondary)', marginTop: 2 }}>{a.desc}</div>
+                      <div style={{ fontSize: isMobile ? '0.77rem' : '0.82rem', fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1.2 }}>{a.label}</div>
+                      {!isMobile && (
+                        <div style={{ fontSize: '0.71rem', fontWeight: 500, color: 'var(--text-secondary)', marginTop: 2 }}>{a.desc}</div>
+                      )}
                     </div>
                   </button>
                 ))}

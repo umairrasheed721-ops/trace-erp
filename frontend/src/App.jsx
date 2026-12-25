@@ -8,6 +8,7 @@ import { RoutePersistenceProvider, RoutePersistenceWatcher } from './context/Rou
 
 import Sidebar from './components/Sidebar'
 import Topbar from './components/Topbar'
+import MobileBottomNav from './components/MobileBottomNav'
 import PriceDriftBanner from './components/PriceDriftBanner'
 import ToastContainer from './components/ToastContainer'
 import ErrorBoundary from './components/ErrorBoundary'
@@ -372,6 +373,7 @@ function AppContent() {
           </div>
         </div>
       </div>
+      <MobileBottomNav />
       <ToastContainer toasts={toasts} />
       <KeyboardShortcutsModal isOpen={showShortcutsModal} onClose={() => setShowShortcutsModal(false)} />
     </BrowserRouter>
