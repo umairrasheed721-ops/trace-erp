@@ -4,11 +4,13 @@ import { useApp } from '../context/AppContext'
 import AddStoreModal from '../components/Connect/AddStoreModal'
 import StoreDetailWorkspace from '../components/Connect/StoreDetailWorkspace'
 import DbBackupCard from '../components/Connect/DbBackupCard'
+import useIsMobile from '../hooks/useIsMobile'
 
 const FROZEN_DOMAIN = '1i7tnb-bb.myshopify.com'
 
 export default function Connect() {
   const { stores, setStores, activeStoreId, setActiveStoreId, addToast } = useApp()
+  const isMobile = useIsMobile(820)
   const navigate = useNavigate()
 
   const [allStores, setAllStores] = useState([])
@@ -179,8 +181,8 @@ export default function Connect() {
 
       {/* ─── Fleet KPI Strip ─── */}
       <div style={{
-        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-        gap: 12, marginBottom: 20
+        display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(200px, 1fr))',
+        gap: isMobile ? 8 : 12, marginBottom: isMobile ? 14 : 20
       }}>
         <FleetKpi
           icon="🏪"

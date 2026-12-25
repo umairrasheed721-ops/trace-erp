@@ -5,9 +5,11 @@ import { useRoutePersistence } from '../context/RoutePersistenceContext';
 import useReportsData from '../hooks/useReportsData';
 import ReportsFilterBar from '../components/Reports/ReportsFilterBar';
 import PnLMetricsPanel from '../components/Reports/PnLMetricsPanel';
+import useIsMobile from '../hooks/useIsMobile';
 
 export default function Reports() {
   const { activeStoreId, setSidebarCollapsed } = useApp();
+  const isMobile = useIsMobile(820);
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -216,8 +218,8 @@ export default function Reports() {
         .view-controls { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; }
       `}</style>
 
-      <header className="page-header" style={{ marginBottom: 20 }}>
-        <h1 className="page-title">📈 Profit & Loss Command Center</h1>
+      <header className="page-header" style={{ marginBottom: isMobile ? 10 : 20 }}>
+        <h1 className="page-title" style={{ fontSize: isMobile ? '1.15rem' : undefined, margin: 0 }}>📈 Profit &amp; Loss {isMobile ? '' : 'Command Center'}</h1>
       </header>
 
       <ReportsFilterBar
@@ -237,8 +239,8 @@ export default function Reports() {
       />
 
       {reportsData.showBulkModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(8px)' }}>
-          <div className="stat-card" style={{ width: 500, padding: 32, border: '1px solid var(--blue)', background: 'var(--bg-surface)' }}>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isMobile ? 10 : 20, backdropFilter: 'blur(8px)' }}>
+          <div className="stat-card" style={{ width: isMobile ? '100%' : 500, maxWidth: '96vw', padding: isMobile ? 18 : 32, border: '1px solid var(--blue)', background: 'var(--bg-surface)' }}>
             <h2 style={{ color: 'var(--blue)', marginTop: 0 }}>🚀 Bulk Marketing Sync</h2>
             <p style={{ fontSize: '0.85rem', opacity: 0.7, color: 'var(--text-secondary)' }}>Paste a column from Excel. Applied in Daily PNL table order.</p>
             {view !== 'daily' && (

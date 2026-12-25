@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useApp } from '../context/AppContext'
+import useIsMobile from '../hooks/useIsMobile'
 
 const TYPE_META = {
   confirmation: { icon: '✅', label: 'Confirmation',    color: '#34d399', bg: 'rgba(52,211,153,0.12)',  border: 'rgba(52,211,153,0.25)'  },
@@ -12,6 +13,7 @@ const TAGS = ['[Name]','[OrderID]','[Price]','[Link]','[TraceLink]','[CourierLin
 
 export default function TemplateManager() {
   const { addToast } = useApp()
+  const isMobile = useIsMobile(820)
   const [templates, setTemplates] = useState([])
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState(null)
@@ -94,26 +96,27 @@ export default function TemplateManager() {
     <div className="fade-in" style={{ maxWidth: 1100 }}>
 
       {/* ─── Page Header ─── */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 28 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'flex-start', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 10 : 12, marginBottom: isMobile ? 16 : 28 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? 10 : 14 }}>
           <div style={{
-            width: 48, height: 48, borderRadius: 16, flexShrink: 0,
+            width: isMobile ? 40 : 48, height: isMobile ? 40 : 48, borderRadius: isMobile ? 12 : 16, flexShrink: 0,
             background: 'linear-gradient(135deg, rgba(37,211,102,0.25), rgba(168,85,247,0.2))',
             border: '1px solid rgba(37,211,102,0.3)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem'
+            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isMobile ? '1.25rem' : '1.5rem'
           }}>✍️</div>
           <div>
-            <h2 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-primary)' }}>WhatsApp Templates</h2>
-            <p style={{ margin: '3px 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>Manage your automated messaging library</p>
+            <h2 style={{ margin: 0, fontSize: isMobile ? '1.12rem' : '1.35rem', fontWeight: 800, color: 'var(--text-primary)' }}>WhatsApp Templates</h2>
+            <p style={{ margin: '2px 0 0', fontSize: isMobile ? '0.74rem' : '0.8rem', color: 'var(--text-muted)' }}>Manage your automated messaging library</p>
           </div>
         </div>
         <button
           onClick={() => { setEditing(null); setShowModal(true) }}
           style={{
-            display: 'flex', alignItems: 'center', gap: 8,
-            padding: '10px 20px', borderRadius: 12, border: 'none',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+            padding: isMobile ? '10px 14px' : '10px 20px', borderRadius: 12, border: 'none',
+            width: isMobile ? '100%' : 'auto',
             background: 'linear-gradient(135deg, #25d366, #128c7e)',
-            color: '#fff', fontWeight: 700, fontSize: '0.88rem', cursor: 'pointer',
+            color: '#fff', fontWeight: 700, fontSize: '0.86rem', cursor: 'pointer',
             boxShadow: '0 4px 16px rgba(37,211,102,0.35)', transition: 'all 0.2s'
           }}
         >
@@ -122,7 +125,7 @@ export default function TemplateManager() {
       </div>
 
       {/* ─── Stats Row ─── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 24 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, 1fr)', gap: isMobile ? 8 : 12, marginBottom: isMobile ? 14 : 24 }}>
         {[
           { label: 'Total', count: templates.length, icon: '📋', color: '#a855f7', bg: 'rgba(168,85,247,0.1)' },
           { label: 'Active',  count: templates.filter(t => t.status === 'active').length,  icon: '🟢', color: '#34d399', bg: 'rgba(52,211,153,0.1)' },
@@ -144,7 +147,7 @@ export default function TemplateManager() {
       </div>
 
       {/* ─── Filter Pills ─── */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: isMobile ? 14 : 20, flexWrap: isMobile ? 'nowrap' : 'wrap', overflowX: isMobile ? 'auto' : 'visible', WebkitOverflowScrolling: 'touch', paddingBottom: isMobile ? 2 : 0 }}>
         {['all', 'confirmation', 'address', 'shipping', 'custom'].map(f => {
           const meta = f === 'all' ? { icon: '📋', label: 'All Types' } : TYPE_META[f]
           const active = filterType === f
@@ -183,7 +186,7 @@ export default function TemplateManager() {
           <div style={{ fontSize: '0.8rem' }}>Create your first template to get started</div>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16, marginBottom: 28 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(320px, 1fr))', gap: isMobile ? 12 : 16, marginBottom: 28 }}>
           {filtered.map(t => {
             const meta = TYPE_META[t.type] || TYPE_META.custom
             return (
@@ -345,19 +348,18 @@ function TemplateModal({ editing, onSave, onClose }) {
 
   return (
     <div style={{
-      position: 'fixed', inset: 0, zIndex: 1000,
+      position: 'fixed', inset: 0, zIndex: 1200,
       background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      padding: 16
+      padding: 10
     }}>
       <form
         onSubmit={onSave}
         style={{
-          width: '100%', maxWidth: 640,
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border)',
-          borderRadius: 20,
-          overflow: 'hidden',
+          width: '100%', maxWidth: 640, maxHeight: '92dvh', overflowY: 'auto',
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border-bright)',
+          borderRadius: 18,
           boxShadow: '0 24px 80px rgba(0,0,0,0.4)'
         }}
       >
@@ -406,7 +408,7 @@ function TemplateModal({ editing, onSave, onClose }) {
           </div>
 
           {/* Type + Status row */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
                 Template Type

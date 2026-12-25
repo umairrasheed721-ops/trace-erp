@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
+import useIsMobile from '../hooks/useIsMobile'
 
 const API = import.meta.env.VITE_API_URL || ''
 
@@ -152,6 +153,7 @@ function CopyBox({ label, value, hint, onCopy, mono = true }) {
 
 export default function SetupGuide() {
   const { stores, activeStoreId, token, addToast } = useApp()
+  const isMobile = useIsMobile(820)
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
 
@@ -399,17 +401,17 @@ redirect_urls = [
     background: 'var(--bg-surface)',
     border: '1px solid var(--border)',
     borderRadius: 14,
-    padding: '16px 18px',
+    padding: isMobile ? '12px 13px' : '16px 18px',
   }
 
   return (
-    <div style={{ maxWidth: 1120, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ maxWidth: 1120, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: isMobile ? 10 : 14 }}>
       {/* ── Top Executive Header ── */}
       <div style={{
         background: 'linear-gradient(135deg, rgba(37,99,235,0.09) 0%, rgba(124,58,237,0.08) 100%)',
         border: '1px solid var(--border)',
         borderRadius: 15,
-        padding: '16px 20px',
+        padding: isMobile ? '12px 13px' : '16px 20px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -456,8 +458,8 @@ redirect_urls = [
         </div>
       </div>
 
-      {/* ── Segmented Tab Bar ── */}
-      <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+      {/* ── Segmented Tab Bar (Horizontally Scrollable on Mobile) ── */}
+      <div style={{ display: 'flex', gap: 7, flexWrap: isMobile ? 'nowrap' : 'wrap', overflowX: isMobile ? 'auto' : 'visible', WebkitOverflowScrolling: 'touch', paddingBottom: isMobile ? 3 : 0 }}>
         {[
           { id: 'onboarding', label: `🚀 Attach New Store (${completedSteps}/${totalSteps})` },
           { id: 'theme', label: '🎨 Theme ZIP & Antigravity Sync' },
@@ -983,7 +985,7 @@ redirect_urls = [
               </label>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10, marginBottom: 10 }}>
               <div>
                 <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 4 }}>
                   New Store Name
@@ -1355,7 +1357,7 @@ redirect_urls = [
       {/* TAB 3: HOW TO USE TRACE ERP (DAILY OPERATIONS PLAYBOOK)            */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {activeTab === 'playbook' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(320px, 1fr))', gap: 12 }}>
           {[
             {
               icon: '🔍',

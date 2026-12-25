@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { COURIER_REMARK_PRESETS, hasRemarkPhrase, toggleRemarkPhrase, formatPickupOptionLabel } from '../../utils/courierBookingPresets'
 import ThemeMetafieldsPanel from './ThemeMetafieldsPanel'
+import useIsMobile from '../../hooks/useIsMobile'
 
 const FROZEN_DOMAIN = '1i7tnb-bb.myshopify.com'
 
@@ -13,6 +14,7 @@ export default function StoreDetailWorkspace({
   onOpenGuide,
   addToast,
 }) {
+  const isMobile = useIsMobile(820)
   const [tab, setTab] = useState('overview') // overview | couriers | webhooks | sync | integrations
   const [stats, setStats] = useState(null)
   const [health, setHealth] = useState(null)
@@ -969,7 +971,7 @@ export default function StoreDetailWorkspace({
                 </button>
               }
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 14 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1.3fr 1fr', gap: isMobile ? 10 : 14 }}>
                 <SecretInput
                   label="PostEx API Token"
                   value={form.postex_token || ''}
@@ -1004,7 +1006,7 @@ export default function StoreDetailWorkspace({
                     {pickupFetching ? '⏳ Fetching...' : '🔄 Fetch Pickup Locations'}
                   </button>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.8fr', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1.6fr 0.8fr', gap: 10 }}>
                   <select
                     className="form-input"
                     value={form.postex_pickup_code || ''}
@@ -1086,7 +1088,7 @@ export default function StoreDetailWorkspace({
                   placeholder="Optional 3rd key"
                 />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1.2fr 1fr', gap: 12 }}>
                 <div>
                   <label style={labelStyle}>Google Apps Script Proxy URL (IP Bypass)</label>
                   <input
@@ -1318,7 +1320,7 @@ export default function StoreDetailWorkspace({
               title="Courier Incoming Webhook Endpoints (Copy to Courier Portals)"
               subtitle="Paste these URLs into PostEx & Instaworld dashboards for instant delivery/return push updates"
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 12 }}>
                 <CopyEndpointBox label="PostEx Webhook URL (Header auth: tracepk)" url={postexWhUrl} onCopy={() => copyValue(postexWhUrl, 'PostEx Webhook URL')} />
                 <CopyEndpointBox label="Instaworld Webhook URL (Header auth: tracepk)" url={instaWhUrl} onCopy={() => copyValue(instaWhUrl, 'Instaworld Webhook URL')} />
               </div>
@@ -1330,7 +1332,7 @@ export default function StoreDetailWorkspace({
               title="OAuth Re-Authorization &amp; Token Management"
               subtitle="Upgrade existing store scopes (e.g. add write_order_edits, read_themes, write_themes) or rotate an expired access token without losing orders"
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: isMobile ? 12 : 16 }}>
                 {/* OAuth Re-auth */}
                 <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
                   <div style={{ fontWeight: 800, fontSize: '0.82rem', color: 'var(--text-primary)', marginBottom: 4 }}>
@@ -1532,7 +1534,7 @@ export default function StoreDetailWorkspace({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             {/* General Store Settings */}
             <ConfigCard icon="⚙️" title="Store Identity &amp; Sync Window" subtitle="Display name and order import cutoff date">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: isMobile ? 10 : 14, marginBottom: 12 }}>
                 <div>
                   <label style={labelStyle}>Store Display Name</label>
                   <input className="form-input" value={form.store_name || ''} onChange={updateField('store_name')} />

@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
 import { ExchangeQuickBanner } from './ReturnsGuidePanel'
+import useIsMobile from '../../hooks/useIsMobile'
 
 const formatShortItems = (row) => {
   if (row?.line_items) {
@@ -46,6 +47,7 @@ export default function ExchangeWorkspace({
   onRefundShippingOnly,
   onOpenFullGuide
 }) {
+  const isMobile = useIsMobile(820)
   const [watchlistOpen, setWatchlistOpen] = useState(true)
   const [watchlistFilter, setWatchlistFilter] = useState('all') // 'all' | 'overdue'
   const [watchlistSearch, setWatchlistSearch] = useState('')
@@ -100,7 +102,7 @@ export default function ExchangeWorkspace({
   }
 
   return (
-    <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div style={{ padding: isMobile ? 12 : 20, display: 'flex', flexDirection: 'column', gap: isMobile ? 12 : 18 }}>
       {/* Contextual Exchange SOP Banner */}
       <ExchangeQuickBanner
         onOpenFullGuide={onOpenFullGuide}
@@ -208,7 +210,7 @@ export default function ExchangeWorkspace({
                       placeholder="Filter watchlist by ref, name, phone..."
                       value={watchlistSearch}
                       onChange={e => setWatchlistSearch(e.target.value)}
-                      style={{ width: 220, fontSize: '0.74rem', padding: '4px 10px', height: 30 }}
+                      style={{ width: isMobile ? '100%' : 220, fontSize: isMobile ? '0.82rem' : '0.74rem', padding: isMobile ? '6px 10px' : '4px 10px', height: isMobile ? 36 : 30 }}
                     />
                   )}
                 </div>
@@ -499,7 +501,99 @@ export default function ExchangeWorkspace({
               </div>
             )}
 
-            {/* Line Items Table */}
+            {/* Line Items: Native Mobile Cards on Phone, Table on Desktop */}
+            {isMobile ? (
+              <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 9 }}>
+                {(selectedExchangeOrder.parsed_items || []).map(it => {
+                  const sel = selectedReturnItems[it.idx] || { checked: false, quantity: 1, qc_status: 'good', restock: true }
+                  const fullyReturned = (it.remaining_qty || 0) <= 0
+                  return (
+                    <div
+                      key={it.idx}
+                      style={{
+                        background: sel.checked ? 'rgba(168,85,247,0.08)' : 'var(--bg-elevated)',
+                        border: sel.checked ? '1.5px solid var(--brand)' : '1px solid var(--border-bright)',
+                        borderRadius: 11,
+                        padding: '10px 11px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        opacity: fullyReturned ? 0.65 : 1
+                      }}
+                    >
+                      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, cursor: fullyReturned ? 'default' : 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          disabled={fullyReturned}
+                          checked={Boolean(sel.checked)}
+                          onChange={e => setSelectedReturnItems(prev => ({
+                            ...prev,
+                            [it.idx]: { ...sel, checked: e.target.checked, quantity: e.target.checked ? Math.max(1, sel.quantity || 1) : sel.quantity }
+                          }))}
+                          style={{ width: 19, height: 19, marginTop: 2, accentColor: 'var(--brand)', flexShrink: 0 }}
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--text-primary)' }}>{it.title}</div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                            {it.variant_title && it.variant_title !== 'Default Title' && (
+                              <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>{it.variant_title}</span>
+                            )}
+                            {it.sku && <span style={{ fontFamily: 'monospace' }}>SKU: {it.sku}</span>}
+                            {it.price > 0 && <span style={{ color: '#16a34a', fontWeight: 800 }}>Rs {Math.round(it.price).toLocaleString()}</span>}
+                            <span>Ordered: <strong>{it.ordered_qty}</strong>{it.already_returned_qty > 0 ? ` (${it.already_returned_qty} ret.)` : ''}</span>
+                            {fullyReturned && <span style={{ color: 'var(--green)', fontWeight: 800 }}>✅ Returned</span>}
+                          </div>
+                        </div>
+                      </label>
+                      {!fullyReturned && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '78px minmax(0, 1fr)', gap: 8, alignItems: 'center' }}>
+                          <div>
+                            <div style={{ fontSize: '0.64rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 2 }}>Return Qty</div>
+                            <input
+                              type="number"
+                              min={1}
+                              max={Math.max(1, it.remaining_qty || 1)}
+                              disabled={!sel.checked}
+                              value={sel.quantity || 1}
+                              onChange={e => {
+                                const val = Math.max(1, Math.min(it.remaining_qty || 1, parseInt(e.target.value, 10) || 1))
+                                setSelectedReturnItems(prev => ({ ...prev, [it.idx]: { ...sel, quantity: val } }))
+                              }}
+                              className="form-input"
+                              style={{ width: '100%', textAlign: 'center', padding: '6px 6px', fontSize: '0.84rem', fontWeight: 800 }}
+                            />
+                          </div>
+                          <div>
+                            <div style={{ fontSize: '0.64rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 2 }}>QC &amp; Shopify Restock</div>
+                            <select
+                              disabled={!sel.checked}
+                              className="form-input"
+                              value={sel.qc_status === 'damaged' ? 'damaged' : (sel.restock ? 'good_restock' : 'good_norestock')}
+                              onChange={e => {
+                                const v = e.target.value
+                                setSelectedReturnItems(prev => ({
+                                  ...prev,
+                                  [it.idx]: {
+                                    ...sel,
+                                    qc_status: v === 'damaged' ? 'damaged' : 'good',
+                                    restock: v === 'good_restock'
+                                  }
+                                }))
+                              }}
+                              style={{ fontSize: '0.78rem', padding: '6px 8px', width: '100%' }}
+                            >
+                              <option value="good_restock">✅ Good — Restock (+Qty)</option>
+                              <option value="good_norestock">📝 Good — Log Only</option>
+                              <option value="damaged">⚠️ Damaged — No Restock</option>
+                            </select>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
             <div style={{ overflowX: 'auto' }}>
               <table className="order-table" style={{ width: '100%' }}>
                 <thead>
@@ -595,6 +689,7 @@ export default function ExchangeWorkspace({
                 </tbody>
               </table>
             </div>
+            )}
 
             {/* Delivery Charges Control OR Already-Restocked Remaining Shipping Cleanup */}
             {(() => {

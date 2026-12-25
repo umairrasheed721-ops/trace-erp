@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { formatCurrency, formatPercent, formatNumber, getColMinWidth } from '../../hooks/useReportsData';
+import useIsMobile from '../../hooks/useIsMobile';
 
 const COLUMN_INFO = {
   date: {
@@ -337,6 +338,9 @@ export default function PnLMetricsPanel({
   compareMode = 'yesterday',
   compareBaseline = ''
 }) {
+  const isMobile = useIsMobile(820);
+  const [mobileDisplayMode, setMobileDisplayMode] = useState('cards'); // 'cards' | 'table'
+  const [expandedCards, setExpandedCards] = useState({});
   const [draftInputs, setDraftInputs] = useState({});
 
   const renderEditable = (row, field) => {
@@ -447,6 +451,26 @@ export default function PnLMetricsPanel({
     );
   };
 
+  const renderInfoModal = () => activeColumnInfo && (
+    <div onClick={() => setActiveColumnInfo(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12, backdropFilter: 'blur(5px)' }}>
+      <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 460, padding: isMobile ? 18 : 28, background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 14, boxShadow: '0 12px 40px rgba(0,0,0,0.6)', maxHeight: '88dvh', overflowY: 'auto' }}>
+        <h3 style={{ color: 'var(--brand)', margin: '0 0 12px', fontSize: '1.1rem', fontWeight: 800 }}>ℹ️ {activeColumnInfo.label}</h3>
+        <p style={{ fontSize: '0.86rem', lineHeight: 1.65, margin: '0 0 12px', color: 'var(--text-primary)' }}>{activeColumnInfo.description}</p>
+        {activeColumnInfo.example && (
+          <div style={{ padding: '11px 13px', borderRadius: 8, background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.25)', marginBottom: 12 }}>
+            <strong style={{ display: 'block', fontSize: '0.7rem', color: '#22c55e', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 5 }}>💡 Simple Explanation</strong>
+            <span style={{ fontSize: '0.82rem', lineHeight: 1.6 }}>{activeColumnInfo.example}</span>
+          </div>
+        )}
+        <div style={{ padding: '11px 13px', borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid var(--border)', fontFamily: 'monospace', fontSize: '0.78rem', color: 'var(--brand)', wordBreak: 'break-all', marginBottom: 14 }}>
+          <strong style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 5 }}>Formula / Logic</strong>
+          {activeColumnInfo.formula}
+        </div>
+        <button className="btn btn-primary" style={{ width: '100%', padding: 10 }} onClick={() => setActiveColumnInfo(null)}>Dismiss</button>
+      </div>
+    </div>
+  );
+
   if (loading) {
     return (
       <div style={{ padding: 100, textAlign: 'center', opacity: 0.5, color: 'var(--text-muted)' }}>
@@ -456,6 +480,283 @@ export default function PnLMetricsPanel({
   }
 
   const dataset = view === 'daily' ? filteredDaily : monthlyData;
+
+  // ─── 📱 Native Mobile Executive P&L Cards (with 1-tap toggle to full table) ───
+  if (isMobile && mobileDisplayMode === 'cards') {
+    const formatColValue = (colId, val) => {
+      if (CURRENCY_IDS.has(colId)) return formatCurrency(val);
+      if (PERCENT_IDS.has(colId)) return formatPercent(val);
+      if (NUMBER_IDS.has(colId)) return formatNumber(val);
+      return val;
+    };
+    const metricGroups = [
+      { id: 'income', title: '💸 INCOME', color: '#f59e0b' },
+      { id: 'expense', title: '📉 EXPENSES', color: '#a855f7' },
+      { id: 'profit', title: '💰 PROFIT', color: '#10b981' },
+      { id: 'kpi', title: '🛡️ KPIs & AUDIT', color: '#60a5fa' }
+    ];
+    return (
+      <>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 }}>
+          <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+            {dataset.length} {view === 'daily' ? 'days' : 'months'} · Tap metric to drill into orders
+          </span>
+          <div style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border-bright)' }}>
+            <button
+              type="button"
+              onClick={() => setMobileDisplayMode('cards')}
+              style={{ padding: '4px 9px', border: 'none', fontSize: '0.7rem', fontWeight: 800, background: 'var(--brand)', color: '#fff', cursor: 'pointer' }}
+            >
+              📱 Cards
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileDisplayMode('table')}
+              style={{ padding: '4px 9px', border: 'none', fontSize: '0.7rem', fontWeight: 800, background: 'var(--bg-surface)', color: 'var(--text-secondary)', cursor: 'pointer' }}
+            >
+              📋 Table
+            </button>
+          </div>
+        </div>
+
+        {/* Period Total / Average Hero Summary Card */}
+        {summaryRow && (
+          <div style={{
+            background: 'var(--bg-surface)',
+            border: '1.5px solid var(--brand)',
+            borderRadius: 14,
+            padding: '12px 13px',
+            marginBottom: 12,
+            boxShadow: '0 4px 16px rgba(124, 58, 237, 0.14)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 9
+          }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--brand)', letterSpacing: '0.04em' }}>
+              📊 PERIOD TOTAL / AVERAGE
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div style={{ padding: '9px 10px', borderRadius: 10, background: 'var(--bg-elevated)', borderLeft: `3px solid ${summaryRow.pnl >= 0 ? 'var(--green)' : 'var(--red)'}` }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--text-muted)' }}>FINAL PNL</div>
+                <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: summaryRow.pnl >= 0 ? 'var(--green)' : 'var(--red)' }}>
+                  {formatCurrency(summaryRow.pnl)}
+                </div>
+              </div>
+              <div style={{ padding: '9px 10px', borderRadius: 10, background: 'var(--bg-elevated)', borderLeft: `3px solid ${summaryRow.actualPnl >= 0 ? 'var(--green)' : 'var(--red)'}` }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--text-muted)' }}>ACTUAL PNL (CASH)</div>
+                <div className="tabular-nums" style={{ fontSize: '1.08rem', fontWeight: 900, color: summaryRow.actualPnl >= 0 ? 'var(--green)' : 'var(--red)' }}>
+                  {formatCurrency(summaryRow.actualPnl)}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+              {[
+                { l: 'Del Sale', v: formatCurrency(summaryRow.deliveredSale), c: 'var(--text-primary)' },
+                { l: 'Gross Profit', v: formatCurrency(summaryRow.grossProfit), c: 'var(--green)' },
+                { l: 'Del %', v: formatPercent(summaryRow.delPercent), c: '#3b82f6' },
+                { l: 'Meta + TT Ads', v: formatCurrency((Number(summaryRow.marketingSpend) || 0) + (Number(summaryRow.tiktokMarketing) || 0)), c: '#a855f7' },
+                { l: 'Est Courier', v: formatCurrency(summaryRow.estCourier), c: '#f59e0b' },
+                { l: 'Del ROAS', v: formatNumber(summaryRow.deliveredRoas), c: 'var(--brand)' }
+              ].map((s) => (
+                <div key={s.l} style={{ padding: '6px 7px', borderRadius: 8, background: 'var(--bg-elevated)', textAlign: 'center' }}>
+                  <div className="tabular-nums" style={{ fontSize: '0.82rem', fontWeight: 800, color: s.c }}>{s.v}</div>
+                  <div style={{ fontSize: '0.6rem', fontWeight: 700, color: 'var(--text-muted)' }}>{s.l}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Day / Month Individual Cards */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {dataset.map((row) => {
+            const rowKey = row.date || row.month;
+            const isOpen = Boolean(expandedCards[rowKey]);
+            const isMathMismatch = row.mathCounter !== row.intransit;
+            return (
+              <div
+                key={rowKey}
+                style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--border-bright)',
+                  borderLeft: `4px solid ${row.pnl >= 0 ? 'var(--green)' : 'var(--red)'}`,
+                  borderRadius: 13,
+                  padding: '11px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 9
+                }}
+              >
+                {/* Header: Date + Final PNL + Actual PNL */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <div>
+                    <div style={{ fontWeight: 900, fontSize: '0.94rem', color: 'var(--text-primary)' }}>
+                      {view === 'daily' ? '📅' : '📊'} {rowKey}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 1 }}>
+                      Del: <strong style={{ color: 'var(--text-primary)' }}>{formatPercent(row.delPercent)}</strong> · ROAS: <strong style={{ color: 'var(--brand)' }}>{formatNumber(row.deliveredRoas)}</strong>
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div className="tabular-nums" style={{ fontSize: '0.94rem', fontWeight: 900, color: row.pnl >= 0 ? 'var(--green)' : 'var(--red)' }}>
+                      {formatCurrency(row.pnl)}
+                      {render24hBadge('pnl', row)}
+                    </div>
+                    <div className="tabular-nums" style={{ fontSize: '0.72rem', fontWeight: 700, color: row.actualPnl >= 0 ? 'var(--green)' : 'var(--red)', opacity: 0.9 }}>
+                      Cash: {formatCurrency(row.actualPnl)}
+                      {render24hBadge('actualPnl', row)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick 4-Tile Strip (Drillable!) */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
+                  {[
+                    { id: 'deliveredSale', l: 'Del Sale', v: formatCurrency(row.deliveredSale) },
+                    { id: 'landedOrders', l: 'Landed', v: row.landedOrders },
+                    { id: 'delivered', l: 'Delivered', v: row.delivered },
+                    { id: 'intransit', l: 'Transit', v: row.intransit }
+                  ].map((q) => {
+                    const clickable = CLICKABLE_IDS.has(q.id);
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => clickable && handleDrilldown(row, q.id)}
+                        style={{
+                          padding: '6px 4px', borderRadius: 8, background: 'var(--bg-elevated)',
+                          border: '1px solid var(--border)', textAlign: 'center',
+                          cursor: clickable ? 'pointer' : 'default'
+                        }}
+                      >
+                        <div className="tabular-nums" style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-primary)' }}>{q.v}</div>
+                        <div style={{ fontSize: '0.6rem', fontWeight: 700, color: 'var(--text-muted)' }}>{q.l}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Alert Pills (Cost Gaps / Overdue Payouts / Unpaid / Math Mismatch) */}
+                {(row.costGaps > 0 || row.overduePayoutCount > 0 || row.overdueReplacementOrders > 0 || row.unpaidAmount > 0 || isMathMismatch) && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {row.costGaps > 0 && (
+                      <button type="button" onClick={() => handleDrilldown(row, 'costGaps')} style={{ padding: '2px 7px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: 'var(--red)', fontSize: '0.67rem', fontWeight: 800, cursor: 'pointer' }}>
+                        🛑 {row.costGaps} Cost Gaps →
+                      </button>
+                    )}
+                    {row.overduePayoutCount > 0 && (
+                      <button type="button" onClick={() => handleDrilldown(row, 'overduePayoutCount')} style={{ padding: '2px 7px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: 'var(--red)', fontSize: '0.67rem', fontWeight: 800, cursor: 'pointer' }}>
+                        ⏰ {row.overduePayoutCount} Overdue 10+ →
+                      </button>
+                    )}
+                    {row.unpaidAmount > 0 && (
+                      <button type="button" onClick={() => handleDrilldown(row, 'unpaidAmount')} style={{ padding: '2px 7px', borderRadius: 6, border: '1px solid rgba(245,158,11,0.45)', background: 'rgba(245,158,11,0.12)', color: '#d97706', fontSize: '0.67rem', fontWeight: 800, cursor: 'pointer' }}>
+                        💸 Unpaid {formatCurrency(row.unpaidAmount)} →
+                      </button>
+                    )}
+                    {row.overdueReplacementOrders > 0 && (
+                      <button type="button" onClick={() => handleDrilldown(row, 'overdueReplacementOrders')} style={{ padding: '2px 7px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: 'var(--red)', fontSize: '0.67rem', fontWeight: 800, cursor: 'pointer' }}>
+                        🔄 {row.overdueReplacementOrders} Overdue Repl →
+                      </button>
+                    )}
+                    {isMathMismatch && (
+                      <button type="button" onClick={() => handleDrilldown(row, 'mathCounter')} style={{ padding: '2px 7px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: 'var(--red)', fontSize: '0.67rem', fontWeight: 800, cursor: 'pointer' }}>
+                        ⚠️ Math {row.mathCounter} ≠ {row.intransit}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Expand / Collapse All Metrics & Daily Editable Spend */}
+                <button
+                  type="button"
+                  onClick={() => setExpandedCards(prev => ({ ...prev, [rowKey]: !prev[rowKey] }))}
+                  style={{
+                    width: '100%', padding: '7px 10px', borderRadius: 8,
+                    background: 'var(--bg-elevated)', border: '1px solid var(--border)',
+                    color: 'var(--text-secondary)', fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer',
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                  }}
+                >
+                  <span>{isOpen ? '▲ Hide Detailed Metrics' : (view === 'daily' ? '▼ All Metrics & Edit Ad Spend / Expenses' : '▼ View All Metrics & 24h Deltas')}</span>
+                  <span>{visibleCols.length - 1}</span>
+                </button>
+
+                {isOpen && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4 }}>
+                    {metricGroups.map((grp) => {
+                      const grpCols = visibleCols.filter(c => c.group === grp.id);
+                      if (grpCols.length === 0) return null;
+                      return (
+                        <div key={grp.id} style={{ background: 'var(--bg-elevated)', borderRadius: 10, padding: '8px 10px', border: '1px solid var(--border)' }}>
+                          <div style={{ fontSize: '0.67rem', fontWeight: 900, color: grp.color, marginBottom: 6, letterSpacing: '0.04em' }}>
+                            {grp.title}
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            {grpCols.map((col) => {
+                              const isEditable = view === 'daily' && EDITABLE_IDS.has(col.id);
+                              const clickable = CLICKABLE_IDS.has(col.id);
+                              const info = COLUMN_INFO[col.id];
+                              const isPnlCol = col.id === 'pnl' || col.id === 'actualPnl';
+                              return (
+                                <div key={col.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: '0.78rem', paddingBottom: 4, borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-secondary)', fontWeight: 600 }}>
+                                    <span>{col.label}</span>
+                                    {info && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveColumnInfo({ label: col.label, ...info })}
+                                        style={{ width: 16, height: 16, borderRadius: '50%', border: '1px solid var(--border-bright)', background: 'var(--bg-surface)', color: 'var(--text-muted)', fontSize: '0.62rem', fontWeight: 800, cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                                      >
+                                        i
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    {isEditable ? (
+                                      renderEditable(row, col.id)
+                                    ) : clickable ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDrilldown(row, col.id)}
+                                        className="tabular-nums"
+                                        style={{ background: 'none', border: 'none', padding: '1px 4px', borderBottom: '1px dashed var(--text-muted)', color: 'var(--brand)', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer' }}
+                                      >
+                                        {formatColValue(col.id, row[col.id])}
+                                      </button>
+                                    ) : (
+                                      <span
+                                        className="tabular-nums"
+                                        style={{ fontWeight: isPnlCol ? 900 : 700, color: isPnlCol ? (row[col.id] >= 0 ? 'var(--green)' : 'var(--red)') : 'var(--text-primary)' }}
+                                      >
+                                        {formatColValue(col.id, row[col.id])}
+                                      </span>
+                                    )}
+                                    {render24hBadge(col.id, row)}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {dataset.length === 0 && (
+            <div style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+              Is date range mein koi P&amp;L data nahi mila.
+            </div>
+          )}
+        </div>
+
+        {renderInfoModal()}
+      </>
+    );
+  }
 
   // ─── Vertical Layout ────────────────────────────────────────────────────────
   if (tableLayout === 'vertical' && dataset.length > 0) {
@@ -483,28 +784,20 @@ export default function PnLMetricsPanel({
       rowsWithSeparators.push({ type: 'metric', col });
     }
 
-    const InfoModal = () => activeColumnInfo && (
-      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(5px)' }}>
-        <div style={{ width: 460, padding: '28px', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 14, boxShadow: '0 12px 40px rgba(0,0,0,0.6)' }}>
-          <h3 style={{ color: 'var(--brand)', margin: '0 0 14px', fontSize: '1.15rem', fontWeight: 800 }}>ℹ️ {activeColumnInfo.label}</h3>
-          <p style={{ fontSize: '0.88rem', lineHeight: 1.7, margin: '0 0 14px', color: 'var(--text-primary)' }}>{activeColumnInfo.description}</p>
-          {activeColumnInfo.example && (
-            <div style={{ padding: '12px 14px', borderRadius: 8, background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.25)', marginBottom: 12 }}>
-              <strong style={{ display: 'block', fontSize: '0.7rem', color: '#22c55e', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6 }}>💡 Simple Explanation</strong>
-              <span style={{ fontSize: '0.84rem', lineHeight: 1.65 }}>{activeColumnInfo.example}</span>
-            </div>
-          )}
-          <div style={{ padding: '12px 14px', borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid var(--border)', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--brand)', wordBreak: 'break-all', marginBottom: 16 }}>
-            <strong style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6 }}>Formula / Logic</strong>
-            {activeColumnInfo.formula}
-          </div>
-          <button className="btn btn-primary" style={{ width: '100%', padding: 10 }} onClick={() => setActiveColumnInfo(null)}>Dismiss</button>
-        </div>
-      </div>
-    );
-
     return (
       <>
+        {isMobile && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setMobileDisplayMode('cards')}
+              style={{ fontWeight: 800, fontSize: '0.72rem' }}
+            >
+              📱 Switch Back to Mobile Cards
+            </button>
+          </div>
+        )}
         <style>{`
           .vt-wrap { border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--bg-surface); }
           .vt-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
@@ -639,7 +932,7 @@ export default function PnLMetricsPanel({
           </table>
         </div>
 
-        <InfoModal />
+        {renderInfoModal()}
       </>
     );
   }
@@ -647,6 +940,18 @@ export default function PnLMetricsPanel({
 
   return (
     <>
+      {isMobile && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setMobileDisplayMode('cards')}
+            style={{ fontWeight: 800, fontSize: '0.72rem' }}
+          >
+            📱 Switch Back to Mobile Cards
+          </button>
+        </div>
+      )}
       <div ref={tableContainerRef} className="stat-card" style={{ padding: 0, overflowX: 'auto', maxHeight: 'calc(100vh - 220px)', overflowY: 'auto', background: 'var(--bg-surface)', border: '1px solid var(--border)' }}>
       <table className="reports-table">
         <thead>
@@ -782,29 +1087,7 @@ export default function PnLMetricsPanel({
       </table>
     </div>
 
-    {activeColumnInfo && (
-      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}>
-        <div className="stat-card" style={{ width: 450, padding: '24px', border: '1px solid var(--border)', background: 'var(--bg-surface)', borderRadius: '12px', boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }}>
-          <h3 style={{ color: 'var(--brand)', marginTop: 0, marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.2rem', fontWeight: 800 }}>
-            <span>ℹ️ {activeColumnInfo.label}</span>
-          </h3>
-          <div style={{ margin: '16px 0', fontSize: '0.9rem', lineHeight: 1.6, color: 'var(--text-primary)' }}>
-            <p style={{ margin: '0 0 12px 0' }}>{activeColumnInfo.description}</p>
-            {activeColumnInfo.example && (
-              <div style={{ padding: '12px 14px', borderRadius: '8px', background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.25)', marginBottom: '12px' }}>
-                <strong style={{ display: 'block', fontSize: '0.72rem', color: '#22c55e', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px' }}>💡 Simple Explanation</strong>
-                <span style={{ fontSize: '0.85rem', color: 'var(--text-primary)', lineHeight: 1.6 }}>{activeColumnInfo.example}</span>
-              </div>
-            )}
-            <div style={{ padding: '12px 14px', borderRadius: '8px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--brand)', wordBreak: 'break-all' }}>
-              <strong style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px' }}>Formula / Logic</strong>
-              {activeColumnInfo.formula}
-            </div>
-          </div>
-          <button className="btn btn-primary" style={{ width: '100%', marginTop: '8px', padding: '10px' }} onClick={() => setActiveColumnInfo(null)}>Dismiss</button>
-        </div>
-      </div>
-    )}
+    {renderInfoModal()}
   </>
   );
 }

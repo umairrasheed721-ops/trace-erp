@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 import ReturnsGuidePanel from '../components/Returns/ReturnsGuidePanel'
 import ExchangeWorkspace from '../components/Returns/ExchangeWorkspace'
+import useIsMobile from '../hooks/useIsMobile'
 
 const formatItems = (row) => {
   if (row.line_items) {
@@ -52,6 +53,8 @@ const fmtRs = (n) => `Rs ${Math.round(parseFloat(n || 0)).toLocaleString()}`
 
 export default function ReturnsManager() {
   const { activeStoreId, addToast } = useApp()
+  const isMobile = useIsMobile(820)
+  const [mobileScannerOpen, setMobileScannerOpen] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
   const [activeTab, setActiveTab] = useState(() => {
@@ -665,47 +668,52 @@ export default function ReturnsManager() {
       `}</style>
 
       {/* HEADER */}
-      <header style={{ marginBottom: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 14 }}>
+      <header style={{ marginBottom: isMobile ? 12 : 18, display: 'flex', justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'flex-start', flexDirection: isMobile ? 'column' : 'row', flexWrap: 'wrap', gap: isMobile ? 10 : 14 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <h1 style={{ margin: 0, fontSize: isMobile ? '1.18rem' : '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{
-              width: 38, height: 38, borderRadius: 11, background: 'var(--brand-glow)',
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.15rem'
+              width: isMobile ? 32 : 38, height: isMobile ? 32 : 38, borderRadius: 10, background: 'var(--brand-glow)',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: isMobile ? '1rem' : '1.15rem', flexShrink: 0
             }}>📦</span>
             Smart Returns Hub
           </h1>
-          <p style={{ margin: '6px 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            Verify courier RTO parcels, process item-level exchanges, and close open replacement orders — with full Shopify &amp; FIFO stock sync.
-          </p>
+          {!isMobile && (
+            <p style={{ margin: '6px 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              Verify courier RTO parcels, process item-level exchanges, and close open replacement orders — with full Shopify &amp; FIFO stock sync.
+            </p>
+          )}
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => openGuide('exchange')}
-            style={{ fontWeight: 700, borderColor: 'rgba(168, 85, 247, 0.4)', color: 'var(--brand)' }}
-          >
-            📖 SOP &amp; Exchange Guide
-          </button>
+        <div style={{ display: 'flex', gap: isMobile ? 6 : 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <label
             title="ON: Full RTO verification also restocks & refunds the order in Shopify and restores ERP FIFO stock."
             style={{
-              display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 10, cursor: 'pointer',
+              display: 'flex', alignItems: 'center', gap: 6, padding: isMobile ? '6px 10px' : '8px 14px', borderRadius: 10, cursor: 'pointer',
               border: `1px solid ${restockShopify ? 'rgba(34, 197, 94, 0.4)' : 'var(--border)'}`,
-              background: restockShopify ? 'rgba(34, 197, 94, 0.08)' : 'var(--bg-surface)'
+              background: restockShopify ? 'rgba(34, 197, 94, 0.08)' : 'var(--bg-surface)',
+              flex: isMobile ? '1 1 auto' : undefined
             }}
           >
             <input type="checkbox" checked={restockShopify} onChange={e => setRestockShopify(e.target.checked)} />
-            <span style={{ fontWeight: 700, fontSize: '0.8rem', color: restockShopify ? 'var(--green)' : 'var(--text-secondary)' }}>
-              Restock &amp; Refund in Shopify {restockShopify ? 'ON' : 'OFF'}
+            <span style={{ fontWeight: 700, fontSize: isMobile ? '0.73rem' : '0.8rem', color: restockShopify ? 'var(--green)' : 'var(--text-secondary)' }}>
+              {isMobile ? `Shopify Restock ${restockShopify ? 'ON' : 'OFF'}` : `Restock & Refund in Shopify ${restockShopify ? 'ON' : 'OFF'}`}
             </span>
           </label>
-          <button className="btn btn-secondary" onClick={handleExport} style={{ fontWeight: 700 }}>📊 Export CSV</button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => openGuide('exchange')}
+            style={{ fontWeight: 700, borderColor: 'rgba(168, 85, 247, 0.4)', color: 'var(--brand)', height: isMobile ? 34 : undefined }}
+          >
+            {isMobile ? '📖 Guide' : '📖 SOP & Exchange Guide'}
+          </button>
+          <button className="btn btn-secondary btn-sm" onClick={handleExport} style={{ fontWeight: 700, height: isMobile ? 34 : undefined }}>
+            {isMobile ? '📊 CSV' : '📊 Export CSV'}
+          </button>
         </div>
       </header>
 
       {/* KPI STRIP */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(220px, 1fr))', gap: isMobile ? 8 : 12, marginBottom: isMobile ? 12 : 16 }}>
         {KPI_CARDS.map(k => (
           <button
             key={k.id}
@@ -739,13 +747,22 @@ export default function ReturnsManager() {
       {/* DATE FILTER BAR */}
       <div style={{
         background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 12,
-        padding: '10px 14px', marginBottom: 18, display: 'flex', justifyContent: 'space-between',
-        alignItems: 'center', flexWrap: 'wrap', gap: 10
+        padding: isMobile ? '8px 10px' : '10px 14px', marginBottom: isMobile ? 12 : 18, display: 'flex', justifyContent: 'space-between',
+        alignItems: 'center', flexWrap: 'wrap', gap: 8
       }}>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginRight: 4 }}>
-            📅 Period
-          </span>
+        <div style={{
+          display: 'flex', gap: 6, alignItems: 'center',
+          flexWrap: isMobile ? 'nowrap' : 'wrap',
+          overflowX: isMobile ? 'auto' : 'visible',
+          WebkitOverflowScrolling: 'touch',
+          width: isMobile ? '100%' : 'auto',
+          paddingBottom: isMobile ? 2 : 0
+        }}>
+          {!isMobile && (
+            <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginRight: 4 }}>
+              📅 Period
+            </span>
+          )}
           {DATE_PRESETS.map(p => {
             const active = datePreset === p.id
             return (
@@ -775,12 +792,15 @@ export default function ReturnsManager() {
       </div>
 
       <div className="rh-layout">
-        {/* --- LEFT: SCANNER CONSOLE --- */}
+        {/* --- LEFT: SCANNER CONSOLE (Collapsible bar on Mobile so queue/exchange stays front & center) --- */}
         <div className="rh-scanner" style={{
           position: 'sticky', top: 20, background: 'var(--bg-surface)', border: '1px solid var(--border)',
-          borderRadius: 14, padding: 16, display: 'flex', flexDirection: 'column', gap: 12
+          borderRadius: 14, padding: isMobile ? '11px 12px' : 16, display: 'flex', flexDirection: 'column', gap: isMobile ? 10 : 12
         }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, cursor: isMobile ? 'pointer' : 'default' }}
+            onClick={() => isMobile && setMobileScannerOpen(v => !v)}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{
                 width: 9, height: 9, borderRadius: '50%',
@@ -788,19 +808,33 @@ export default function ReturnsManager() {
                 boxShadow: `0 0 0 3px ${isProcessing ? 'rgba(245,158,11,0.18)' : 'rgba(34,197,94,0.18)'}`
               }} />
               <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                {isProcessing ? 'Processing...' : 'RTO Barcode Scanner'}
+                {isProcessing ? 'Processing...' : '📷 RTO Barcode Scanner'}
               </h3>
+              {isMobile && results.length > 0 && (
+                <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '1px 7px', borderRadius: 99, background: 'rgba(34,197,94,0.12)', color: 'var(--green)' }}>
+                  {sessionStats.ok} ✓
+                </span>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => openGuide('rto')}
-              title="How to use the scanner"
-              style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700 }}
-            >
-              ❓ Help
-            </button>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); openGuide('rto') }}
+                title="How to use the scanner"
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700 }}
+              >
+                ❓ Help
+              </button>
+              {isMobile && (
+                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--brand)', padding: '3px 8px', borderRadius: 7, background: 'var(--brand-glow)' }}>
+                  {mobileScannerOpen ? 'Hide ▲' : 'Scan ▼'}
+                </span>
+              )}
+            </div>
           </div>
 
+          {(!isMobile || mobileScannerOpen) && (
+          <>
           <div style={{
             fontSize: '0.71rem', lineHeight: 1.45, color: '#b45309', background: 'rgba(245, 158, 11, 0.08)',
             border: '1px solid rgba(245, 158, 11, 0.28)', borderRadius: 8, padding: '7px 10px'
@@ -875,6 +909,8 @@ export default function ReturnsManager() {
               )}
             </div>
           </div>
+          </>
+          )}
         </div>
 
         {/* --- RIGHT: TABS SECTION --- */}
@@ -905,15 +941,26 @@ export default function ReturnsManager() {
               ))}
             </div>
             {showTableTools && (
-              <div style={{ padding: '8px 0', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ padding: '8px 0', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', width: isMobile ? '100%' : 'auto' }}>
                 <input
                   type="text"
                   placeholder="🔍 Search ref, tracking, name..."
                   className="form-input"
-                  style={{ width: 210, padding: '5px 10px', fontSize: '0.78rem' }}
+                  style={{ width: isMobile ? '100%' : 210, flex: isMobile ? '1 1 100%' : undefined, padding: isMobile ? '8px 10px' : '5px 10px', fontSize: isMobile ? '0.84rem' : '0.78rem' }}
                   value={searchTerm}
                   onChange={e => setSearchTerm(e.target.value)}
                 />
+                {isMobile && activeTab === 'queue' && filteredPending.length > 0 && (
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.76rem', fontWeight: 800, color: 'var(--text-primary)', padding: '5px 9px', borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
+                    <input
+                      type="checkbox"
+                      onChange={e => setSelectedIds(e.target.checked ? filteredPending.map(p => p.id) : [])}
+                      checked={selectedIds.length > 0 && selectedIds.length === filteredPending.length}
+                      disabled={isProcessing}
+                    />
+                    All ({filteredPending.length})
+                  </label>
+                )}
                 <button className="btn btn-secondary btn-sm" onClick={handleOpenInCommandCenter}>
                   ↗ Command Center {selectedIds.length > 0 ? `(${selectedIds.length})` : ''}
                 </button>
@@ -926,15 +973,100 @@ export default function ReturnsManager() {
             )}
           </div>
 
-          <div style={{ overflowX: 'auto', maxHeight: activeTab === 'queue' || activeTab === 'history' ? '75vh' : 'none' }}>
+          <div style={{ overflowX: isMobile ? 'visible' : 'auto', maxHeight: !isMobile && (activeTab === 'queue' || activeTab === 'history') ? '75vh' : 'none' }}>
             {activeTab === 'queue' && (
               <>
                 <div style={{
-                  padding: '10px 18px', fontSize: '0.74rem', color: 'var(--text-secondary)',
+                  padding: isMobile ? '9px 12px' : '10px 18px', fontSize: '0.74rem', color: 'var(--text-secondary)',
                   background: 'rgba(59, 130, 246, 0.05)', borderBottom: '1px solid var(--border)'
                 }}>
                   ℹ️ Orders marked <strong>Returned</strong> by courier sync. Verify only after the parcel is <strong>physically received &amp; checked</strong> — status changes to <code>Return Received</code> (manual-only).
                 </div>
+                {isMobile ? (
+                  <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    {filteredPending.map(row => {
+                      const checked = selectedIds.includes(row.id)
+                      const itemsTxt = formatItems(row)
+                      return (
+                        <div
+                          key={row.id}
+                          style={{
+                            background: checked ? 'rgba(124,58,237,0.08)' : 'var(--bg-elevated)',
+                            border: checked ? '1.5px solid var(--brand)' : '1px solid var(--border-bright)',
+                            borderLeft: '4px solid var(--red)',
+                            borderRadius: 12,
+                            padding: '10px 11px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 7
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minWidth: 0 }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={e => setSelectedIds(prev => e.target.checked ? [...prev, row.id] : prev.filter(id => id !== row.id))}
+                                disabled={isProcessing}
+                                style={{ width: 18, height: 18, accentColor: 'var(--brand)', flexShrink: 0 }}
+                              />
+                              <span style={{ fontWeight: 900, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                                {row.ref_number || row.shopify_order_id}
+                              </span>
+                            </label>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#16a34a', background: 'rgba(22, 163, 74, 0.1)', padding: '2px 7px', borderRadius: 6 }}>
+                                {fmtRs(row.price)}
+                              </span>
+                              <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.12)', color: 'var(--red)', fontSize: '0.66rem' }}>
+                                {row.delivery_status}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                            👤 {row.customer_name || 'Customer'}
+                          </div>
+
+                          {itemsTxt && (
+                            <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', background: 'var(--bg-surface)', padding: '6px 8px', borderRadius: 7, lineHeight: 1.35 }}>
+                              📦 {itemsTxt}
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                            {row.tracking_number && <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--blue)' }}>🚚 {row.tracking_number}</span>}
+                            <span>📅 Ord: {row.order_date ? row.order_date.substring(0, 10) : '—'}</span>
+                            <span>↩️ Ret: {row.status_date ? row.status_date.substring(0, 10) : '—'}</span>
+                          </div>
+
+                          {row.notes && (
+                            <div style={{ fontSize: '0.71rem', color: 'var(--brand)', background: 'var(--brand-glow)', padding: '4px 8px', borderRadius: 6 }}>
+                              📝 {row.notes}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            className="btn btn-brand btn-sm"
+                            onClick={() => handleBulkVerify([row.id])}
+                            disabled={isProcessing}
+                            style={{ width: '100%', height: 36, fontWeight: 800, justifyContent: 'center', borderRadius: 9 }}
+                          >
+                            ✅ Verify &amp; Mark Return Received
+                          </button>
+                        </div>
+                      )
+                    })}
+                    {filteredPending.length === 0 && (
+                      <div style={{ textAlign: 'center', padding: '36px 16px' }}>
+                        <div style={{ fontSize: '1.8rem', marginBottom: 6 }}>🎉</div>
+                        <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.88rem' }}>Queue is clear</div>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 2 }}>No courier-returned parcels awaiting verification in this period.</div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
                 <table className="order-table" style={{ width: '100%' }}>
                   <thead>
                     <tr>
@@ -1017,6 +1149,7 @@ export default function ReturnsManager() {
                     )}
                   </tbody>
                 </table>
+                )}
               </>
             )}
 
@@ -1055,8 +1188,8 @@ export default function ReturnsManager() {
             {activeTab === 'history' && (
               <>
                 <div style={{
-                  padding: '10px 18px', borderBottom: '1px solid var(--border)', display: 'flex',
-                  gap: 6, flexWrap: 'wrap', alignItems: 'center'
+                  padding: isMobile ? '8px 10px' : '10px 18px', borderBottom: '1px solid var(--border)', display: 'flex',
+                  gap: 6, flexWrap: isMobile ? 'nowrap' : 'wrap', overflowX: isMobile ? 'auto' : 'visible', WebkitOverflowScrolling: 'touch', alignItems: 'center'
                 }}>
                   {HISTORY_FILTERS.map(f => {
                     const active = historyFilter === f.id
@@ -1081,6 +1214,108 @@ export default function ReturnsManager() {
                     )
                   })}
                 </div>
+                {isMobile ? (
+                  <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    {filteredHistory.map(row => {
+                      const isPartialExchange = row.return_type === 'exchange_partial'
+                      let partialItemsText = ''
+                      if (isPartialExchange && row.returned_items_json) {
+                        try {
+                          const parsed = JSON.parse(row.returned_items_json)
+                          if (Array.isArray(parsed)) {
+                            partialItemsText = parsed.map(it => {
+                              const label = it.variant_title ? `${it.title} (${it.variant_title})` : it.title
+                              return `${label} x${it.quantity}${it.qc_status === 'damaged' ? ' [Damaged]' : ''}`
+                            }).join(', ')
+                          }
+                        } catch (_) {}
+                      }
+                      return (
+                        <div
+                          key={row.id}
+                          style={{
+                            background: 'var(--bg-elevated)',
+                            border: '1px solid var(--border-bright)',
+                            borderLeft: `4px solid ${row.restocked_shopify ? 'var(--green)' : 'var(--red)'}`,
+                            borderRadius: 12,
+                            padding: '10px 11px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <span style={{ fontWeight: 900, fontSize: '0.88rem' }}>{row.ref_number}</span>
+                              <span style={{
+                                fontSize: '0.64rem', fontWeight: 800, padding: '1px 6px', borderRadius: 6,
+                                background: isPartialExchange ? 'rgba(168,85,247,0.12)' : 'rgba(59,130,246,0.1)',
+                                color: isPartialExchange ? 'var(--brand)' : '#3b82f6'
+                              }}>
+                                {isPartialExchange ? '🔄 Partial' : '📦 RTO'}
+                              </span>
+                              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#16a34a' }}>{fmtRs(row.price)}</span>
+                            </div>
+                            <span className="badge" style={{
+                              background: row.restocked_shopify ? 'rgba(34, 197, 94, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                              color: row.restocked_shopify ? 'var(--green)' : 'var(--red)',
+                              fontSize: '0.66rem'
+                            }}>
+                              {row.restocked_shopify ? '✅ Restocked' : '❌ Not Restocked'}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                            👤 {row.customer_name || 'Customer'}
+                          </div>
+                          {(partialItemsText || formatItems(row)) && (
+                            <div style={{ fontSize: '0.72rem', background: 'var(--bg-surface)', padding: '6px 8px', borderRadius: 7, color: isPartialExchange ? 'var(--brand)' : 'var(--text-secondary)', lineHeight: 1.35 }}>
+                              {isPartialExchange ? `↩️ Returned: ${partialItemsText}` : `📦 ${formatItems(row)}`}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                            {row.tracking_number && <span style={{ fontFamily: 'monospace' }}>🚚 {row.tracking_number}</span>}
+                            <span>🕒 {row.created_at ? new Date(row.created_at).toLocaleString() : '—'}</span>
+                            {row.processed_by && <span>👮 {row.processed_by}</span>}
+                          </div>
+                          {(row.return_notes || row.notes) && (
+                            <div style={{ fontSize: '0.7rem', color: 'var(--brand)', background: 'var(--brand-glow)', padding: '4px 8px', borderRadius: 6 }}>
+                              📝 {row.return_notes || row.notes}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 2 }}>
+                            {isPartialExchange ? (
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                style={{ width: '100%', height: 34, justifyContent: 'center', fontWeight: 800 }}
+                                onClick={() => {
+                                  switchTab('exchange')
+                                  setExchangeQuery(row.ref_number || row.tracking_number || '')
+                                  handleExchangeLookup(row.ref_number || row.tracking_number || '')
+                                }}
+                              >
+                                🔄 Open in Exchange
+                              </button>
+                            ) : (
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                style={{ width: '100%', height: 34, justifyContent: 'center', fontWeight: 800 }}
+                                onClick={() => handleBulkVerify([row.order_id || row.id])}
+                                disabled={isProcessing}
+                              >
+                                ↻ Verify / Restock Again
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                    {filteredHistory.length === 0 && (
+                      <div style={{ textAlign: 'center', padding: '36px 16px', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                        No history records found for this filter &amp; period.
+                      </div>
+                    )}
+                  </div>
+                ) : (
                 <table className="order-table" style={{ width: '100%' }}>
                   <thead>
                     <tr>
@@ -1189,6 +1424,7 @@ export default function ReturnsManager() {
                     )}
                   </tbody>
                 </table>
+                )}
               </>
             )}
 

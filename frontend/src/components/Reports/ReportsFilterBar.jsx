@@ -1,5 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
+import useIsMobile from '../../hooks/useIsMobile';
 
 export default function ReportsFilterBar({
   datePreset,
@@ -35,6 +36,8 @@ export default function ReportsFilterBar({
   compareBaseline = ''
 }) {
   const { stores = [], activeStoreId } = useApp();
+  const isMobile = useIsMobile(820);
+  const [mobileToolsOpen, setMobileToolsOpen] = React.useState(false);
   const [showSaveModal, setShowSaveModal] = React.useState(false);
   const [newViewName, setNewViewName] = React.useState('');
   const [isDefaultView, setIsDefaultView] = React.useState(false);
@@ -118,21 +121,25 @@ export default function ReportsFilterBar({
 
   return (
     <>
-      {/* ─── Date Range Filter Bar ─── */}
-      <div style={{ marginBottom: 16, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.06em' }}>DATE RANGE</span>
+      {/* ─── Date Range Filter Bar (Single Horizontally-Scrollable Row on Mobile) ─── */}
+      <div style={{ marginBottom: isMobile ? 10 : 16, display: 'flex', gap: isMobile ? 6 : 8, alignItems: 'center', flexWrap: isMobile ? 'nowrap' : 'wrap', overflowX: isMobile ? 'auto' : 'visible', WebkitOverflowScrolling: 'touch', paddingBottom: isMobile ? 3 : 0 }}>
+        {!isMobile && (
+          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.06em' }}>DATE RANGE</span>
+        )}
         {['This Month', 'Last Month', 'This Quarter', 'This Year', 'Last Year', 'Current Tax Year', 'Last Tax Year', 'All Time', 'Custom'].map(p => (
           <button
             key={p}
             onClick={() => { setDatePreset(p); if (p === 'Custom') setShowCustom(true); else setShowCustom(false); }}
             style={{
-              padding: '5px 12px',
+              padding: isMobile ? '6px 11px' : '5px 12px',
               borderRadius: 20,
               fontSize: '0.72rem',
               fontWeight: 700,
               cursor: 'pointer',
               border: '1px solid',
               transition: 'all 0.15s',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
               borderColor: datePreset === p ? 'var(--brand)' : 'var(--border)',
               background: datePreset === p ? 'var(--brand-glow)' : 'var(--bg-surface)',
               color: datePreset === p ? 'var(--brand)' : 'var(--text-secondary)',
@@ -141,7 +148,7 @@ export default function ReportsFilterBar({
             {p}
           </button>
         ))}
-        {(datePreset === 'Custom' || showCustom) && (
+        {!isMobile && (datePreset === 'Custom' || showCustom) && (
           <>
             <input
               type="date"
@@ -160,14 +167,66 @@ export default function ReportsFilterBar({
             />
           </>
         )}
-        {activeDateRange.start && (
+        {!isMobile && activeDateRange.start && (
           <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginLeft: 4 }}>
             {activeDateRange.start} → {activeDateRange.end}
           </span>
         )}
       </div>
 
-      <div className="view-controls" style={{ flexWrap: 'wrap', gap: 10 }}>
+      {/* Mobile Custom Dates Row */}
+      {isMobile && (datePreset === 'Custom' || showCustom) && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 6, alignItems: 'center', marginBottom: 10 }}>
+          <input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className="editable-input" style={{ width: '100%', fontSize: '0.78rem', textAlign: 'center' }} />
+          <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>→</span>
+          <input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className="editable-input" style={{ width: '100%', fontSize: '0.78rem', textAlign: 'center' }} />
+        </div>
+      )}
+
+      {/* Mobile Primary Bar: Daily / Monthly Switcher + Tools Toggle */}
+      {isMobile && (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: mobileToolsOpen ? 8 : 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, flex: 1, background: 'var(--bg-active)', padding: 4, borderRadius: 10, border: '1px solid var(--border)' }}>
+            <button
+              type="button"
+              className={`btn ${view === 'daily' ? 'btn-primary' : ''}`}
+              onClick={() => setView('daily')}
+              style={{ padding: '7px 6px', fontSize: '0.76rem', fontWeight: 800, justifyContent: 'center' }}
+            >
+              📅 Daily ({filteredDaily.length})
+            </button>
+            <button
+              type="button"
+              className={`btn ${view === 'monthly' ? 'btn-primary' : ''}`}
+              onClick={() => setView('monthly')}
+              style={{ padding: '7px 6px', fontSize: '0.76rem', fontWeight: 800, justifyContent: 'center' }}
+            >
+              📊 Monthly ({monthlyData.length})
+            </button>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setMobileToolsOpen(v => !v)}
+            style={{
+              height: 40,
+              padding: '0 11px',
+              borderRadius: 10,
+              fontWeight: 800,
+              fontSize: '0.76rem',
+              borderColor: mobileToolsOpen ? 'var(--brand)' : undefined,
+              background: mobileToolsOpen ? 'var(--brand-glow)' : undefined,
+              color: mobileToolsOpen ? 'var(--brand)' : undefined,
+              flexShrink: 0
+            }}
+          >
+            🎛️ Tools
+          </button>
+        </div>
+      )}
+
+      {(!isMobile || mobileToolsOpen) && (
+      <div className="view-controls" style={{ flexWrap: 'wrap', gap: isMobile ? 8 : 10, ...(isMobile ? { background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 10, marginBottom: 12 } : {}) }}>
         <div ref={colPickerRef} style={{ position: 'relative' }}>
           <button className="btn" onClick={() => setShowColPicker(!showColPicker)} style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}>⚙️ Columns</button>
           {showColPicker && (
@@ -404,10 +463,12 @@ export default function ReportsFilterBar({
           </span>
         )}
 
+        {!isMobile && (
         <div style={{ display: 'flex', gap: 8, background: 'var(--bg-active)', padding: 6, borderRadius: 10 }}>
           <button className={`btn ${view === 'daily' ? 'btn-primary' : ''}`} onClick={() => setView('daily')}>📅 Daily PNL</button>
           <button className={`btn ${view === 'monthly' ? 'btn-primary' : ''}`} onClick={() => setView('monthly')}>📊 Month Vise</button>
         </div>
+        )}
 
         {/* ⚖️ Multi-Timeframe Comparison Controls (Active in Month Vise) */}
         {view === 'monthly' && (
@@ -471,6 +532,7 @@ export default function ReportsFilterBar({
           </button>
         </div>
       </div>
+      )}
 
       {/* Save Custom View Modal */}
       {showSaveModal && (
