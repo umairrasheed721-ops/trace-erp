@@ -54,6 +54,7 @@ const shipperAdviceRoutes = safeRequire('./shipper-advice', 'ShipperAdvice');
 const expensesRoutes    = safeRequire('./expenses',     'Expenses');
 const whatsappRoutes    = safeRequire('./whatsapp',     'WhatsApp');
 const wholesaleRoutes   = safeRequire('./wholesale',    'Wholesale');
+const draftOrdersRoutes = safeRequire('./draft-orders', 'DraftOrders');
 
 // Register routes
 router.use('/api/auth', authRoutes);
@@ -80,6 +81,7 @@ router.use('/api/abandoned', abandonedRoutes);
 router.use('/api/expenses', expensesRoutes);
 router.use('/api/whatsapp', whatsappRoutes);
 router.use('/api/wholesale', wholesaleRoutes);
+router.use('/api/draft-orders', draftOrdersRoutes);
 
 // --- 🔄 AUTO-RETRY FAILED MODULES (every 90s) ---
 const ROUTE_MAP = {
@@ -96,6 +98,7 @@ const ROUTE_MAP = {
   'Remarketing': ['/api/remarketing', './remarketing'],
   'PoLedger':    ['/api/po-ledger',   './po-ledger'],
   'Wholesale':   ['/api/wholesale',   './wholesale'],
+  'DraftOrders': ['/api/draft-orders', './draft-orders'],
 };
 
 setInterval(() => {

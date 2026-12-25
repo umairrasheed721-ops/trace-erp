@@ -63,6 +63,7 @@ const ExpenseManager = lazyWithRetry(() => import('./pages/ExpenseManager'), 'Ex
 const PoLedgerManager = lazyWithRetry(() => import('./pages/PoLedgerManager'), 'PoLedgerManager')
 const WholesaleManager = lazyWithRetry(() => import('./pages/WholesaleManager'), 'WholesaleManager')
 const SetupGuide = lazyWithRetry(() => import('./pages/SetupGuide'), 'SetupGuide')
+const DraftOrders = lazyWithRetry(() => import('./pages/DraftOrders'), 'DraftOrders')
 
 import KeyboardShortcutsModal from './components/KeyboardShortcutsModal'
 
@@ -342,6 +343,7 @@ function AppContent() {
                   {!isWholesaleOnly ? (
                     <>
                       <Route path="/search" element={<SearchTool />} />
+                      <Route path="/draft-orders" element={<DraftOrders />} />
                       <Route path="/returns" element={<ReturnsManager />} />
                       <Route path="/whatsapp-templates" element={<TemplateManager />} />
                       <Route path="/finance" element={<FinanceManager />} />

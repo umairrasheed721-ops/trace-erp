@@ -8,7 +8,7 @@ const MODULE_GROUPS = [
   {
     id: 'ops',
     label: 'Daily Operations',
-    paths: ['/', '/search', '/advice', '/returns', '/abandoned']
+    paths: ['/', '/search', '/draft-orders', '/advice', '/returns', '/abandoned']
   },
   {
     id: 'finance',

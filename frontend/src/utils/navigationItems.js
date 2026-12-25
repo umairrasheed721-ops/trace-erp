@@ -2,6 +2,7 @@
 export const NAV_ITEMS = [
   { id: '/', label: 'Dashboard', icon: '🏠', to: '/' },
   { id: '/search', label: 'Command Center', icon: '🔍', to: '/search' },
+  { id: '/draft-orders', label: 'Draft Orders', icon: '📝', to: '/draft-orders', adminOnly: true },
   { id: '/returns', label: 'Unified Returns', icon: '↩️', to: '/returns' },
   { id: '/whatsapp-templates', label: 'WA Templates', icon: '✍️', to: '/whatsapp-templates', adminOnly: true },
   { id: '/finance', label: 'Finance Engine', icon: '💰', to: '/finance', adminOnly: true },
